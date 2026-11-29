@@ -202,11 +202,12 @@ frames, decoded bytes, encoded bytes and index bytes.
 
 `Reader::scan` takes the product's complete list of live committed extents.
 It checks encoded digests and frame indices, decodes plain frames and checks
-plain names. Encoded frame bytes are read once and reused for their frame and
-plain-content checks; the scan does not reread the payload after hashing it. Sealed frames are checked by their ciphertext digests without
+plain names. It reads each encoded frame directly into its frame buffer in
+64 KiB reads, hashes those bytes, and reuses them for frame and plain-content
+checks. Sealed frames are checked by their ciphertext digests without
 requiring keys. It returns all mismatches and opens files read only.
-`scan_checked` additionally accepts cancellation. Recorded punched extents
-are excluded from the live scan list by the product.
+`scan_checked` checks cancellation before each extent and each 64 KiB scan
+read. The product excludes recorded punched extents from the live scan list.
 
 `Preparation::chunked(reader, level, ChunkSizes, key, lookup)` plans a stream
 as chunks, reading it once with at most twice the maximum chunk length in

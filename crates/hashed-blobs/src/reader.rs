@@ -472,13 +472,22 @@ impl OpenExtent {
         value.index = index;
         Ok((value, extent.len - index_start))
     }
-    fn at(&self, offset: u64, len: u64) -> Result<Vec<u8>> {
+    fn checked_position(&self, offset: u64, len: u64) -> Result<u64> {
         if offset
             .checked_add(len)
             .is_none_or(|end| end > self.extent.len)
         {
             return Err(Error::corrupt(&self.extent, "read lies outside extent"));
         }
+        Ok(self.extent.offset + offset)
+    }
+    fn read_at(&self, position: u64, bytes: &mut [u8]) -> Result<()> {
+        self.file
+            .read_exact_at(bytes, position)
+            .map_err(|e| Error::corrupt(&self.extent, format!("cannot read extent: {e}")))
+    }
+    fn at(&self, offset: u64, len: u64) -> Result<Vec<u8>> {
+        let position = self.checked_position(offset, len)?;
         let size = usize::try_from(len)
             .map_err(|_| Error::corrupt(&self.extent, "frame length exceeds address space"))?;
         let mut bytes = Vec::new();
@@ -486,14 +495,13 @@ impl OpenExtent {
             .try_reserve_exact(size)
             .map_err(|_| Error::corrupt(&self.extent, "cannot allocate encoded frame"))?;
         bytes.resize(size, 0);
-        self.file
-            .read_exact_at(&mut bytes, self.extent.offset + offset)
-            .map_err(|e| Error::corrupt(&self.extent, format!("cannot read extent: {e}")))?;
+        self.read_at(position, &mut bytes)?;
         Ok(bytes)
     }
     /// Hash the encoded stream while using those same bytes to check frames.
     /// Only the bounded index metadata was read before this pass.
     fn scan(&self, mut check: impl FnMut() -> Result<()>) -> Result<()> {
+        const CHUNK_BYTES: usize = 64 * 1024;
         let mut encoded_digest = blake3::Hasher::new();
         let mut naming = blake3::Hasher::new();
         let mut stats = VerificationStats::default();
@@ -508,11 +516,14 @@ impl OpenExtent {
                 .map_err(|_| Error::corrupt(&self.extent, "cannot allocate encoded frame"))?;
             while encoded.len() < size {
                 check()?;
-                let take = (size - encoded.len()).min(65536);
-                let bytes = self.at(at, take as u64)?;
+                let start = encoded.len();
+                let take = (size - start).min(CHUNK_BYTES);
+                let position = self.checked_position(at, take as u64)?;
+                encoded.resize(start + take, 0);
+                let bytes = &mut encoded[start..];
+                self.read_at(position, bytes)?;
+                encoded_digest.update(bytes);
                 at += take as u64;
-                encoded_digest.update(&bytes);
-                encoded.extend_from_slice(&bytes);
             }
             if frame_error.is_none() {
                 if self.extent.kind == Kind::Plain {
@@ -531,7 +542,7 @@ impl OpenExtent {
         // encoded digest too. Cancellation retains its existing 64 KiB cadence.
         while at < self.extent.len {
             check()?;
-            let take = (self.extent.len - at).min(65536);
+            let take = (self.extent.len - at).min(CHUNK_BYTES as u64);
             encoded_digest.update(&self.at(at, take)?);
             at += take;
         }

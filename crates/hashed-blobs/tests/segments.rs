@@ -400,23 +400,55 @@ fn readers_keep_extents_open_while_writer_appends() {
 }
 #[test]
 fn scan_cancellation_is_an_error_and_leaves_bytes_unchanged() {
+    const FRAME_SIZE: usize = 3 * 64 * 1024;
     let dir = tempfile::tempdir().unwrap();
-    let p = prep(dir.path());
+    let p = Preparation::new(dir.path().join("scratch"))
+        .unwrap()
+        .with_frame_size(FRAME_SIZE)
+        .unwrap();
     let mut writer = open(dir.path(), 0);
-    let extent = put(&mut writer, &p, &[13; 97]);
+    let mut body = vec![0; FRAME_SIZE];
+    blake3::Hasher::new().finalize_xof().fill(&mut body);
+    let extent = put(&mut writer, &p, &body);
     let path = dir.path().join("segment.zst");
     let before = std::fs::read(&path).unwrap();
+    let reader = Reader::new(dir.path());
+    let extents = std::slice::from_ref(&extent);
+    let mut decoded = reader.open(extents, None).unwrap();
+    let mut read_back = Vec::new();
+    decoded.read_to_end(&mut read_back).unwrap();
+    assert_eq!(read_back, body);
+    assert!(decoded.stats().compressed_bytes > 2 * 64 * 1024);
+    assert!(reader.scan(extents).is_empty());
+
     let mut calls = 0;
-    let result = Reader::new(dir.path()).scan_checked(&[extent], || {
+    let result = reader.scan_checked(extents, || {
         calls += 1;
-        if calls == 2 {
+        if calls == 3 {
             Err(hashed_blobs::Error::Refused("cancel scan".into()))
         } else {
             Ok(())
         }
     });
-    assert!(result.is_err());
+    assert!(
+        matches!(result, Err(hashed_blobs::Error::Refused(message)) if message == "cancel scan")
+    );
     assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let position = extent.offset + 64 * 1024;
+    let file = OpenOptions::new().write(true).open(&path).unwrap();
+    file.write_all_at(&[before[position as usize] ^ 1], position)
+        .unwrap();
+    let mismatches = reader.scan(extents);
+    assert_eq!(mismatches.len(), 1);
+    assert_eq!(mismatches[0].extent, extent);
+    assert_eq!(
+        mismatches[0].error,
+        format!(
+            "segment {} extent {}+{}: encoded bytes differ from committed digest",
+            extent.segment, extent.offset, extent.len
+        )
+    );
 }
 #[test]
 fn punch_releases_allocated_blocks() {
