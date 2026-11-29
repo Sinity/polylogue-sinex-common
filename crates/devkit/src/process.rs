@@ -147,9 +147,12 @@ impl Process {
         if let Some(finished) = &self.finished {
             return finished.clone().map(|_| ());
         }
-        let received = self.received.load(Ordering::Acquire);
-        signal_group(self.id(), if received == 0 { SIGTERM } else { received })
-            .map_err(|e| e.to_string())?;
+        // A received signal has already reached the group through the
+        // signal thread. A service takes a repeated signal as an order to
+        // stop without draining, so it is sent once.
+        if self.received.load(Ordering::Acquire) == 0 {
+            signal_group(self.id(), SIGTERM).map_err(|e| e.to_string())?;
+        }
         let deadline = Instant::now() + Duration::from_millis(500);
         // Give descendants their grace period even if the leader exits first.
         // The leader stays unreaped until the group's final signal.

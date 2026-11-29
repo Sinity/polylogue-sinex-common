@@ -148,18 +148,9 @@ impl Workspace {
     /// committed, staged, unstaged and untracked files.
     pub fn changed(&self, base: &str) -> Result<Selection, String> {
         let root = self.root.as_path();
-        let merge_base = git(root, &["merge-base", "HEAD", base])?;
-        let merge_base = merge_base.trim();
-        let mut files = paths(&git(
-            root,
-            &["diff", "--no-renames", "--name-only", "-z", merge_base],
-        )?);
-        files.extend(paths(&git(
-            root,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-        )?));
+        let (merge_base, files) = changed_since(root, base)?;
         Ok(select(root, &files, &self.packages, |file, package| {
-            functions::changed_tests(root, merge_base, file, package)
+            functions::changed_tests(root, &merge_base, file, package)
         }))
     }
 
@@ -198,6 +189,28 @@ impl Workspace {
 /// The tests affected by changes since the merge base with `base`.
 pub fn changed(root: &Path, base: &str) -> Result<Selection, String> {
     Workspace::read(root)?.changed(base)
+}
+
+/// The files changed since the merge base with `base`, as paths from the
+/// checkout root: committed, staged, unstaged and untracked files. This is
+/// the list `changed` selects tests from, for a product check that follows
+/// the same changes (formatting, a flake check).
+pub fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    Ok(changed_since(root, base)?.1)
+}
+
+/// The merge base with `base` and the files changed since it.
+fn changed_since(root: &Path, base: &str) -> Result<(String, Vec<String>), String> {
+    let merge_base = git(root, &["merge-base", "HEAD", base])?.trim().to_owned();
+    let mut files = paths(&git(
+        root,
+        &["diff", "--no-renames", "--name-only", "-z", &merge_base],
+    )?);
+    files.extend(paths(&git(
+        root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?));
+    Ok((merge_base, files))
 }
 
 fn paths(output: &str) -> Vec<String> {

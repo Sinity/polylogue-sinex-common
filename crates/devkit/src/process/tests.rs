@@ -96,8 +96,21 @@ fn signal_forwarding_child() {
     let mut children = Vec::new();
     for i in 0..2 {
         let mut command = Command::new("sh");
-        command.args(["-c", r#"trap 'echo INT >> "$1"; exit 0' INT; trap 'echo TERM >> "$1"; exit 0' TERM; touch "$2"; while :; do sleep 0.1; done"#, "sh"])
-            .arg(directory.join(format!("signal-{i}"))).arg(directory.join(format!("ready-{i}")));
+        // The service records every signal it gets, then drains for a
+        // moment in which a repeated signal would be recorded too.
+        command
+            .args([
+                "-c",
+                r#"trap 'echo INT >> "$1"; stopping=1' INT
+trap 'echo TERM >> "$1"; stopping=1' TERM
+touch "$2"
+while [ -z "$stopping" ]; do sleep 0.02; done
+sleep 0.1
+echo drained >> "$1""#,
+                "sh",
+            ])
+            .arg(directory.join(format!("signal-{i}")))
+            .arg(directory.join(format!("ready-{i}")));
         children.push(Process::start(&mut command).unwrap());
     }
     fs::write(directory.join("parent-ready"), "ready").unwrap();
@@ -118,7 +131,7 @@ fn signal_forwarding_child() {
 }
 
 #[test]
-fn interrupt_and_termination_reach_all_service_groups() {
+fn one_interrupt_or_termination_reaches_each_service_group_once() {
     for (signal, expected) in [(SIGINT, "INT"), (SIGTERM, "TERM")] {
         let dir = tempfile::tempdir().unwrap();
         let mut probe = Command::new(std::env::current_exe().unwrap());
@@ -150,12 +163,12 @@ fn interrupt_and_termination_reach_all_service_groups() {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(status.success());
+        // One delivery, then the service's own drain: a second delivery
+        // would add a line before `drained`.
         for i in 0..2 {
-            assert!(
-                fs::read_to_string(dir.path().join(format!("signal-{i}")))
-                    .unwrap()
-                    .lines()
-                    .any(|line| line == expected)
+            assert_eq!(
+                fs::read_to_string(dir.path().join(format!("signal-{i}"))).unwrap(),
+                format!("{expected}\ndrained\n")
             );
         }
     }

@@ -258,6 +258,7 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     );
     git_ok(root, &["branch", "baseline"]);
     assert!(changed(root, "baseline").unwrap().is_empty());
+    assert_eq!(changed_files(root, "baseline").unwrap(), [""; 0]);
     std::fs::write(root.join("base/src/lib.rs"), "pub fn changed() {}\n").unwrap();
     git_ok(root, &["add", "base/src/lib.rs"]);
     git_ok(
@@ -275,6 +276,10 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     assert_eq!(
         changed(root, "baseline").unwrap(),
         tests(&["base"], &[], &[], &[])
+    );
+    assert_eq!(
+        changed_files(root, "baseline").unwrap(),
+        ["base/src/lib.rs"]
     );
     git_ok(root, &["branch", "current"]);
     std::fs::write(root.join("base/src/main.rs"), "fn main() {}\n").unwrap();
@@ -298,7 +303,19 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     );
     std::fs::write(root.join("new config\nfile.nix"), "{}\n").unwrap();
     assert_eq!(changed(root, "current").unwrap(), Selection::Workspace);
+    // The listing a product follows is the one the selection was made from:
+    // the removed and the added side of the rename, then the untracked file.
+    assert_eq!(
+        changed_files(root, "current").unwrap(),
+        [
+            "base/src/lib.rs",
+            "base/src/main.rs",
+            "other/src/moved.rs",
+            "new config\nfile.nix"
+        ]
+    );
     assert!(changed(root, "missing-ref").is_err());
+    assert!(changed_files(root, "missing-ref").is_err());
 }
 
 #[test]
