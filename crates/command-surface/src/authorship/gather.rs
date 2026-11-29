@@ -111,7 +111,8 @@ pub fn gather_peer(pid: u32) -> std::io::Result<CallerEvidence> {
 }
 
 /// Decide the caller's harness and session from its harness variables, its
-/// harness ancestors (nearest first), its terminal and its unit.
+/// harness ancestors (nearest first), its terminal and its unit. These are
+/// one process's facts, so the evidence says its process was identified.
 ///
 /// The nearest harness ancestor names the harness; its variables, when the
 /// caller has that harness's, name the session. With no harness ancestor,
@@ -151,6 +152,7 @@ pub fn select(
         .collect();
     let mut evidence = CallerEvidence {
         controlling_terminal,
+        process_identified: true,
         unit,
         ambiguous_harness: ancestors.is_empty() && found.len() > 1,
         ..CallerEvidence::default()

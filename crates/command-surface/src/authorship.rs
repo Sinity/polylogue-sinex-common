@@ -194,6 +194,12 @@ pub struct CallerEvidence {
     pub harness_pid: Option<u32>,
     #[serde(default)]
     pub controlling_terminal: bool,
+    /// The transport found the calling process and read these facts from
+    /// it; `select` sets it, and so do `gather_current` and `gather_peer`.
+    /// When false nobody looked at a process, and the missing harness says
+    /// nothing about who called.
+    #[serde(default)]
+    pub process_identified: bool,
     /// The calling process's cgroup unit (`backup.service`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
@@ -223,7 +229,14 @@ pub struct HookIdentity {
 /// request came, and the matching hook identity if the product's spool has
 /// one. Both products call this; neither has rules of its own.
 ///
-/// - The operator's own surfaces (web, extension, desktop) are the operator.
+/// - A request by web, extension or desktop follows the calling process
+///   like any other: under a harness it is that agent, so a request an
+///   agent sends from its shell is the agent's. It is the operator's when
+///   the transport identified the calling process (`process_identified`)
+///   and that process carries no harness identity, as a browser or the
+///   desktop application does. No terminal is asked of it, and its cgroup
+///   unit does not make it a script: a browser runs in a unit of its own.
+///   When the process was not identified the author is unattributed.
 /// - A hook identity refines the caller only when it names the caller's
 ///   harness process and, if it is per call, the caller's tool call; a
 ///   subagent's hook identity names the subagent. For a shared MCP server
@@ -231,17 +244,16 @@ pub struct HookIdentity {
 /// - An MCP call that names its own session is that session. A shared MCP
 ///   server never lends its start-up session to a call: without the call's
 ///   own identity the author is the harness (`agent:<harness>`).
-/// - A CLI caller with several harnesses' variables and no harness ancestor
-///   is unattributed: it is neither the operator nor any one of them.
-/// - Otherwise the nearest harness wins; a terminal without one is the
-///   operator; a cgroup unit names a script; anything else is unattributed.
+/// - A CLI, web, extension or desktop caller with several harnesses'
+///   variables and no harness ancestor is unattributed: it is neither the
+///   operator nor any one of them.
+/// - Otherwise the nearest harness wins; a CLI caller on a terminal without
+///   one is the operator; a cgroup unit names a script; anything else is
+///   unattributed.
 pub fn author_of(caller: &CallerEvidence, via: Via, hook: Option<&HookIdentity>) -> Authorship {
-    if matches!(via, Via::Web | Via::Extension | Via::Desktop) {
-        return Authorship {
-            author: Author::Operator,
-            via,
-        };
-    }
+    // The channels a person uses without a terminal: a browser, the
+    // extension, the desktop application.
+    let graphical = matches!(via, Via::Web | Via::Extension | Via::Desktop);
     // A shared MCP server's process belongs to no one session, so only a
     // hook identity for the call's own tool call can name it.
     let shared = via == Via::Mcp && caller.shared_server;
@@ -271,7 +283,7 @@ pub fn author_of(caller: &CallerEvidence, via: Via, hook: Option<&HookIdentity>)
             started_session
         }
     });
-    let author = if via == Via::Cli && caller.ambiguous_harness && hook.is_none() {
+    let author = if (via == Via::Cli || graphical) && caller.ambiguous_harness && hook.is_none() {
         Author::Unattributed
     } else if let Some(session) = session {
         Author::Agent(session)
@@ -279,8 +291,12 @@ pub fn author_of(caller: &CallerEvidence, via: Via, hook: Option<&HookIdentity>)
         Author::AgentOfHarness(harness.clone())
     } else if via == Via::Mcp {
         Author::UnidentifiedAgent
-    } else if via == Via::Cli && caller.controlling_terminal {
+    } else if (via == Via::Cli && caller.controlling_terminal)
+        || (graphical && caller.process_identified)
+    {
         Author::Operator
+    } else if graphical {
+        Author::Unattributed
     } else if let Some(unit) = caller.unit.as_ref().filter(|unit| !unit.is_empty()) {
         Author::Script(unit.clone())
     } else {

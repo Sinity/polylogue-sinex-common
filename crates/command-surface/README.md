@@ -462,15 +462,25 @@ authorship`; each product keeps its own stored columns.
   available to operations as `RequestContext::metadata`). The server
   records it after its own authentication; it never travels in the request
   JSON.
-- **The rules**, the same in both products: the operator's own surfaces
-  (web, extension, desktop) are the operator; a hook identity from the
+- **The rules**, the same in both products: a hook identity from the
   product's spool refines the caller when it names the caller's harness
   process and, if per call, its tool call (a subagent's names the
   subagent); an MCP call naming its own session is that session; a command
-  line with several harnesses' variables and no harness ancestor is
-  unattributed; otherwise the nearest harness's session wins, then its
-  harness, then a terminal is the operator, then a cgroup unit names a
-  script, and anything else is unattributed.
+  line, web, extension or desktop caller with several harnesses' variables
+  and no harness ancestor is unattributed; otherwise the nearest harness's
+  session wins, then its harness, then a command line on a terminal is the
+  operator, then a cgroup unit names a script, and anything else is
+  unattributed.
+- **Web, extension and desktop follow the calling process too.** A request
+  an agent sends to a product's HTTP interface from its shell is that
+  agent's. It is the operator's when the server identified the connecting
+  process and that process carries no harness identity, as a browser or the
+  desktop application does; its unit does not make it a script, since a
+  browser runs in one. For a request that writes, the server finds the
+  process at the other end of the connection and passes `gather_peer` of
+  it, which marks the evidence `process_identified`. When it cannot find or
+  read that process it passes `CallerEvidence::default()`, and the author
+  is unattributed.
 - **A shared MCP server never guesses a session.** When one server process
   serves several sessions, identity comes per call; without it the author
   is `agent:<origin>`, never the session the server started in.

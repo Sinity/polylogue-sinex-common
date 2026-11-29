@@ -36,6 +36,91 @@ fn id_one_detects_a_product_with_rules_of_its_own() {
 }
 
 #[test]
+fn id_one_detects_a_product_that_makes_every_web_caller_the_operator() {
+    let own_rule = |evidence: &CallerEvidence, via: Via, hook: Option<&HookIdentity>| {
+        if via == Via::Web {
+            Authorship {
+                author: Author::Operator,
+                via,
+            }
+        } else {
+            author_of(evidence, via, hook)
+        }
+    };
+    assert!(checks::id_one(own_rule).is_err());
+}
+
+#[test]
+fn web_extension_and_desktop_callers_follow_their_process() {
+    // The evidence a server gathers from the connecting process: an agent's
+    // shell under its harness, a browser in its own unit, and no process.
+    let from_agent_shell = select(
+        &environment(&[("CLAUDE_CODE_SESSION_ID", "main"), ("CLAUDECODE", "1")]),
+        &[(42, harness("claude-code"))],
+        true,
+        Some("shell.scope".into()),
+    );
+    let from_harness_without_session = select(
+        &BTreeMap::new(),
+        &[(17, harness("gemini-cli"))],
+        false,
+        None,
+    );
+    let from_browser = select(&BTreeMap::new(), &[], false, Some("browser.scope".into()));
+    let from_bare_process = select(&BTreeMap::new(), &[], false, None);
+    let from_several_harnesses = select(
+        &environment(&[
+            ("CLAUDE_CODE_SESSION_ID", "one"),
+            ("CODEX_THREAD_ID", "two"),
+        ]),
+        &[],
+        false,
+        Some("browser.scope".into()),
+    );
+    let nobody = CallerEvidence::default();
+    let cases = [
+        (&from_agent_shell, "agent:claude-code:main"),
+        (&from_harness_without_session, "agent:gemini-cli"),
+        (&from_browser, "operator"),
+        (&from_bare_process, "operator"),
+        (&from_several_harnesses, "unattributed"),
+        (&nobody, "unattributed"),
+    ];
+    for via in [Via::Web, Via::Extension, Via::Desktop] {
+        for (evidence, author) in cases {
+            let computed = author_of(evidence, via, None);
+            assert_eq!(computed.author.to_string(), author, "{via:?} {evidence:?}");
+            assert_eq!(computed.via, via);
+        }
+    }
+    // The command line and MCP read the same evidence by their own rules.
+    for (evidence, via, author) in [
+        (&from_agent_shell, Via::Cli, "agent:claude-code:main"),
+        (&from_agent_shell, Via::Mcp, "agent:claude-code:main"),
+        (&from_browser, Via::Cli, "script:browser.scope"),
+        (&from_browser, Via::Mcp, "agent"),
+        (&from_bare_process, Via::Cli, "unattributed"),
+        (&nobody, Via::Cli, "unattributed"),
+        (&nobody, Via::Mcp, "agent"),
+    ] {
+        let computed = author_of(evidence, via, None);
+        assert_eq!(computed.author.to_string(), author, "{via:?} {evidence:?}");
+        assert_eq!(computed.via, via);
+    }
+}
+
+#[test]
+fn only_gathered_evidence_says_its_process_was_identified() {
+    assert!(!CallerEvidence::default().process_identified);
+    assert!(select(&BTreeMap::new(), &[], false, None).process_identified);
+    assert!(gather_current(|_| None).process_identified);
+    assert!(gather_peer(std::process::id()).unwrap().process_identified);
+    // Evidence that does not say its process was identified reads as not.
+    let stored: CallerEvidence = serde_json::from_str(r#"{"controlling_terminal":true}"#).unwrap();
+    assert!(!stored.process_identified);
+}
+
+#[test]
 fn id_shared() {
     let server = CallerEvidence {
         harness: Some(harness("codex")),

@@ -136,7 +136,7 @@ mechanic and nothing else in the shared crates.
 | denominator | the population a number is out of: its count, unit and query |
 | budget | how many tokens an answer may hold (`budget_tokens`); answers are fitted in whole lines |
 | caller, author | who sent a request, gathered from what it carries, and the author computed from it |
-| caller evidence | what a transport observed about a caller: harness, session, tool call, harness process, terminal, cgroup unit, whether its MCP server is shared, the session a call names |
+| caller evidence | what a transport observed about a caller: harness, session, tool call, harness process, terminal, whether its process was identified, cgroup unit, whether its MCP server is shared, the session a call names |
 | harness, agent session | an agent program that runs sessions (`claude-code`, `codex` …), and one of its sessions, `harness:native` |
 | harness ancestor | a harness process above the caller; the nearest one launched it |
 | shared server | an MCP server process serving several sessions, whose start-up variables name none of them |

@@ -148,7 +148,7 @@ pub fn author_cases() -> Vec<AuthorCase> {
             hook: hook.cloned(),
             author,
         };
-    vec![
+    let mut cases = vec![
         case(
             "plain cli is unattributed",
             &blank,
@@ -197,27 +197,6 @@ pub fn author_cases() -> Vec<AuthorCase> {
             Via::Cli,
             None,
             Author::AgentOfHarness(harness("gemini-cli")),
-        ),
-        case(
-            "the web is the operator",
-            &in_harness,
-            Via::Web,
-            None,
-            Author::Operator,
-        ),
-        case(
-            "the extension is the operator",
-            &in_harness,
-            Via::Extension,
-            None,
-            Author::Operator,
-        ),
-        case(
-            "the desktop is the operator",
-            &in_harness,
-            Via::Desktop,
-            None,
-            Author::Operator,
         ),
         case(
             "a harness session is that agent",
@@ -321,7 +300,116 @@ pub fn author_cases() -> Vec<AuthorCase> {
             None,
             Author::Agent(session("claude-code", "other")),
         ),
-    ]
+    ];
+    // Web, extension and desktop follow the calling process the same way.
+    let browser = CallerEvidence {
+        process_identified: true,
+        unit: Some("browser.scope".into()),
+        ..blank.clone()
+    };
+    for (via, names) in [
+        (
+            Via::Web,
+            [
+                "a web caller in a harness session is that agent",
+                "a web caller's matching hook names its subagent",
+                "a web caller under a harness without a session is that harness",
+                "an identified web caller without a harness is the operator",
+                "a web caller nobody identified is unattributed",
+                "a web caller nobody identified is no script either",
+                "a web caller with several harnesses and no ancestor is unattributed",
+            ],
+        ),
+        (
+            Via::Extension,
+            [
+                "an extension caller in a harness session is that agent",
+                "an extension caller's matching hook names its subagent",
+                "an extension caller under a harness without a session is that harness",
+                "an identified extension caller without a harness is the operator",
+                "an extension caller nobody identified is unattributed",
+                "an extension caller nobody identified is no script either",
+                "an extension caller with several harnesses and no ancestor is unattributed",
+            ],
+        ),
+        (
+            Via::Desktop,
+            [
+                "a desktop caller in a harness session is that agent",
+                "a desktop caller's matching hook names its subagent",
+                "a desktop caller under a harness without a session is that harness",
+                "an identified desktop caller without a harness is the operator",
+                "a desktop caller nobody identified is unattributed",
+                "a desktop caller nobody identified is no script either",
+                "a desktop caller with several harnesses and no ancestor is unattributed",
+            ],
+        ),
+    ] {
+        let [
+            agent,
+            subagent,
+            harness_only,
+            operator,
+            unknown,
+            unit_only,
+            several,
+        ] = names;
+        cases.extend([
+            case(
+                agent,
+                &CallerEvidence {
+                    process_identified: true,
+                    ..in_harness.clone()
+                },
+                via,
+                None,
+                Author::Agent(session("claude-code", "main")),
+            ),
+            case(
+                subagent,
+                &CallerEvidence {
+                    process_identified: true,
+                    ..in_harness.clone()
+                },
+                via,
+                Some(&hook),
+                Author::Agent(session("claude-code", "agent-worker")),
+            ),
+            case(
+                harness_only,
+                &CallerEvidence {
+                    harness: Some(harness("gemini-cli")),
+                    ..browser.clone()
+                },
+                via,
+                None,
+                Author::AgentOfHarness(harness("gemini-cli")),
+            ),
+            case(operator, &browser, via, None, Author::Operator),
+            case(unknown, &blank, via, None, Author::Unattributed),
+            case(
+                unit_only,
+                &CallerEvidence {
+                    unit: Some("worker.service".into()),
+                    ..blank.clone()
+                },
+                via,
+                None,
+                Author::Unattributed,
+            ),
+            case(
+                several,
+                &CallerEvidence {
+                    ambiguous_harness: true,
+                    ..browser.clone()
+                },
+                via,
+                None,
+                Author::Unattributed,
+            ),
+        ]);
+    }
+    cases
 }
 
 /// `id-one`: `compute` gives every shared caller fixture its author. Each
