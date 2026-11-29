@@ -535,6 +535,7 @@ fn answer_wire_keeps_outcome_value_and_envelope_apart() {
         Answer::empty(json!([])),
         Answer::degraded(json!([1]), vec!["one source".into()]),
         Answer::error(Failure::new(FailureKind::NotFound, "missing")),
+        Answer::error_after(json!([1]), Failure::new(FailureKind::Refused, "refused")),
     ] {
         let mut answer = answer.with_note("a note");
         answer.envelope.read_as = Some("rows in the synthetic unit".into());
@@ -551,8 +552,20 @@ fn answer_wire_keeps_outcome_value_and_envelope_apart() {
             answer
         );
     }
+    // README, "One answer contract": a value beside an error is what
+    // completed before the failure.
     let error_with_value = json!({"outcome": "error", "error": {"kind": "io", "message": "x", "retryable": false}, "value": [1]});
-    assert!(serde_json::from_value::<Answer<Value>>(error_with_value).is_err());
+    assert_eq!(
+        serde_json::from_value::<Answer<Value>>(error_with_value)
+            .unwrap()
+            .outcome,
+        Outcome::ErrorAfter {
+            value: json!([1]),
+            error: Failure::new(FailureKind::Io, "x"),
+        }
+    );
+    let error_without_failure = json!({"outcome": "error", "value": [1]});
+    assert!(serde_json::from_value::<Answer<Value>>(error_without_failure).is_err());
     let ok_without_value = json!({"outcome": "ok"});
     assert!(serde_json::from_value::<Answer<Value>>(ok_without_value).is_err());
 }

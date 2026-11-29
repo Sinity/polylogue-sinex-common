@@ -5,7 +5,8 @@
 //! an output. `{name}` captures one host label, one path segment or one query
 //! value, with optional literal text before and after it in the same piece
 //! (`intl-{locale}`, `{id}.pdf`); `{name*}` as the last path piece captures
-//! the rest of the path, slashes included. Captures are inserted into the
+//! the rest of the path, slashes included. A capture declared numeric takes
+//! ASCII digits only. Captures are inserted into the
 //! output as they appear in the URL (still percent-encoded); the output is
 //! then parsed as ordinary reference or locator text, which decodes them and
 //! checks the identifier. A pattern whose output does not parse does not
@@ -36,6 +37,8 @@ struct Piece {
     before: String,
     capture: Option<String>,
     after: String,
+    /// The capture takes ASCII digits only.
+    numeric: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -113,6 +116,22 @@ impl UrlPattern {
         if !self.literal_captures.iter().any(|capture| capture == name) {
             self.literal_captures.push(name.to_owned());
         }
+        Ok(self)
+    }
+
+    /// Restrict this capture to ASCII digits, such as the account number in
+    /// `/u/{account}/app/{id}`: a URL with anything else in its place does
+    /// not have this pattern's shape.
+    pub fn with_numeric_capture(mut self, name: &str) -> Result<Self, PatternError> {
+        let piece = self
+            .host
+            .iter_mut()
+            .chain(&mut self.path)
+            .chain(&mut self.rest)
+            .chain(self.query.iter_mut().map(|(_, piece)| piece))
+            .find(|piece| piece.capture.as_deref() == Some(name))
+            .ok_or_else(|| PatternError::UnknownCapture(name.to_owned()))?;
+        piece.numeric = true;
         Ok(self)
     }
 
@@ -222,6 +241,7 @@ impl Piece {
                     before: text.to_owned(),
                     capture: None,
                     after: String::new(),
+                    numeric: false,
                 },
                 false,
             ));
@@ -251,6 +271,7 @@ impl Piece {
                 before: text[..open].to_owned(),
                 capture: Some(name.to_owned()),
                 after: after.to_owned(),
+                numeric: false,
             },
             is_rest,
         ))
@@ -267,7 +288,8 @@ impl Piece {
                 let value = text
                     .strip_prefix(self.before.as_str())?
                     .strip_suffix(self.after.as_str())?;
-                if value.is_empty() {
+                if value.is_empty() || (self.numeric && !value.bytes().all(|b| b.is_ascii_digit()))
+                {
                     return None;
                 }
                 captured.insert(name, value);

@@ -285,14 +285,19 @@ request arrived.
 ## Answers
 
 One answer contract serves every operation of both products on every
-surface. A failure is returned in place of the value, never beside a partial
-one.
+surface. A failed read returns its failure in place of the value, never
+beside the rows it had gathered. A request that failed after part of it
+completed and kept its effects (a line whose later step failed, after
+writes that committed) is still an `error`, and carries what completed as
+its value beside the failure (`Outcome::ErrorAfter`, `Answer::error_after`):
+the caller sees the failure first, with the completed replies and their undo
+lines. Text surfaces print what completed and then the failure.
 
 **The envelope:**
 
 | Field | Meaning |
 |---|---|
-| `outcome` | `ok`, `empty`, `degraded` (with `missing`, naming what the answer lacks) or `error` (with the failure, and no value; `stopped_early` is one, in the table below) |
+| `outcome` | `ok`, `empty`, `degraded` (with `missing`, naming what the answer lacks) or `error` (with the failure; no value, except what completed before a failure that came partway; `stopped_early` is one, in the table below) |
 | `count` | how many rows or items the question has, whatever was shown |
 | `shown` | how many this answer holds |
 | `left_out` | `[{what, count, expand}]`: what was not shown, how much, and an expand handle |
@@ -519,9 +524,13 @@ seen` reads from the mark; an explicit position works as before (`Since`).
 
 Every operation belongs to one class: **local** (answered without the
 daemon: help, grammar-only completion, refusals of malformed input),
-**status**, **completion**, **read**, **search** or **aggregate**. The class
-gives the request's default deadline; each product sets its classes' budgets
-and default deadlines on its interfaces page.
+**status**, **completion**, **picker** (an interactive picker's candidates,
+keystrokes and preview), **read**, **write** (one write acknowledged as
+committed), **search**, **brief** (a context package assembled from several
+reads) or **aggregate**. `LatencyClass` is the one declaration of them, and
+the class gives the request's default deadline; each product sets its
+classes' budgets and default deadlines on its interfaces page, and a class
+it sets no deadline for has none.
 
 - Every request carries its read deadline. `connection_timeout` adds 50 ms
   for connecting and waiting for readiness. Once the request is accepted, the

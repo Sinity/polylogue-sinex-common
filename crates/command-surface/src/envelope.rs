@@ -1,10 +1,11 @@
 //! The request and answer envelopes every surface of both products carries.
 //!
-//! An answer is an outcome (a value, or a failure and no value) plus the
-//! envelope: how many rows there are and how many are shown, what was left
-//! out and how to read it, the follow-ups, how the query was read, the
-//! positions it read at, the coverage of the sources behind it, who asked,
-//! and the tokens its text used.
+//! An answer is an outcome (a value, a failure and no value, or a failure
+//! with what completed before it) plus the envelope: how many rows there
+//! are and how many are shown, what was left out and how to read it, the
+//! follow-ups, how the query was read, the positions it read at, the
+//! coverage of the sources behind it, who asked, and the tokens its text
+//! used.
 use crate::{Authorship, Failure, FailureKind, Position};
 use query_language::coverage::CoverageState;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -16,21 +17,31 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LatencyClass {
+    /// Answered without the daemon.
     Local,
     Status,
     Completion,
+    /// An interactive picker's candidates, keystrokes and preview.
+    Picker,
     Read,
+    /// One write acknowledged as committed.
+    Write,
     Search,
+    /// A context package assembled from several reads.
+    Brief,
     Aggregate,
 }
 
 impl LatencyClass {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Local,
         Self::Status,
         Self::Completion,
+        Self::Picker,
         Self::Read,
+        Self::Write,
         Self::Search,
+        Self::Brief,
         Self::Aggregate,
     ];
     #[cfg(feature = "runtime")]
@@ -197,7 +208,8 @@ pub struct Next {
     pub request: RunnableRequest,
 }
 
-/// What came back: a value with how complete it is, or a failure and no value.
+/// What came back: a value with how complete it is, a failure and no value,
+/// or a failure with what completed before it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome<T> {
     Ok(T),
@@ -211,6 +223,15 @@ pub enum Outcome<T> {
         missing: Vec<String>,
     },
     Error(Failure),
+    /// The request failed after part of it completed and kept its effects:
+    /// `value` holds what completed (the earlier steps of a line, with their
+    /// replies and undo lines) and `error` what stopped it. It is an `error`
+    /// outcome on every surface, with the value beside the failure. A read
+    /// that ran out is a plain `Error`: rows it had gathered are not a value.
+    ErrorAfter {
+        value: T,
+        error: Failure,
+    },
 }
 
 impl<T> Outcome<T> {
@@ -219,13 +240,24 @@ impl<T> Outcome<T> {
             Self::Ok(_) => "ok",
             Self::Empty(_) => "empty",
             Self::Degraded { .. } => "degraded",
-            Self::Error(_) => "error",
+            Self::Error(_) | Self::ErrorAfter { .. } => "error",
         }
     }
+    /// The value, which under an error is what completed before it.
     pub fn value(&self) -> Option<&T> {
         match self {
-            Self::Ok(value) | Self::Empty(value) | Self::Degraded { value, .. } => Some(value),
+            Self::Ok(value)
+            | Self::Empty(value)
+            | Self::Degraded { value, .. }
+            | Self::ErrorAfter { value, .. } => Some(value),
             Self::Error(_) => None,
+        }
+    }
+    /// The failure of an error outcome, with or without a value beside it.
+    pub fn failure(&self) -> Option<&Failure> {
+        match self {
+            Self::Error(error) | Self::ErrorAfter { error, .. } => Some(error),
+            Self::Ok(_) | Self::Empty(_) | Self::Degraded { .. } => None,
         }
     }
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Outcome<U> {
@@ -237,6 +269,10 @@ impl<T> Outcome<T> {
                 missing,
             },
             Self::Error(error) => Outcome::Error(error),
+            Self::ErrorAfter { value, error } => Outcome::ErrorAfter {
+                value: map(value),
+                error,
+            },
         }
     }
 }
@@ -403,6 +439,11 @@ impl<T> Answer<T> {
     pub fn error(error: Failure) -> Self {
         Self::from(Outcome::Error(error))
     }
+    /// A failure after part of the request completed: `value` is what
+    /// completed and stays in effect.
+    pub fn error_after(value: T, error: Failure) -> Self {
+        Self::from(Outcome::ErrorAfter { value, error })
+    }
     pub fn with_next(mut self, label: impl Into<String>, request: RunnableRequest) -> Self {
         self.envelope.next.push(Next {
             label: label.into(),
@@ -419,26 +460,23 @@ impl<T> Answer<T> {
             Outcome::Ok(_) => 0,
             Outcome::Empty(_) => 1,
             Outcome::Degraded { .. } => 5,
-            Outcome::Error(error) => error.kind.exit_code(),
+            Outcome::Error(error) | Outcome::ErrorAfter { error, .. } => error.kind.exit_code(),
         }
     }
     pub fn http_status(&self) -> Option<u16> {
-        match &self.outcome {
-            Outcome::Error(error) => error.kind.http_status(),
-            _ => Some(200),
+        match self.failure() {
+            Some(error) => error.kind.http_status(),
+            None => Some(200),
         }
     }
     pub fn value(&self) -> Option<&T> {
         self.outcome.value()
     }
     pub fn failure(&self) -> Option<&Failure> {
-        match &self.outcome {
-            Outcome::Error(error) => Some(error),
-            _ => None,
-        }
+        self.outcome.failure()
     }
     pub fn is_error(&self) -> bool {
-        matches!(self.outcome, Outcome::Error(_))
+        self.failure().is_some()
     }
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Answer<U> {
         Answer {
@@ -465,8 +503,9 @@ enum OutcomeName {
     Error,
 }
 
-/// The wire form: `outcome`, then `value` or `error`, then the envelope's
-/// fields beside them. A present `value` of JSON null is a value.
+/// The wire form: `outcome`, then `value` or `error` (both when an error
+/// came after part of the request completed), then the envelope's fields
+/// beside them. A present `value` of JSON null is a value.
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct AnswerWire<T> {
@@ -490,8 +529,9 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[allow(dead_code)]
 struct AnswerSchema<T> {
     outcome: OutcomeName,
-    /// Present unless the outcome is `error`; an MCP answer in text form
-    /// leaves it out, its rows being in the text part.
+    /// Present unless the outcome is `error`, where it is present only as
+    /// what completed before the failure; an MCP answer in text form leaves
+    /// it out, its rows being in the text part.
     #[serde(default)]
     value: Option<T>,
     /// Present only when the outcome is `error`.
@@ -525,6 +565,9 @@ impl<T: Serialize> Serialize for Answer<T> {
                 (OutcomeName::Degraded, Some(value), None, missing)
             }
             Outcome::Error(error) => (OutcomeName::Error, None, Some(error), &[]),
+            Outcome::ErrorAfter { value, error } => {
+                (OutcomeName::Error, Some(value), Some(error), &[])
+            }
         };
         AnswerWireRef {
             outcome,
@@ -552,9 +595,12 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Answer<T> {
             (OutcomeName::Error, None, Some(error)) if wire.missing.is_empty() => {
                 Outcome::Error(error)
             }
+            (OutcomeName::Error, Some(value), Some(error)) if wire.missing.is_empty() => {
+                Outcome::ErrorAfter { value, error }
+            }
             (OutcomeName::Error, ..) => {
                 return Err(D::Error::custom(
-                    "an error answer has an error and no value",
+                    "an error answer has an error and names nothing missing",
                 ));
             }
             (_, _, Some(_)) => return Err(D::Error::custom("only an error answer has an error")),

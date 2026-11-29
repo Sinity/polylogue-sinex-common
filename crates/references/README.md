@@ -194,6 +194,10 @@ declares `with_literal_capture("id")` on its pattern. The shared substitution
 escapes that capture before the ordinary reference parse, preserving `%2F`,
 `%25` and `@` as identity text. Other captures keep their decoded meaning.
 The declaration is refused if the pattern has no capture by that name.
+A capture that is a number in the provider's URLs, such as the account in
+`/u/{account}/app/{id}`, is declared with `with_numeric_capture("account")`:
+it takes ASCII digits only, and a URL with anything else there does not have
+the pattern's shape.
 Patterns with a literal capture match the original URL, preserving escape
 spelling before locator canonicalization; other patterns keep matching the
 canonical URL. A URL fragment stays the reference's separate selector.

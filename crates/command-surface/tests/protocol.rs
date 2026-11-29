@@ -62,12 +62,51 @@ fn null_deadline_lifts_while_missing_uses_class() {
             .is_none()
     );
 }
+// README, "One answer contract": an error carries a value only as what
+// completed before a failure that came partway.
 #[test]
-fn error_cannot_deserialize_beside_partial_value() {
-    let failure = Answer::<Value>::error(Failure::new(FailureKind::Timeout, "scan stopped"));
-    let mut value = serde_json::to_value(failure).unwrap();
-    value["value"] = json!([1]);
-    assert!(serde_json::from_value::<Answer<Value>>(value).is_err());
+fn an_error_after_completed_work_carries_it_beside_the_failure() {
+    let refused = Failure::new(FailureKind::Refused, "the second step was refused");
+    let answer = Answer::error_after(json!({"steps": ["tagged"]}), refused.clone());
+    assert!(answer.is_error());
+    assert_eq!(answer.outcome.name(), "error");
+    assert_eq!(answer.failure(), Some(&refused));
+    assert_eq!(answer.value(), Some(&json!({"steps": ["tagged"]})));
+    assert_eq!(answer.exit_code(), FailureKind::Refused.exit_code());
+    assert_eq!(answer.http_status(), FailureKind::Refused.http_status());
+    let wire = serde_json::to_value(&answer).unwrap();
+    assert_eq!(wire["outcome"], "error");
+    assert_eq!(wire["value"], json!({"steps": ["tagged"]}));
+    assert_eq!(wire["error"]["message"], "the second step was refused");
+    assert_eq!(
+        serde_json::from_value::<Answer<Value>>(wire.clone()).unwrap(),
+        answer
+    );
+    // The typed value is mapped like any other, and the failure kept.
+    let counted = answer
+        .clone()
+        .map(|value| value["steps"].as_array().unwrap().len());
+    assert_eq!(
+        counted.outcome,
+        Outcome::ErrorAfter {
+            value: 1,
+            error: refused.clone()
+        }
+    );
+    // A plain error has no value on the wire and reads back as one.
+    let plain = Answer::<Value>::error(refused.clone());
+    let plain_wire = serde_json::to_value(&plain).unwrap();
+    assert!(plain_wire.get("value").is_none());
+    assert_eq!(
+        serde_json::from_value::<Answer<Value>>(plain_wire)
+            .unwrap()
+            .outcome,
+        Outcome::Error(refused)
+    );
+    // Only a degraded answer names missing parts.
+    let mut with_missing = wire;
+    with_missing["missing"] = json!(["index"]);
+    assert!(serde_json::from_value::<Answer<Value>>(with_missing).is_err());
 }
 #[test]
 fn resume_from_last_event_id_or_reload() {

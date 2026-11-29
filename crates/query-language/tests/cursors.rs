@@ -84,6 +84,44 @@ fn cursor_refusals() {
 }
 
 #[test]
+fn a_cursor_is_lowercase_hex_and_reads_either_case() {
+    let seal = CursorSeal::new([3; 32]);
+    let data = continuation();
+    let cursor = seal.seal(&data).unwrap();
+    assert!(
+        cursor
+            .as_str()
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
+    // The first byte is the format version, 1.
+    assert!(cursor.as_str().starts_with("01"));
+    let upper = SealedCursor::from_wire(cursor.as_str().to_uppercase());
+    assert_eq!(
+        seal.open(&upper, data.context.question, resolve_zone, |_| true)
+            .unwrap()
+            .after,
+        data.after
+    );
+    for malformed in [
+        format!("{}0", cursor.as_str()),
+        format!("{}zz", cursor.as_str()),
+        cursor.as_str().replacen('0', "g", 1),
+    ] {
+        let error = seal
+            .open(
+                &SealedCursor::from_wire(malformed),
+                data.context.question,
+                resolve_zone,
+                |_| true,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidQuery);
+        assert_eq!(error.message, "the cursor encoding is invalid");
+    }
+}
+
+#[test]
 fn page_is_not_the_answer_context() {
     let seal = CursorSeal::new([3; 32]);
     let data = continuation();

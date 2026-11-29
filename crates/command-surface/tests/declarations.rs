@@ -76,6 +76,93 @@ impl Operation for WrongInput {
     }
 }
 
+/// Completes its text, then fails: a line whose later step failed.
+struct Stopped;
+impl Operation for Stopped {
+    type Request = Input;
+    type Response = String;
+    fn execute(&self, request: Input, _: RequestContext) -> OperationFuture<'_, Answer<String>> {
+        Box::pin(async move {
+            Answer::error_after(
+                request.text,
+                Failure::new(FailureKind::Conflict, "the next step lost a race"),
+            )
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_error_after_completed_work_is_dispatched_and_rendered_with_its_value() {
+    let declarations = declarations();
+    let mut table = OperationTable::new(declarations.clone());
+    table.bind("read", Stopped).unwrap();
+    let request = RunnableRequest::new("read", json!({"text": "tagged"}), "r-1");
+    let answer = table
+        .call_as(
+            request.clone(),
+            Via::Cli,
+            Caller::default(),
+            Default::default(),
+        )
+        .await;
+    assert_eq!(
+        answer.outcome,
+        Outcome::ErrorAfter {
+            value: json!("tagged"),
+            error: Failure::new(FailureKind::Conflict, "the next step lost a race"),
+        }
+    );
+    assert_eq!(answer.exit_code(), FailureKind::Conflict.exit_code());
+    // Text prints what completed, then the failure.
+    let text =
+        declarations.render_answer(Via::Cli, Some(&request), answer.clone(), TextStyle::Plain);
+    assert_eq!(
+        text.value_text,
+        "tagged\nerror (conflict): the next step lost a race\n"
+    );
+    // With `format: json` what completed travels as data.
+    let mut as_json = request;
+    as_json.format = Format::Json;
+    let json = declarations.render_answer(Via::Cli, Some(&as_json), answer, TextStyle::Plain);
+    assert_eq!(
+        json.value_text,
+        "error (conflict): the next step lost a race\n"
+    );
+    assert_eq!(json.answer.value(), Some(&json!("tagged")));
+    // An answer with no request to render its value by still shows the failure.
+    let unnamed = declarations.render_answer(Via::Cli, None, json.answer, TextStyle::Plain);
+    assert_eq!(
+        unnamed.value_text,
+        "error (conflict): the next step lost a race\n"
+    );
+}
+
+#[test]
+fn every_latency_class_keeps_its_own_deadline_and_name() {
+    let mut deadlines = Deadlines::default();
+    for (number, class) in (1..).zip(LatencyClass::ALL) {
+        assert_eq!(deadlines.get(class), None);
+        deadlines.set(class, Some(Duration::from_millis(number)));
+    }
+    for (number, class) in (1..).zip(LatencyClass::ALL) {
+        assert_eq!(deadlines.get(class), Some(Duration::from_millis(number)));
+    }
+    assert_eq!(
+        serde_json::to_value(LatencyClass::ALL).unwrap(),
+        json!([
+            "local",
+            "status",
+            "completion",
+            "picker",
+            "read",
+            "write",
+            "search",
+            "brief",
+            "aggregate"
+        ])
+    );
+}
+
 #[test]
 fn binding_uses_existing_declarations_and_rejects_schema_drift_and_duplicates() {
     let declarations = declarations();

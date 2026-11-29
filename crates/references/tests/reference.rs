@@ -456,6 +456,125 @@ fn default_provider_captures_keep_their_decoded_reference_meaning() {
 }
 
 #[test]
+fn a_numeric_capture_takes_digits_only() {
+    let pattern = |path: &str, query: &[(&str, &str)], host: &str, capture: &str| {
+        UrlPattern::new(host, path, query, "session:gemini:{id}")
+            .unwrap()
+            .with_numeric_capture(capture)
+            .unwrap()
+    };
+    let url = |text: &str| url::Url::parse(text).unwrap();
+    let account = pattern("/u/{account}/app/{id}", &[], "gemini.google.com", "account");
+    for (address, output) in [
+        (
+            "https://gemini.google.com/u/0/app/demo",
+            Some("session:gemini:demo"),
+        ),
+        (
+            "https://gemini.google.com/u/17/app/demo",
+            Some("session:gemini:demo"),
+        ),
+        ("https://gemini.google.com/u/account/app/demo", None),
+        ("https://gemini.google.com/u/1a/app/demo", None),
+        ("https://gemini.google.com/u/-1/app/demo", None),
+        ("https://gemini.google.com/u/%31/app/demo", None),
+        ("https://gemini.google.com/u//app/demo", None),
+    ] {
+        assert_eq!(account.apply(&url(address)).as_deref(), output, "{address}");
+    }
+    // The digit rule holds wherever the capture sits: beside literal text,
+    // in a host label, in a query value and in the rest of the path.
+    let beside_text = pattern("/page-{number}.html/{id}", &[], "example.com", "number");
+    assert!(
+        beside_text
+            .apply(&url("https://example.com/page-12.html/demo"))
+            .is_some()
+    );
+    assert!(
+        beside_text
+            .apply(&url("https://example.com/page-x.html/demo"))
+            .is_none()
+    );
+    let in_host = pattern("/{id}", &[], "shard{number}.example.com", "number");
+    assert!(
+        in_host
+            .apply(&url("https://shard3.example.com/demo"))
+            .is_some()
+    );
+    assert!(
+        in_host
+            .apply(&url("https://shardx.example.com/demo"))
+            .is_none()
+    );
+    let in_query = pattern("/{id}", &[("page", "{number}")], "example.com", "number");
+    assert!(
+        in_query
+            .apply(&url("https://example.com/demo?page=2"))
+            .is_some()
+    );
+    assert!(
+        in_query
+            .apply(&url("https://example.com/demo?page=two"))
+            .is_none()
+    );
+    let in_rest = pattern("/{id}/{number*}", &[], "example.com", "number");
+    assert!(
+        in_rest
+            .apply(&url("https://example.com/demo/2024"))
+            .is_some()
+    );
+    assert!(
+        in_rest
+            .apply(&url("https://example.com/demo/2024/05"))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_numeric_capture_reaches_the_catalog_and_must_be_declared() {
+    let patterns = ["/app/{id}", "/u/{account}/app/{id}"]
+        .into_iter()
+        .map(|path| {
+            let pattern =
+                UrlPattern::new("gemini.google.com", path, &[], "session:gemini:{id}").unwrap();
+            if path.contains("{account}") {
+                pattern.with_numeric_capture("account").unwrap()
+            } else {
+                pattern
+            }
+        })
+        .collect();
+    let catalog = Catalog::new(
+        Product::Polylogue,
+        vec![polylogue().with_patterns(patterns)],
+    )
+    .unwrap();
+    for (address, id) in [
+        ("https://gemini.google.com/app/demo", Some("gemini:demo")),
+        (
+            "https://gemini.google.com/u/0/app/demo",
+            Some("gemini:demo"),
+        ),
+        ("https://gemini.google.com/u/account/app/demo", None),
+    ] {
+        let reference = catalog.read_url(address).unwrap();
+        let object = match reference.target() {
+            Target::Object(object) => Some(object.id().to_owned()),
+            _ => None,
+        };
+        assert_eq!(object.as_deref(), id, "{address}");
+    }
+    let error = UrlPattern::new("gemini.google.com", "/app/{id}", &[], "session:gemini:{id}")
+        .unwrap()
+        .with_numeric_capture("account")
+        .unwrap_err();
+    assert_eq!(
+        error,
+        references::PatternError::UnknownCapture("account".into())
+    );
+}
+
+#[test]
 fn a_literal_capture_must_be_declared_by_its_pattern() {
     let error = UrlPattern::new("chatgpt.com", "/c/{id}", &[], "session:chatgpt:{id}")
         .unwrap()

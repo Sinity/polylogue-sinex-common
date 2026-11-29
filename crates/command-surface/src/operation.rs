@@ -788,9 +788,16 @@ fn answer_request<O: Operation>(
                 missing,
             } => Outcome::Degraded { value, missing },
             Outcome::Error(error) => Outcome::Error(error),
+            Outcome::ErrorAfter {
+                value: Ok(value),
+                error,
+            } => Outcome::ErrorAfter { value, error },
             Outcome::Ok(Err(error))
             | Outcome::Empty(Err(error))
             | Outcome::Degraded {
+                value: Err(error), ..
+            }
+            | Outcome::ErrorAfter {
                 value: Err(error), ..
             } => Outcome::Error(Failure::new(FailureKind::Io, error.to_string())),
         };
@@ -907,7 +914,7 @@ impl<S: StreamOperation> ErasedStream for S {
 
 /// A product declares its own budgets. No deadline is a universal size limit.
 #[derive(Clone, Debug, Default)]
-pub struct Deadlines([Option<Duration>; 6]);
+pub struct Deadlines([Option<Duration>; LatencyClass::ALL.len()]);
 impl Deadlines {
     pub fn set(&mut self, class: LatencyClass, deadline: Option<Duration>) {
         self.0[class.index()] = deadline;
@@ -1081,15 +1088,26 @@ impl OperationDeclarations {
         answer: &Answer<Value>,
         style: TextStyle,
     ) -> Result<String, Failure> {
-        match &answer.outcome {
-            Outcome::Error(error) => Ok(format!(
+        let error_line = |error: &Failure| {
+            format!(
                 "error ({}): {}\n",
                 error.kind.name(),
                 terminal_text(&error.message)
-            )),
+            )
+        };
+        let rendered = |value: &Value| {
+            self.answer_renderer(operation)?(value.clone(), Some(style))
+                .map(|text| text.expect("text style requests rendering"))
+        };
+        match &answer.outcome {
+            Outcome::Error(error) => Ok(error_line(error)),
+            // What completed, then the failure that stopped the rest.
+            Outcome::ErrorAfter { value, error } if !operation.is_empty() => {
+                Ok(rendered(value)? + &error_line(error))
+            }
+            Outcome::ErrorAfter { error, .. } => Ok(error_line(error)),
             Outcome::Ok(value) | Outcome::Empty(value) | Outcome::Degraded { value, .. } => {
-                self.answer_renderer(operation)?(value.clone(), Some(style))
-                    .map(|text| text.expect("text style requests rendering"))
+                rendered(value)
             }
         }
     }
@@ -1870,14 +1888,19 @@ impl OperationTable {
             outcome,
             mut envelope,
         } = answer;
+        let checked = |error: Failure| {
+            let native = error
+                .code
+                .as_deref()
+                .is_some_and(|code| operation.accepts_native_failure_code(code, error.kind));
+            self.checked_failure(error, spec, native)
+        };
         let outcome = match outcome {
-            Outcome::Error(error) => {
-                let native = error
-                    .code
-                    .as_deref()
-                    .is_some_and(|code| operation.accepts_native_failure_code(code, error.kind));
-                Outcome::Error(self.checked_failure(error, spec, native))
-            }
+            Outcome::Error(error) => Outcome::Error(checked(error)),
+            Outcome::ErrorAfter { value, error } => Outcome::ErrorAfter {
+                value,
+                error: checked(error),
+            },
             Outcome::Degraded { missing, .. } if missing.is_empty() => {
                 Outcome::Error(Failure::new(
                     FailureKind::Io,

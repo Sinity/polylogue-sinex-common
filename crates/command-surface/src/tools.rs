@@ -312,7 +312,7 @@ impl Forms {
         envelope: &crate::Envelope,
     ) -> String {
         let mut text = String::new();
-        if let Outcome::Error(error) = outcome {
+        if let Some(error) = outcome.failure() {
             match (error.caret(), error.position) {
                 (Some(caret), _) => {
                     text.push_str(&terminal_text(caret));
@@ -699,6 +699,11 @@ impl OperationDeclarations {
         let json = request.is_some_and(|request| request.format == Format::Json);
         let full = match &answer.outcome {
             Outcome::Error(_) => self.render_text("", &answer, style).unwrap_or_default(),
+            // With `format: json` what completed travels as data, and the
+            // text is the failure alone.
+            Outcome::ErrorAfter { .. } if json || streamed || operation.is_empty() => {
+                self.render_text("", &answer, style).unwrap_or_default()
+            }
             _ if json || streamed || operation.is_empty() => String::new(),
             _ => self
                 .render_text(operation, &answer, style)

@@ -112,7 +112,7 @@ mechanic and nothing else in the shared crates.
 | operation declarations | the typed list of a product's operations, their schemas, surfaces and rendering, from which the CLI, socket, HTTP and MCP are generated; usable without handlers (`OperationDeclarations`) |
 | operation table | a product's operation declarations bound to the handlers that run them (`OperationTable`) |
 | request, answer | what a caller sends, and what it gets back: an outcome and an envelope |
-| outcome | what kind of answer came back: `ok`, `empty`, `degraded` (with what is missing) or `error` (a failure and no value) |
+| outcome | what kind of answer came back: `ok`, `empty`, `degraded` (with what is missing) or `error` (a failure, with no value or with what completed before it) |
 | failure, failure kind | a typed error, and its stable name on the wire |
 | internal failure | a failure inside the product that no change to the request fixes: stored data it cannot read, a broken invariant, a task that stopped |
 | failure code | a product's precise failure name, registered once against a shared failure kind |
@@ -122,7 +122,7 @@ mechanic and nothing else in the shared crates.
 | caret | the failing input line with a marker under the failing span |
 | suggestion | a corrected query, or a whole request, that runs as given |
 | candidates | what a failing input could have meant, each runnable |
-| latency class | the group an operation belongs to for its default deadline: local, status, completion, read, search, aggregate |
+| latency class | the group an operation belongs to for its default deadline: local, status, completion, picker, read, write, search, brief, aggregate |
 | deadline | how long a request may run; a default any caller can lift |
 | position | where a product's stream of changes stands: its index generation and commit counter, `generation:counter`; an event's ID, what a read stood at, a seen mark's place |
 | not built, not yet available | a request needing an index or derived product that does not exist until built; a request the product cannot answer yet because it is still opening |

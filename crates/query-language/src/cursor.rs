@@ -77,7 +77,7 @@ impl CursorSeal {
         bytes.extend_from_slice(&payload);
         let signature = self.signature(&bytes);
         bytes.extend_from_slice(signature.as_bytes());
-        Ok(SealedCursor(hex(&bytes)))
+        Ok(SealedCursor(hex::encode(&bytes)))
     }
     fn signature(&self, payload: &[u8]) -> blake3::Hash {
         let mut digest = blake3::Hasher::new_keyed(&self.key);
@@ -105,7 +105,7 @@ impl CursorSeal {
     /// checks the expected question and the product's current read authority.
     pub fn authenticate(&self, cursor: &SealedCursor) -> Result<AuthenticatedCursor, Error> {
         let bytes =
-            unhex(cursor.as_str()).ok_or_else(|| invalid("the cursor encoding is invalid"))?;
+            hex::decode(cursor.as_str()).map_err(|_| invalid("the cursor encoding is invalid"))?;
         if bytes.len() < 33 {
             return Err(invalid("the cursor is incomplete"));
         }
@@ -181,35 +181,6 @@ fn stale(message: impl Into<String>) -> Error {
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidQuery, message, 0)
 }
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(DIGITS[(byte >> 4) as usize] as char);
-        out.push(DIGITS[(byte & 15) as usize] as char);
-    }
-    out
-}
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    text.as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?))
-        .collect()
-}
-fn digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Unknown values sort last in either direction; row identity is always the
 /// final ascending key. Products use this ordering when compiling keyset SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
