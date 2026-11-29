@@ -4,7 +4,7 @@ use query_language::{
     ast::{ConditionKind, Query, Source, Value},
     catalog::{Catalog, Field, FieldKind, Unit},
     format::format_query,
-    identity::{normal_form, question_id},
+    identity::{normal_form, query_id},
     parse::parse,
     time::{self, Clock, DaySetting, Time},
 };
@@ -111,8 +111,8 @@ fn bound_identity_is_distinct_from_explicit_comparison_and_survives_serde() {
             ConditionKind::Compare { .. }
         ));
         assert_ne!(
-            question_id(&bound, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&comparison, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&bound, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&comparison, &catalog, &BTreeMap::new()).unwrap()
         );
         let decoded: Query = serde_json::from_value(serde_json::to_value(&bound).unwrap()).unwrap();
         assert_eq!(decoded, bound);
@@ -120,8 +120,8 @@ fn bound_identity_is_distinct_from_explicit_comparison_and_survives_serde() {
     let a = parse("events where until:2026-10-05T12:00Z", &catalog).unwrap();
     let b = parse("events where until:2026-10-05T14:00+02:00", &catalog).unwrap();
     assert_eq!(
-        question_id(&a, &catalog, &BTreeMap::new()).unwrap(),
-        question_id(&b, &catalog, &BTreeMap::new()).unwrap()
+        query_id(&a, &catalog, &BTreeMap::new()).unwrap(),
+        query_id(&b, &catalog, &BTreeMap::new()).unwrap()
     );
 }
 

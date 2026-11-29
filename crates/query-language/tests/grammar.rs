@@ -473,7 +473,7 @@ fn mixed_sequences_bind_each_scopes_own_relation_domain() {
 
 #[test]
 fn both_product_catalogs_share_builtin_spelling_and_reference_spacing() {
-    use query_language::{format::format_query, identity::question_id};
+    use query_language::{format::format_query, identity::query_id};
     use std::collections::BTreeMap;
     for catalog in [support::polylogue(), support::sinex()] {
         let unit = catalog
@@ -485,8 +485,8 @@ fn both_product_catalogs_share_builtin_spelling_and_reference_spacing() {
         let lower = parse(&format!("{} | group by day({time})", unit.name), &catalog).unwrap();
         let upper = parse(&format!("{} | group by DAY({time})", unit.name), &catalog).unwrap();
         assert_eq!(
-            question_id(&lower, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&upper, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&lower, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&upper, &catalog, &BTreeMap::new()).unwrap()
         );
         for (attached, spaced) in [
             ("query:Case", "QUERY : Case"),

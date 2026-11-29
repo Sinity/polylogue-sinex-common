@@ -72,8 +72,8 @@ meaning in the other.
 - Percentiles are nearest-rank.
 - Cursors are sealed keyset cursors.
 
-Correction paths produce edits to the original question. The outer parser chains
-those edits until the whole question parses, then checks the resulting tree
+Correction paths produce edits to the original query. The outer parser chains
+those edits until the whole query parses, then checks the resulting tree
 against the catalog once. An intermediate correction need not be runnable.
 
 There is no command-name typo guessing. (ruling 2026-07-05, cc:900c6128-99a3-4986-8ed4-d5d7aacb38fe:e5f52f29-85e8-4cfc-9088-b5ea79b7bccc).
@@ -131,7 +131,7 @@ own compilers. A set inside a set adds its values: `(a|(b|c))` is `(a|b|c)`.
 - **Default unit.** Without a unit, the unit is the product's default
   (Polylogue `sessions`, Sinex `events`). A mixed query names every unit.
 - **Namespaces.** Each catalog declares its product namespace; a prefixed
-  unit resolves to the canonical unit name, preserving question identity.
+  unit resolves to the canonical unit name, preserving query identity.
   Inside a product its own units are unprefixed; the other
   product's units carry `pl.` or `sx.`.
 
@@ -227,7 +227,7 @@ Four operators, each with one meaning in both products:
 |---|---|
 | `where C` | filter; after `group by` it filters groups |
 | `sort by K [asc\|desc], …` | total order; unknowns last; the row identity is the final key. `sort by random[(seed)]`; `sort by rank` names the fused rank |
-| `limit N`, `offset N` | selection; part of the question; no maximum |
+| `limit N`, `offset N` | selection; part of the query; no maximum |
 | `first N [by K]` | per-group selection after `group by` |
 | `group by K, … \| first N` | the first N original input rows of each group in their input order; their original fields and provenance remain available |
 | `distinct [by F]` | deduplication over the declared identity or a field |
@@ -383,14 +383,14 @@ product supplies its lists.
 The normal form has an explicit semantic encoding, independent of Rust AST
 serialization: each construct has one tag and one shape. Source spans,
 known-output markers and display spellings are absent; parameter declarations
-remain part of the question.
+remain part of the query.
 
 - **`query:<hash>`** is the BLAKE3 of the normal form and its declared
   parameter types, written as a two-element JSON array in the canonical JSON
   of [`canonical-json`](../canonical-json/README.md) without a tag (stored
   names and kept results already cite these hashes). One algorithm serves
   both products, and a mixed query has one hash. A name or a transport option
-  is never part of the question.
+  is never part of the query.
 - **`answer:<id>`** names one evaluation: its query, read context, computed
   author, outcome, count and exactness. The product appends the record
   after the answer is sent; a read never waits on it. `answers` and
@@ -553,7 +553,7 @@ the pinned commit position.
   note.
 - **Resolution:** a query resolves its times once, against one `now` and
   one zone, and records them in the answer. A cursor carries them, so every
-  page of one question uses the same times.
+  page of one query uses the same times.
 
 ## The logical day
 
@@ -600,22 +600,22 @@ time condition.
 
 ## Cursors
 
-A cursor continues one question by key, never by offset. It holds the last
+A cursor continues one query by key, never by offset. It holds the last
 row's order-key values with the row's identity as the final key, the
 resolved `now` and zone, the random seed, the product's read positions and
 version bindings (schema, definitions, grants, ranking data), the ranked
-lists' depths, and the question's hash. It is sealed with a key the product
+lists' depths, and the query's hash. It is sealed with a key the product
 holds: opaque to the caller and checked on use. The seal authenticates; it
 does not encrypt.
 
 - Only the page size may change between pages. The count is computed once
-  per question and read position and carried in the cursor.
+  per query and read position and carried in the cursor.
 - A product resolving an immutable recorded run may authenticate the token
   before lookup with `CursorSeal::authenticate`. The checked cursor exposes
-  only captured context. It must then bind to the question established by the
+  only captured context. It must then bind to the query established by the
   stored object and validate the current request, grants, versions and read
   positions before obtaining a continuation. Captured context grants no authority.
-- A cursor from a different question is `invalid_query`. A cursor whose read
+- A cursor from a different query is `invalid_query`. A cursor whose read
   context the product no longer serves (a rebuilt index, a ranked cursor
   after the ranking data changed) is `stale_cursor`, never a silent restart.
 - Order keys compare exactly: numbers as exact decimals, unknowns last in

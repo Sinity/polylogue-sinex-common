@@ -5,7 +5,7 @@ use crate::{Error, ErrorKind};
 
 /// Render capital boolean operators and piped transforms while preserving
 /// whether a source unit was explicit or inherited.
-/// A round trip through this catalog must preserve the canonical question. This
+/// A round trip through this catalog must preserve the canonical query. This
 /// also refuses manually constructed trees the language cannot express.
 pub fn format_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     let text = render_query(query, catalog)?;

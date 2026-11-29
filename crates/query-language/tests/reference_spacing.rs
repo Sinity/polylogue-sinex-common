@@ -4,7 +4,7 @@ use query_language::{
     catalog::*,
     complete::{complete, requirements},
     format::format_query,
-    identity::question_id,
+    identity::query_id,
     parse::parse,
 };
 use std::collections::BTreeMap;
@@ -54,8 +54,8 @@ fn reference_colon_spacing_preserves_identity_and_canonical_format() {
         ] {
             let query = parse(&text, &catalog).unwrap();
             assert_eq!(
-                question_id(&original, &catalog, &BTreeMap::new()).unwrap(),
-                question_id(&query, &catalog, &BTreeMap::new()).unwrap(),
+                query_id(&original, &catalog, &BTreeMap::new()).unwrap(),
+                query_id(&query, &catalog, &BTreeMap::new()).unwrap(),
                 "{text}"
             );
             assert_eq!(
@@ -75,13 +75,13 @@ fn reference_colon_spacing_preserves_identity_and_canonical_format() {
     assert_eq!(condition.span, Span { start: 13, end: 26 });
     assert!(matches!(&condition.kind, ConditionKind::Saved { name, .. } if name == "Écho"));
     assert_ne!(
-        question_id(
+        query_id(
             &parse("query:Écho", &catalog).unwrap(),
             &catalog,
             &BTreeMap::new()
         )
         .unwrap(),
-        question_id(
+        query_id(
             &parse("query:écho", &catalog).unwrap(),
             &catalog,
             &BTreeMap::new()
@@ -108,8 +108,8 @@ fn declared_builtin_names_are_case_insensitive_but_fields_and_text_are_exact() {
         )
         .unwrap();
         assert_eq!(
-            question_id(&lower, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&upper, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&lower, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&upper, &catalog, &BTreeMap::new()).unwrap()
         );
         assert_eq!(
             format_query(&upper, &catalog).unwrap(),
@@ -128,13 +128,13 @@ fn declared_builtin_names_are_case_insensitive_but_fields_and_text_are_exact() {
     assert!(parse("source:a and source:b", &catalog).is_err());
     assert!(parse("source:a AND source:b", &catalog).is_ok());
     assert_ne!(
-        question_id(
+        query_id(
             &parse("source:A", &catalog).unwrap(),
             &catalog,
             &BTreeMap::new()
         )
         .unwrap(),
-        question_id(
+        query_id(
             &parse("source:a", &catalog).unwrap(),
             &catalog,
             &BTreeMap::new()
@@ -198,8 +198,8 @@ fn spaced_reference_completion_uses_original_utf8_spans_and_decoded_prefixes() {
         let query = parse(&applied, &catalog).unwrap();
         let formatted = format_query(&query, &catalog).unwrap();
         assert_eq!(
-            question_id(&query, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(
+            query_id(&query, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(
                 &parse(&formatted, &catalog).unwrap(),
                 &catalog,
                 &BTreeMap::new()
@@ -237,8 +237,8 @@ fn conditional_saved_and_kept_names_use_the_same_spacing_and_quoting() {
             )
             .unwrap();
             assert_eq!(
-                question_id(&a, &catalog, &BTreeMap::new()).unwrap(),
-                question_id(&b, &catalog, &BTreeMap::new()).unwrap()
+                query_id(&a, &catalog, &BTreeMap::new()).unwrap(),
+                query_id(&b, &catalog, &BTreeMap::new()).unwrap()
             );
             format_query(&b, &catalog).unwrap();
         }

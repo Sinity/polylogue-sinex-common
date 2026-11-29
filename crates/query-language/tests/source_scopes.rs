@@ -1,5 +1,5 @@
 use query_language::{
-    ErrorKind, ast::*, bind::bind, catalog::*, format::format_query, identity::question_id,
+    ErrorKind, ast::*, bind::bind, catalog::*, format::format_query, identity::query_id,
     parse::parse,
 };
 use std::collections::BTreeMap;
@@ -122,8 +122,8 @@ fn grouped_promoted_aliases_types_and_closed_sets_come_from_output_snapshot() {
     )
     .unwrap();
     assert_eq!(
-        question_id(&a, &catalog, &BTreeMap::new()).unwrap(),
-        question_id(&b, &catalog, &BTreeMap::new()).unwrap()
+        query_id(&a, &catalog, &BTreeMap::new()).unwrap(),
+        query_id(&b, &catalog, &BTreeMap::new()).unwrap()
     );
     assert!(bind(&a, &catalog).is_ok());
     assert_eq!(
@@ -246,8 +246,8 @@ fn inline_saved_conditions_remain_distinct_from_piped_filters() {
     ));
     assert_eq!(piped.transforms.len(), 1);
     assert_ne!(
-        question_id(&inline, &catalog, &BTreeMap::new()).unwrap(),
-        question_id(&piped, &catalog, &BTreeMap::new()).unwrap()
+        query_id(&inline, &catalog, &BTreeMap::new()).unwrap(),
+        query_id(&piped, &catalog, &BTreeMap::new()).unwrap()
     );
     assert!(matches!(
         bind(&inline, &catalog).unwrap().query().source,
@@ -377,8 +377,8 @@ fn explicit_units_keep_saved_and_result_predicates_distinct_from_sources() {
         });
         let implicit = parse(&format!("({literal})"), &catalog).unwrap();
         assert_eq!(
-            question_id(&source, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&implicit, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&source, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&implicit, &catalog, &BTreeMap::new()).unwrap()
         );
         for text in [
             format!("sessions where {literal}"),
@@ -400,8 +400,8 @@ fn explicit_units_keep_saved_and_result_predicates_distinct_from_sources() {
                 matches!(condition.kind, ConditionKind::Reference { .. })
             });
             assert_ne!(
-                question_id(&source, &catalog, &BTreeMap::new()).unwrap(),
-                question_id(&explicit, &catalog, &BTreeMap::new()).unwrap()
+                query_id(&source, &catalog, &BTreeMap::new()).unwrap(),
+                query_id(&explicit, &catalog, &BTreeMap::new()).unwrap()
             );
             let rendered = format_query(&explicit, &catalog).unwrap();
             let parsed = parse(&rendered, &catalog).unwrap();
@@ -413,8 +413,8 @@ fn explicit_units_keep_saved_and_result_predicates_distinct_from_sources() {
                 }
             ));
             assert_eq!(
-                question_id(&explicit, &catalog, &BTreeMap::new()).unwrap(),
-                question_id(&parsed, &catalog, &BTreeMap::new()).unwrap()
+                query_id(&explicit, &catalog, &BTreeMap::new()).unwrap(),
+                query_id(&parsed, &catalog, &BTreeMap::new()).unwrap()
             );
         }
     }
@@ -525,14 +525,11 @@ fn local_namespace_prefix_has_one_unit_identity() {
     let mut catalog = catalog();
     catalog.namespace = Some("pl".into());
     let canonical = parse("sessions", &catalog).unwrap();
-    let id = question_id(&canonical, &catalog, &BTreeMap::new()).unwrap();
+    let id = query_id(&canonical, &catalog, &BTreeMap::new()).unwrap();
     for text in ["pl.sessions", "PL.SESSIONS"] {
         let parsed = parse(text, &catalog).unwrap();
         assert_eq!(parsed, canonical, "{text}");
-        assert_eq!(
-            question_id(&parsed, &catalog, &BTreeMap::new()).unwrap(),
-            id
-        );
+        assert_eq!(query_id(&parsed, &catalog, &BTreeMap::new()).unwrap(), id);
     }
     catalog.units.push(Unit {
         name: "sx.events".into(),
@@ -612,8 +609,8 @@ fn quoted_native_references_round_trip_without_stealing_scoped_fields() {
         let text = format_query(&query, &catalog).unwrap();
         let parsed = parse(&text, &catalog).unwrap();
         assert_eq!(
-            question_id(&parsed, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&query, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&parsed, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&query, &catalog, &BTreeMap::new()).unwrap(),
             "{text}"
         );
     }

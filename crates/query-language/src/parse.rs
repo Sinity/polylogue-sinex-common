@@ -181,12 +181,12 @@ pub(crate) fn starts_with_source(text: &str, catalog: &Catalog) -> bool {
                     .is_some_and(|(field, _)| source_namespace(field).is_some())
         })
 }
-/// Parse a complete question using one immutable vocabulary snapshot.
+/// Parse a complete query using one immutable vocabulary snapshot.
 pub fn parse(text: &str, catalog: &Catalog) -> Result<Query, Error> {
     match parse_once(text, catalog) {
         Ok(query) => Ok(query),
         Err(mut error) => {
-            // A suggestion is a complete question that parses as given, also
+            // A suggestion is a complete query that parses as given, also
             // when more than one mistake needs the same kind of correction.
             let mut candidate = error.suggestion.take();
             let mut seen = BTreeSet::new();

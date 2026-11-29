@@ -1,7 +1,7 @@
 //! Authenticated keyset continuations, with transport page size outside identity.
 use crate::{
     Error, ErrorKind,
-    identity::QuestionId,
+    identity::QueryId,
     time::{Clock, ClockWire, ResolvedTime},
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub struct PageRequest {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CursorContext<C = Clock> {
-    pub question: QuestionId,
+    pub query: QueryId,
     pub clock: C,
     pub resolved_times: Vec<ResolvedTime>,
     pub random_seed: u64,
@@ -88,21 +88,21 @@ impl CursorSeal {
     /// Authenticate before decoding. The product's callback checks retained read
     /// positions and compatible versions against its own authoritative state.
     /// Zone resolution is supplied explicitly and runs only after authentication
-    /// and question binding; the library never consults a global zone database.
+    /// and query binding; the library never consults a global zone database.
     pub fn open(
         &self,
         cursor: &SealedCursor,
-        question: QuestionId,
+        query: QueryId,
         resolve_zone: impl FnOnce(&str) -> Result<jiff::tz::TimeZone, Error>,
         available: impl FnOnce(&CursorContext) -> bool,
     ) -> Result<Continuation, Error> {
         self.authenticate(cursor)?
-            .bind(question, resolve_zone, available)
+            .bind(query, resolve_zone, available)
     }
 
-    /// Authenticate the captured context before resolving a recorded question.
+    /// Authenticate the captured context before resolving a recorded query.
     /// This proves integrity only: no keyset position is exposed until `bind`
-    /// checks the expected question and the product's current read authority.
+    /// checks the expected query and the product's current read authority.
     pub fn authenticate(&self, cursor: &SealedCursor) -> Result<AuthenticatedCursor, Error> {
         let bytes =
             hex::decode(cursor.as_str()).map_err(|_| invalid("the cursor encoding is invalid"))?;
@@ -124,7 +124,7 @@ impl CursorSeal {
     }
 }
 
-/// A cursor whose seal checked out, not yet bound to the question it pages.
+/// A cursor whose seal checked out, not yet bound to the query it pages.
 /// Products may inspect its recorded context to load an immutable run or pack;
 /// that lookup must also validate the current request against its stored
 /// executable representation. Authentication never supplies a grant.
@@ -137,18 +137,18 @@ impl AuthenticatedCursor {
         &self.record.context
     }
 
-    /// Bind to the question established by the owning stored object, resolve its
+    /// Bind to the query established by the owning stored object, resolve its
     /// clock, and check current grants, versions and retained read positions.
-    /// A product must not derive `question` solely from this capture itself.
+    /// A product must not derive `query` solely from this capture itself.
     pub fn bind(
         self,
-        question: QuestionId,
+        query: QueryId,
         resolve_zone: impl FnOnce(&str) -> Result<jiff::tz::TimeZone, Error>,
         available: impl FnOnce(&CursorContext) -> bool,
     ) -> Result<Continuation, Error> {
         let record = self.record;
-        if record.context.question != question {
-            return Err(invalid("the cursor belongs to a different question"));
+        if record.context.query != query {
+            return Err(invalid("the cursor belongs to a different query"));
         }
         let zone = resolve_zone(&record.context.clock.day.zone)
             .map_err(|error| stale(format!("the cursor zone cannot be resolved: {error}")))?;
@@ -156,7 +156,7 @@ impl AuthenticatedCursor {
         let continuation = Continuation {
             after: record.after,
             context: CursorContext {
-                question: context.question,
+                query: context.query,
                 clock: context
                     .clock
                     .resolve(zone)
@@ -176,7 +176,7 @@ impl AuthenticatedCursor {
     }
 }
 fn stale(message: impl Into<String>) -> Error {
-    Error::new(ErrorKind::StaleCursor, message, 0).hint("restart the question without its cursor")
+    Error::new(ErrorKind::StaleCursor, message, 0).hint("restart the query without its cursor")
 }
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidQuery, message, 0)
@@ -197,7 +197,7 @@ pub fn compare_positions(
     use std::cmp::Ordering;
     if left.values.len() != directions.len() || right.values.len() != directions.len() {
         return Err(invalid(
-            "order position does not match the question's sort keys",
+            "order position does not match the query's sort keys",
         ));
     }
     for ((left, right), direction) in left.values.iter().zip(&right.values).zip(directions) {

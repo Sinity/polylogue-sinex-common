@@ -78,8 +78,8 @@ fn normal_form_ignores_spans_and_commutative_order() {
         condition("source", "alpha", 40),
     ]);
     assert_eq!(
-        question_id(&a, &catalog(), &BTreeMap::new()).unwrap(),
-        question_id(&b, &catalog(), &BTreeMap::new()).unwrap()
+        query_id(&a, &catalog(), &BTreeMap::new()).unwrap(),
+        query_id(&b, &catalog(), &BTreeMap::new()).unwrap()
     );
     assert!(
         !normal_form(&a, &catalog())
@@ -97,17 +97,17 @@ fn selection_and_parameter_types_change_identity() {
         kind: TransformKind::Limit { count: 2 },
     });
     assert_ne!(
-        question_id(&a, &catalog(), &BTreeMap::new()).unwrap(),
-        question_id(&b, &catalog(), &BTreeMap::new()).unwrap()
+        query_id(&a, &catalog(), &BTreeMap::new()).unwrap(),
+        query_id(&b, &catalog(), &BTreeMap::new()).unwrap()
     );
     assert_ne!(
-        question_id(
+        query_id(
             &a,
             &catalog(),
             &BTreeMap::from([("p".into(), "text".into())])
         )
         .unwrap(),
-        question_id(
+        query_id(
             &a,
             &catalog(),
             &BTreeMap::from([("p".into(), "duration".into())])
@@ -249,9 +249,9 @@ fn stored_normal_form_has_feature_independent_canonical_bytes() {
     // This exact independent byte oracle is also exercised with preserve_order
     // enabled, as it is in product feature unions.
     let bytes = format!("[{expected},{{}}]");
-    let expected_id = QuestionId(*blake3::hash(bytes.as_bytes()).as_bytes());
+    let expected_id = QueryId(*blake3::hash(bytes.as_bytes()).as_bytes());
     assert_eq!(
-        question_id(&q, &catalog(), &BTreeMap::new()).unwrap(),
+        query_id(&q, &catalog(), &BTreeMap::new()).unwrap(),
         expected_id
     );
     let mut reversed = form.clone();
@@ -271,7 +271,7 @@ fn stored_normal_form_has_feature_independent_canonical_bytes() {
     reverse(&mut reversed);
     assert_ne!(reversed.to_string(), expected);
     assert_eq!(
-        question_id_from_normal_form(&reversed, &BTreeMap::new()).unwrap(),
+        query_id_from_normal_form(&reversed, &BTreeMap::new()).unwrap(),
         expected_id
     );
 }
@@ -281,8 +281,8 @@ fn stored_identity_validates_normalization_and_parameter_types() {
     let form = normal_form(&query(vec![condition("source", "alpha", 0)]), &catalog()).unwrap();
     let declarations = BTreeMap::from([("input".into(), "text".into())]);
     assert_eq!(
-        question_id_from_normal_form(&form, &declarations).unwrap(),
-        question_id(
+        query_id_from_normal_form(&form, &declarations).unwrap(),
+        query_id(
             &query(vec![condition("source", "alpha", 99)]),
             &catalog(),
             &declarations
@@ -290,17 +290,17 @@ fn stored_identity_validates_normalization_and_parameter_types() {
         .unwrap()
     );
     assert_ne!(
-        question_id_from_normal_form(&form, &declarations).unwrap(),
-        question_id_from_normal_form(&form, &BTreeMap::new()).unwrap()
+        query_id_from_normal_form(&form, &declarations).unwrap(),
+        query_id_from_normal_form(&form, &BTreeMap::new()).unwrap()
     );
     let mut noncanonical = form.clone();
     noncanonical["span"] = serde_json::json!({"start":0,"end":1});
-    assert!(question_id_from_normal_form(&noncanonical, &declarations).is_err());
-    assert!(question_id_from_normal_form(&serde_json::json!(null), &declarations).is_err());
+    assert!(query_id_from_normal_form(&noncanonical, &declarations).is_err());
+    assert!(query_id_from_normal_form(&serde_json::json!(null), &declarations).is_err());
 }
 
 /// Spellings that differ only in an explicit name equal to the default name
-/// are the same question.
+/// are the same query.
 #[test]
 fn default_names_spelled_out_are_the_same_question() {
     let native = catalog();

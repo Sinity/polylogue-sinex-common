@@ -16,7 +16,7 @@ pub struct Catalog {
     pub functions: Vec<Function>,
     pub extensions: Vec<Extension>,
     pub references: Vec<ReferenceForm>,
-    /// Immutable product-derived outputs of expanded saved questions and kept results.
+    /// Immutable product-derived outputs of expanded saved queries and kept results.
     #[serde(default)]
     pub source_outputs: Vec<SourceOutput>,
 }
@@ -47,7 +47,7 @@ pub struct OutputSchema {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceOutput {
     pub source: OutputSource,
-    /// The columns the saved question or kept result produces.
+    /// The columns the saved query or kept result produces.
     pub schema: OutputSchema,
 }
 impl Catalog {
@@ -73,7 +73,7 @@ impl Catalog {
     pub fn field(&self, unit: &str, name: &str) -> Option<&Field> {
         self.unit(unit)?.fields.iter().find(|f| f.name == name)
     }
-    /// The output schema a saved question or kept result source reads.
+    /// The output schema a saved query or kept result source reads.
     pub fn source_output(&self, source: &Source) -> Option<&OutputSchema> {
         self.source_outputs
             .iter()

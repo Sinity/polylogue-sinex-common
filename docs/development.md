@@ -67,7 +67,7 @@ These properties hold for every input and are checked by generated or exhaustive
 
 - Query filters compose: `Q | where A | where B` equals `Q | where A AND B` (`query-language`, `filter_composition`).
 - An unknown value satisfies neither a condition nor its negation (`filter_three_valued`).
-- Formatting a parsed question parses back to the same question, in both products' spellings (`roundtrip`, `polylogue_forms_roundtrip`, `sinex_forms_roundtrip`).
+- Formatting a parsed query parses back to the same query, in both products' spellings (`roundtrip`, `polylogue_forms_roundtrip`, `sinex_forms_roundtrip`).
 - Spellings with one normal form share one identity (`duration_gap_spellings_and_catalog_unknown_words_share_identity`, `associative_and_idempotent_conditions_share_identity`).
 - Fused rankings equal an independent oracle, and reading only as deep as needed gives the exact answer (`rank_fusion_oracle`, `rank_early_stop_exact`).
 - The current revision of authored records is a pure function of their revision links (`authored`, `currency_pure_function`, `currency_middle_withdrawal`).

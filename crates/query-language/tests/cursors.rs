@@ -2,7 +2,7 @@ use proptest::prelude::*;
 use query_language::{
     ErrorKind,
     cursor::*,
-    identity::QuestionId,
+    identity::QueryId,
     time::{Clock, DaySetting},
 };
 use std::{collections::BTreeMap, num::NonZeroUsize};
@@ -14,7 +14,7 @@ fn resolve_zone(name: &str) -> Result<jiff::tz::TimeZone, query_language::Error>
 fn continuation() -> Continuation {
     Continuation {
         context: CursorContext {
-            question: QuestionId([8; 32]),
+            query: QueryId([8; 32]),
             clock: Clock::new(
                 "2026-03-29T00:00:00Z".parse().unwrap(),
                 DaySetting::new(
@@ -41,7 +41,7 @@ fn cursor_refusals() {
     let data = continuation();
     let cursor = seal.seal(&data).unwrap();
     let opened = seal
-        .open(&cursor, data.context.question, resolve_zone, |context| {
+        .open(&cursor, data.context.query, resolve_zone, |context| {
             context.read_positions["sx"] == "commit:43"
         })
         .unwrap();
@@ -49,20 +49,20 @@ fn cursor_refusals() {
     assert_eq!(opened.context.clock, data.context.clock);
     assert_eq!(opened.context.random_seed, 47);
     assert_eq!(
-        seal.open(&cursor, QuestionId([9; 32]), resolve_zone, |_| true)
+        seal.open(&cursor, QueryId([9; 32]), resolve_zone, |_| true)
             .unwrap_err()
             .kind,
         ErrorKind::InvalidQuery
     );
     assert_eq!(
-        seal.open(&cursor, data.context.question, resolve_zone, |_| false)
+        seal.open(&cursor, data.context.query, resolve_zone, |_| false)
             .unwrap_err()
             .kind,
         ErrorKind::StaleCursor
     );
     assert_eq!(
         CursorSeal::new([4; 32])
-            .open(&cursor, data.context.question, resolve_zone, |_| true)
+            .open(&cursor, data.context.query, resolve_zone, |_| true)
             .unwrap_err()
             .kind,
         ErrorKind::InvalidQuery
@@ -73,7 +73,7 @@ fn cursor_refusals() {
     assert_eq!(
         seal.open(
             &changed,
-            data.context.question,
+            data.context.query,
             |_| panic!("unverified zone reached resolver"),
             |_| panic!("unverified payload reached authority")
         )
@@ -98,7 +98,7 @@ fn a_cursor_is_lowercase_hex_and_reads_either_case() {
     assert!(cursor.as_str().starts_with("01"));
     let upper = SealedCursor::from_wire(cursor.as_str().to_uppercase());
     assert_eq!(
-        seal.open(&upper, data.context.question, resolve_zone, |_| true)
+        seal.open(&upper, data.context.query, resolve_zone, |_| true)
             .unwrap()
             .after,
         data.after
@@ -111,7 +111,7 @@ fn a_cursor_is_lowercase_hex_and_reads_either_case() {
         let error = seal
             .open(
                 &SealedCursor::from_wire(malformed),
-                data.context.question,
+                data.context.query,
                 resolve_zone,
                 |_| true,
             )
@@ -134,12 +134,12 @@ fn page_is_not_the_answer_context() {
         let context = seal
             .open(
                 request.cursor.as_ref().unwrap(),
-                data.context.question,
+                data.context.query,
                 resolve_zone,
                 |_| true,
             )
             .unwrap();
-        assert_eq!(context.context.question, data.context.question);
+        assert_eq!(context.context.query, data.context.query);
         assert_eq!(context.after, data.after);
     }
 }
@@ -150,12 +150,12 @@ proptest! {
         let mut data=continuation(); data.after.row_identity=identity;
         data.after.values=values.into_iter().map(serde_json::Value::from).collect(); data.context.random_seed=seed;
         let seal=CursorSeal::new([3;32]); let cursor=seal.seal(&data).unwrap();
-        let decoded=seal.open(&cursor,data.context.question, resolve_zone, |_|true).unwrap();
+        let decoded=seal.open(&cursor,data.context.query, resolve_zone, |_|true).unwrap();
         prop_assert_eq!(decoded.after,data.after);prop_assert_eq!(decoded.context.random_seed,seed);
     }
     #[test]
     fn arbitrary_cursor_bytes_never_panic(text in ".*") {
-        let _=CursorSeal::new([3;32]).open(&SealedCursor::from_wire(text),QuestionId([0;32]), resolve_zone, |_|true);
+        let _=CursorSeal::new([3;32]).open(&SealedCursor::from_wire(text),QueryId([0;32]), resolve_zone, |_|true);
     }
 }
 
@@ -275,7 +275,7 @@ fn cursor_zone_resolution_is_explicit_and_mismatches_are_stale() {
     let error = seal
         .open(
             &token,
-            data.context.question,
+            data.context.query,
             |name| {
                 assert_eq!(name, "Europe/Warsaw");
                 Ok(jiff::tz::TimeZone::get("America/New_York").unwrap())
@@ -287,7 +287,7 @@ fn cursor_zone_resolution_is_explicit_and_mismatches_are_stale() {
     let error = seal
         .open(
             &token,
-            data.context.question,
+            data.context.query,
             |_| {
                 Err(query_language::Error::new(
                     ErrorKind::BadValue,
@@ -302,8 +302,8 @@ fn cursor_zone_resolution_is_explicit_and_mismatches_are_stale() {
     let error = seal
         .open(
             &token,
-            QuestionId([0; 32]),
-            |_| panic!("another question reached zone resolution"),
+            QueryId([0; 32]),
+            |_| panic!("another query reached zone resolution"),
             |_| true,
         )
         .unwrap_err();
@@ -321,9 +321,9 @@ fn authenticated_captured_context_still_requires_question_and_read_authority() {
     assert_eq!(
         authenticated
             .bind(
-                QuestionId([9; 32]),
-                |_| panic!("a different question reached zone resolution"),
-                |_| panic!("a different question reached read authority"),
+                QueryId([9; 32]),
+                |_| panic!("a different query reached zone resolution"),
+                |_| panic!("a different query reached read authority"),
             )
             .unwrap_err()
             .kind,
@@ -332,7 +332,7 @@ fn authenticated_captured_context_still_requires_question_and_read_authority() {
     let refused = seal
         .authenticate(&cursor)
         .unwrap()
-        .bind(data.context.question, resolve_zone, |context| {
+        .bind(data.context.query, resolve_zone, |context| {
             context.versions["grants"] == "revoked"
         })
         .unwrap_err();
@@ -340,7 +340,7 @@ fn authenticated_captured_context_still_requires_question_and_read_authority() {
     let opened = seal
         .authenticate(&cursor)
         .unwrap()
-        .bind(data.context.question, resolve_zone, |context| {
+        .bind(data.context.query, resolve_zone, |context| {
             context.versions["grants"] == "v3" && context.read_positions["sx"] == "commit:43"
         })
         .unwrap();

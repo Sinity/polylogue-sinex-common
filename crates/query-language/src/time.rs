@@ -1,6 +1,6 @@
 //! Pure time resolution, logical-day boundaries and whole-period comparisons.
 //!
-//! Callers supply one clock for a question and keep its resolved values for all
+//! Callers supply one clock for a query and keep its resolved values for all
 //! continuations. All intervals are half-open and retain nanosecond precision.
 use crate::semantics::Truth;
 use crate::{Error, ErrorKind};

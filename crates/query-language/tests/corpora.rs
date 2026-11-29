@@ -1,6 +1,6 @@
 //! Synthetic predecessor examples from both products, each with its one
 //! shared spelling. A former spelling that changed is refused; it never
-//! parses to a different question.
+//! parses to a different query.
 use crate::support;
 use query_language::{ast::*, catalog::Catalog, parse::parse};
 

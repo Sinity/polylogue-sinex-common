@@ -3,7 +3,7 @@ use query_language::{
     bind::{BoundQuery, bind},
     catalog::{Catalog, Field, FieldKind, OutputSchema, OutputSource, SourceOutput, Unit},
     format::format_query,
-    identity::question_id,
+    identity::query_id,
     parse::parse,
 };
 
@@ -66,8 +66,8 @@ fn native_membership_accepts_projected_rhs_and_preserves_left_columns() {
         let rendered = format_query(query.query(), &catalog).unwrap();
         let round_trip = checked(&rendered, &catalog);
         assert_eq!(
-            question_id(query.query(), &catalog, &Default::default()).unwrap(),
-            question_id(round_trip.query(), &catalog, &Default::default()).unwrap()
+            query_id(query.query(), &catalog, &Default::default()).unwrap(),
+            query_id(round_trip.query(), &catalog, &Default::default()).unwrap()
         );
         let projected = checked(
             &format!("sessions | fields title | {name} (conversation | fields id)"),

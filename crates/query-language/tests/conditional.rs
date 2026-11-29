@@ -3,7 +3,7 @@ use query_language::{
     catalog::*,
     conformance::{Dataset, ReferenceEvaluator, Row, Scalar},
     format::format_query,
-    identity::question_id,
+    identity::query_id,
     parse::parse,
     scope::{Origin, TypeRule},
 };
@@ -98,8 +98,8 @@ fn conditional_equality_is_exact_unknown_aware_and_round_trips() {
     let formatted = format_query(&query, &catalog).unwrap();
     let reparsed = parse(&formatted, &catalog).unwrap();
     assert_eq!(
-        question_id(&query, &catalog, &BTreeMap::new()).unwrap(),
-        question_id(&reparsed, &catalog, &BTreeMap::new()).unwrap()
+        query_id(&query, &catalog, &BTreeMap::new()).unwrap(),
+        query_id(&reparsed, &catalog, &BTreeMap::new()).unwrap()
     );
     for query in [&query, &reparsed] {
         let rows = ReferenceEvaluator::new(&data).execute(query).unwrap().rows;

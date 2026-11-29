@@ -5,7 +5,7 @@ use query_language::{
     bind::bind,
     conformance::*,
     format::format_query,
-    identity::{normal_form, question_id},
+    identity::{normal_form, query_id},
     parse::parse,
 };
 use std::collections::BTreeMap;
@@ -32,8 +32,8 @@ fn explicit_pick_keys_bind_inner_output_and_local_candidate_metadata() {
             keys: vec![key("match.id", false)],
         };
         assert_ne!(
-            question_id(&nearest, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&explicit, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&nearest, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&explicit, &catalog, &BTreeMap::new()).unwrap()
         );
         let wire = serde_json::to_value(&nearest).unwrap();
         assert!(wire["source"]["condition"]["kind"].get("pick").is_none());
@@ -49,8 +49,8 @@ fn explicit_pick_keys_bind_inner_output_and_local_candidate_metadata() {
             normal_form(&parse(&rendered, &catalog).unwrap(), &catalog).unwrap()
         );
         assert_ne!(
-            question_id(&nearest, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&query, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&nearest, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&query, &catalog, &BTreeMap::new()).unwrap()
         );
         assert!(bound.typing().operands.iter().any(|operand| {
             operand.result.field.kind == query_language::catalog::FieldKind::Duration
@@ -317,8 +317,8 @@ fn condition_order_is_commutative_and_match_exposure_happens_after_its_predicate
         bind(&left, &catalog).unwrap();
         bind(&right, &catalog).unwrap();
         assert_eq!(
-            question_id(&left, &catalog, &BTreeMap::new()).unwrap(),
-            question_id(&right, &catalog, &BTreeMap::new()).unwrap()
+            query_id(&left, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&right, &catalog, &BTreeMap::new()).unwrap()
         );
         let mut left = left;
         let mut right = right;
@@ -400,14 +400,14 @@ fn question_identity_keeps_order_occurrences_and_nonpublishing_boolean_wrappers(
             &catalog,
         )
         .unwrap();
-        let id = question_id(&query, &catalog, &BTreeMap::new()).unwrap();
+        let id = query_id(&query, &catalog, &BTreeMap::new()).unwrap();
         if let Some(single_id) = single_id {
             assert_ne!(id, single_id);
         } else {
             single_id = Some(id);
         }
         let bound = bind(&query, &catalog).unwrap().into_query();
-        assert_eq!(id, question_id(&bound, &catalog, &BTreeMap::new()).unwrap());
+        assert_eq!(id, query_id(&bound, &catalog, &BTreeMap::new()).unwrap());
         let rendered = format_query(&query, &catalog).unwrap();
         let reparsed = parse(&rendered, &catalog).unwrap();
         assert_eq!(
@@ -455,8 +455,8 @@ fn question_identity_keeps_order_occurrences_and_nonpublishing_boolean_wrappers(
     )
     .unwrap();
     assert_eq!(
-        question_id(&one, &catalog, &BTreeMap::new()).unwrap(),
-        question_id(&duplicate, &catalog, &BTreeMap::new()).unwrap()
+        query_id(&one, &catalog, &BTreeMap::new()).unwrap(),
+        query_id(&duplicate, &catalog, &BTreeMap::new()).unwrap()
     );
     let pure = parse("events where source = outer", &catalog).unwrap();
     for (predicate, same) in [
@@ -466,8 +466,8 @@ fn question_identity_keeps_order_occurrences_and_nonpublishing_boolean_wrappers(
         let duplicate = parse(&format!("events where {predicate}"), &catalog).unwrap();
         // OR is also a default-binding boundary for ordinary field conditions.
         assert_eq!(
-            question_id(&pure, &catalog, &BTreeMap::new()).unwrap()
-                == question_id(&duplicate, &catalog, &BTreeMap::new()).unwrap(),
+            query_id(&pure, &catalog, &BTreeMap::new()).unwrap()
+                == query_id(&duplicate, &catalog, &BTreeMap::new()).unwrap(),
             same,
             "{predicate}"
         );

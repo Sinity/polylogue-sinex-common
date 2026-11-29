@@ -3,7 +3,7 @@ use query_language::{
     ast::{ConditionKind, Source, Value},
     bind::bind,
     catalog::{Catalog, Field, FieldKind, Unit},
-    identity::question_id,
+    identity::query_id,
     number::{is_decimal, is_integer},
     parse::parse,
 };
@@ -117,9 +117,9 @@ fn parser_and_binder_share_exact_validation_and_retain_the_raw_scalar() {
             matches!(&condition.kind, ConditionKind::Match { value: Value::Scalar { text, .. }, .. } if text == lexeme)
         );
     }
-    for question in ["integer:1.25", "decimal:NaN", "decimal:inf"] {
+    for query in ["integer:1.25", "decimal:NaN", "decimal:inf"] {
         assert_eq!(
-            parse(question, &catalog).unwrap_err().kind,
+            parse(query, &catalog).unwrap_err().kind,
             ErrorKind::BadValue
         );
     }
@@ -129,7 +129,7 @@ fn parser_and_binder_share_exact_validation_and_retain_the_raw_scalar() {
 fn high_precision_literals_have_distinct_identity_while_integral_spellings_agree() {
     let catalog = catalog();
     let identity =
-        |text| question_id(&parse(text, &catalog).unwrap(), &catalog, &BTreeMap::new()).unwrap();
+        |text| query_id(&parse(text, &catalog).unwrap(), &catalog, &BTreeMap::new()).unwrap();
     assert_ne!(
         identity("decimal:1.00000000000000000000000000000000001"),
         identity("decimal:1.00000000000000000000000000000000002")
@@ -142,7 +142,7 @@ fn high_precision_literals_have_distinct_identity_while_integral_spellings_agree
 fn huge_exponents_share_exact_canonical_identity_without_expanding_their_magnitude() {
     let catalog = catalog();
     let identity =
-        |text| question_id(&parse(text, &catalog).unwrap(), &catalog, &BTreeMap::new()).unwrap();
+        |text| query_id(&parse(text, &catalog).unwrap(), &catalog, &BTreeMap::new()).unwrap();
     assert_eq!(
         identity("decimal:1e100000000000000000000000000000000"),
         identity("decimal:10e99999999999999999999999999999999")

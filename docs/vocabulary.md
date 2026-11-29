@@ -31,9 +31,9 @@ mechanic and nothing else in the shared crates.
 |---|---|
 | catalog | a product's units or tables, their fields, closed-set values and defaults |
 | compiler | a product's translation of a parsed query into execution |
-| normal form | the canonical parsed question, with source spans removed and commutative operands ordered |
+| normal form | the canonical parsed query, with source spans removed and commutative operands ordered |
 | canonical JSON | the bytes every identity hash reads: a domain tag, a zero byte, then JSON with object keys sorted and numbers as the value holds them |
-| question identity | the BLAKE3 hash of the normal form and declared parameter types |
+| query identity | the BLAKE3 hash of the normal form and declared parameter types |
 | read position | a product-owned retained view that a continuation reads |
 | version binding | a schema, definition, grant or ranking version fixed for a continuation |
 | unit | what a query reads rows of (a product's sessions, events, tables …) |
@@ -60,14 +60,14 @@ mechanic and nothing else in the shared crates.
 | unknown | the third truth value: a condition over a missing value is neither true nor false |
 | closed set | the fixed list of values a field may hold |
 | namespace | the `pl.` or `sx.` prefix that says which product a unit belongs to |
-| page size | how many rows travel in one response; never part of the question |
-| cursor | the sealed key that continues one question from its last row |
+| page size | how many rows travel in one response; never part of the query |
+| cursor | the sealed key that continues one query from its last row |
 | logical day | the day a person reads: from the start hour in the configured zone to the same hour the next day |
 | day setting | the zone and start hour that define the logical day (`DaySetting`) |
 | time quality | where an event time came from: intrinsic, captured, file modification time, the operator, or unknown |
 | precision | how exact a time is: `instant` to `year`, or `bounded` with an end |
 | coarse time | a time whose precision is a period rather than an instant |
-| output schema | the typed fields and optional main time of an expanded saved question or kept result |
+| output schema | the typed fields and optional main time of an expanded saved query or kept result |
 | implicit source | a source whose omitted unit inherits the enclosing actual row domain |
 | bound query | a query whose source output scopes and suffix fields have passed shared binding |
 | time bound | a `since` lower bound or `until` exclusive upper bound, preserved as its own query operation |

@@ -1,4 +1,4 @@
-//! The question identity vocabulary is independent of the Rust syntax wire format:
+//! The query identity vocabulary is independent of the Rust syntax wire format:
 //! each construct has one tag and one shape, so two queries hash alike exactly
 //! when their normal forms are equal.
 use crate::ast::*;

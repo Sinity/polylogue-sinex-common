@@ -19,16 +19,14 @@ fn roundtrip(text: &str, catalog: &Catalog) {
 fn repeated_field_disjunctions_keep_their_default_binding_boundary() {
     let catalog = support::polylogue();
     let leaf = parse("messages where active:false", &catalog).unwrap();
-    let leaf_id =
-        query_language::identity::question_id(&leaf, &catalog, &Default::default()).unwrap();
+    let leaf_id = query_language::identity::query_id(&leaf, &catalog, &Default::default()).unwrap();
     let mut previous_id = None;
     for text in [
         "messages where (active:false OR active:false)",
         "messages where (active:false OR (active:false OR active:false))",
     ] {
         let query = parse(text, &catalog).unwrap();
-        let id =
-            query_language::identity::question_id(&query, &catalog, &Default::default()).unwrap();
+        let id = query_language::identity::query_id(&query, &catalog, &Default::default()).unwrap();
         assert_ne!(id, leaf_id, "{text}");
         if let Some(previous) = previous_id {
             assert_eq!(id, previous, "{text}");
@@ -50,7 +48,7 @@ fn repeated_field_disjunctions_keep_their_default_binding_boundary() {
         roundtrip(text, &catalog);
     }
 }
-/// Formatting a parsed question reparses to the
+/// Formatting a parsed query reparses to the
 /// same normal form, and formatting again is stable.
 #[test]
 fn polylogue_forms_roundtrip() {

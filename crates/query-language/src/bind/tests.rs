@@ -75,7 +75,7 @@ const TRANSFORMS: &[&str] = &[
     "| sort by count desc",
 ];
 
-/// The sinex synthetic catalog with one saved question's output declared.
+/// The sinex synthetic catalog with one saved query's output declared.
 fn with_outputs() -> Catalog {
     let mut catalog = support::sinex();
     let commands = catalog.unit("commands").unwrap().clone();
@@ -157,7 +157,7 @@ fn agrees(text: &str, parse_catalog: &Catalog, bound_catalog: &Catalog) -> Resul
 /// Every source with every condition and every transform, and every pair of
 /// transforms after a plain source: binding agrees with parsing, both when
 /// the catalog is the one the text was parsed with and when a saved
-/// question's output becomes known only at binding.
+/// query's output becomes known only at binding.
 #[test]
 fn binding_a_parsed_tree_agrees_with_parsing_its_text() {
     let plain = support::sinex();

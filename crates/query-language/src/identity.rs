@@ -1,4 +1,4 @@
-//! Canonical question identity. Paging and resolved clocks never enter this form.
+//! Canonical query identity. Paging and resolved clocks never enter this form.
 use crate::{Error, ErrorKind, ast::Query, catalog::Catalog};
 mod encoding;
 mod scalars;
@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct QuestionId(pub [u8; 32]);
-impl std::fmt::Display for QuestionId {
+pub struct QueryId(pub [u8; 32]);
+impl std::fmt::Display for QueryId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for byte in self.0 {
             write!(f, "{byte:02x}")?;
@@ -27,14 +27,14 @@ pub fn normal_form(query: &Query, catalog: &Catalog) -> Result<Value, Error> {
     Ok(value)
 }
 
-/// Parameter declarations are part of a saved question's identity, names are not.
-pub fn question_id(
+/// Parameter declarations are part of a saved query's identity, names are not.
+pub fn query_id(
     query: &Query,
     catalog: &Catalog,
     parameters: &BTreeMap<String, String>,
-) -> Result<QuestionId, Error> {
+) -> Result<QueryId, Error> {
     let form = normal_form(query, catalog)?;
-    let id = question_id_from_normal_form(&form, parameters);
+    let id = query_id_from_normal_form(&form, parameters);
     crate::depth::json::drop(form);
     id
 }
@@ -42,10 +42,10 @@ pub fn question_id(
 /// Validate and hash a stored canonical form without reconstructing product catalogs.
 /// The form must come from [`normal_form`], after resolving product identities.
 /// Object insertion order is immaterial; parameter declarations remain part of identity.
-pub fn question_id_from_normal_form(
+pub fn query_id_from_normal_form(
     normal_form: &Value,
     parameters: &BTreeMap<String, String>,
-) -> Result<QuestionId, Error> {
+) -> Result<QueryId, Error> {
     use crate::depth::json;
     let mut canonical_form = json::clone(normal_form);
     normalize(&mut canonical_form);
@@ -55,18 +55,18 @@ pub fn question_id_from_normal_form(
     let Some(canonical) = canonical else {
         return Err(Error::new(
             ErrorKind::InvalidQuery,
-            "stored question is not in canonical normal form",
+            "stored query is not in canonical normal form",
             0,
         ));
     };
     let canonical = canonical.map_err(serialization)?;
-    Ok(QuestionId(*blake3::hash(&canonical).as_bytes()))
+    Ok(QueryId(*blake3::hash(&canonical).as_bytes()))
 }
 
 fn serialization(error: canonical_json::Error) -> Error {
     Error::new(
         ErrorKind::InvalidQuery,
-        format!("question cannot be serialized: {error}"),
+        format!("query cannot be serialized: {error}"),
         0,
     )
 }

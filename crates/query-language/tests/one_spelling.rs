@@ -1,4 +1,4 @@
-//! The one spelling, against both catalogs: the real-question examples of
+//! The one spelling, against both catalogs: the real-query examples of
 //! both products parse with the same grammar, and every refusal of a former
 //! or mistaken spelling carries a suggestion that parses as given.
 use crate::support;
@@ -31,7 +31,7 @@ fn suggestion(catalog: &Catalog, text: &str) -> String {
     suggestion
 }
 
-/// The real-question examples of both products parse,
+/// The real-query examples of both products parse,
 /// bind and round-trip with one grammar; nothing in a catalog selects a dialect.
 #[test]
 fn one_spelling() {
@@ -466,10 +466,10 @@ fn transforms_declare_the_fields_they_add() {
 /// `query:<hash>` in both catalogs, and any changed condition changes it.
 #[test]
 fn identity_spelling_in_both_catalogs() {
-    use query_language::identity::question_id;
+    use query_language::identity::query_id;
     use std::collections::BTreeMap;
     let id = |catalog: &Catalog, text: &str| {
-        question_id(&parses(catalog, text), catalog, &BTreeMap::new()).unwrap()
+        query_id(&parses(catalog, text), catalog, &BTreeMap::new()).unwrap()
     };
     let polylogue = support::polylogue();
     let sinex = support::sinex();

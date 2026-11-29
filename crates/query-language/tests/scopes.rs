@@ -3,7 +3,7 @@ use query_language::{
     ast::*,
     bind::{BoundQuery, bind},
     catalog::*,
-    identity::question_id,
+    identity::query_id,
     parse::parse,
     scope::{NodePath, Origin, PathElement, TypeRule},
 };
@@ -124,8 +124,8 @@ fn group_scopes_keep_types_closed_values_lineage_and_raw_text() {
         let one = checked(&format!("{unit} | group by cwd | where cwd:1"), &catalog);
         let padded = checked(&format!("{unit} | group by cwd | where cwd:001"), &catalog);
         assert_ne!(
-            question_id(one.query(), &catalog, &BTreeMap::new()).unwrap(),
-            question_id(padded.query(), &catalog, &BTreeMap::new()).unwrap()
+            query_id(one.query(), &catalog, &BTreeMap::new()).unwrap(),
+            query_id(padded.query(), &catalog, &BTreeMap::new()).unwrap()
         );
     }
 }
@@ -361,8 +361,8 @@ fn spans_and_presentation_do_not_identify_scope_or_operand_addresses() {
     let b = bind(&tree, &catalog).unwrap();
     assert_eq!(a.typing(), b.typing());
     assert_eq!(
-        question_id(a.query(), &catalog, &BTreeMap::new()).unwrap(),
-        question_id(b.query(), &catalog, &BTreeMap::new()).unwrap()
+        query_id(a.query(), &catalog, &BTreeMap::new()).unwrap(),
+        query_id(b.query(), &catalog, &BTreeMap::new()).unwrap()
     );
 }
 
@@ -441,8 +441,8 @@ fn both_catalogs_keep_calendar_labels_and_hour_numbers_through_binding() {
             } if text == label));
             let rebound = bind(bound.query(), &catalog).unwrap();
             assert_eq!(
-                question_id(bound.query(), &catalog, &BTreeMap::new()).unwrap(),
-                question_id(rebound.query(), &catalog, &BTreeMap::new()).unwrap()
+                query_id(bound.query(), &catalog, &BTreeMap::new()).unwrap(),
+                query_id(rebound.query(), &catalog, &BTreeMap::new()).unwrap()
             );
         }
     }
