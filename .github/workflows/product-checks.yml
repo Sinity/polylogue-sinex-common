@@ -12,6 +12,9 @@ name: products
 
 on:
   pull_request:
+    paths-ignore:
+      - .agentctl/project.toml
+      - docs/development.md
 
 concurrency:
   group: products-${{ github.ref }}

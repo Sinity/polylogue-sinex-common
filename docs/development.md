@@ -51,6 +51,8 @@ Rust toolchain.
 A host may queue these commands through its own job runner. AgentCTL routes
 focused tests and compilation through the same one-slot `compile` queue,
 so their source builds do not overlap or wait behind runtime proofs.
+The downstream Polylogue and Sinex jobs skip pull requests that only change
+this page or the AgentCTL descriptor. The required check still runs.
 
 For a change spanning common and a product, use the explicit
 [local linking command](../README.md#depending-on-this-repository).
