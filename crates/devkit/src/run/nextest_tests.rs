@@ -211,6 +211,7 @@ fn an_empty_affected_selection_skips_fixtures_and_cargo() {
     }
     let mut run = Run::unrecorded("selection", "test", &[]);
     run.root = root.into();
+    run.tree = Tree::observe(root);
     run.nextest_with(
         "test",
         &Nextest {
