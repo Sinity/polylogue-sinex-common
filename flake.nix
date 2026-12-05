@@ -21,6 +21,7 @@
         config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "timescaledb";
       };
       toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      llvmTools = "${toolchain}/lib/rustlib/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/bin";
       craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
       # Keep fixture data and browser assets alongside Rust sources.
       src = pkgs.lib.fileset.toSource {
@@ -129,8 +130,8 @@
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold -C link-arg=-Wl,--compress-debug-sections=zlib";
         TZDIR = "${pkgs.tzdata}/share/zoneinfo";
         RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
-        LLVM_COV = "${toolchain}/lib/rustlib/${system}/bin/llvm-cov";
-        LLVM_PROFDATA = "${toolchain}/lib/rustlib/${system}/bin/llvm-profdata";
+        LLVM_COV = "${llvmTools}/llvm-cov";
+        LLVM_PROFDATA = "${llvmTools}/llvm-profdata";
         shellHook = ''
           if [ -z "''${CARGO_TARGET_DIR:-}" ] && command -v sinnix-cargo-target >/dev/null 2>&1; then
             if cargo_target="$(sinnix-cargo-target)"; then
