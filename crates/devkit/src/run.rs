@@ -2,7 +2,7 @@ use crate::{Result, junit};
 use serde_json::Value;
 use std::{
     env, fmt, fs,
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{self, Command, ExitCode, Stdio},
     time::{Duration, Instant, SystemTime},
@@ -206,67 +206,6 @@ pub struct Nextest {
     pub junit: Option<PathBuf>,
 }
 
-/// Nextest options that apply to running tests and that its `--no-run`
-/// build refuses or ignores, with whether each takes a value.
-const RUN_OPTIONS: &[(&str, bool)] = &[
-    ("--partition", true),
-    ("-j", true),
-    ("--test-threads", true),
-    ("--retries", true),
-    ("--flaky-result", true),
-    ("--fail-fast", false),
-    ("--no-fail-fast", false),
-    ("--max-fail", true),
-    ("--debugger", true),
-    ("--tracer", true),
-    ("--no-tests", true),
-    ("--no-capture", false),
-    ("--nocapture", false),
-    ("--stress-count", true),
-    ("--stress-duration", true),
-    ("--failure-output", true),
-    ("--success-output", true),
-    ("--status-level", true),
-    ("--final-status-level", true),
-    ("--no-output-indent", false),
-    ("--show-progress", true),
-    ("--hide-progress-bar", false),
-    ("--no-input-handler", false),
-    ("--max-progress-running", true),
-    ("--message-format", true),
-    ("--message-format-version", true),
-];
-
-/// Splits nextest arguments into those the build takes and those only the
-/// run takes. Arguments after `--` go to both, as nextest passes them on.
-fn split_run_options(args: &[String]) -> (Vec<String>, Vec<String>) {
-    let mut build = Vec::new();
-    let mut run = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            build.push(arg.clone());
-            build.extend(args.cloned());
-            break;
-        }
-        let option = RUN_OPTIONS.iter().find(|(name, _)| {
-            arg == name
-                || arg.strip_prefix(name).is_some_and(|rest| {
-                    rest.starts_with('=') || (*name == "-j" && !rest.is_empty())
-                })
-        });
-        match option {
-            Some((name, true)) if arg == name => {
-                run.push(arg.clone());
-                run.extend(args.next().cloned());
-            }
-            Some(_) => run.push(arg.clone()),
-            None => build.push(arg.clone()),
-        }
-    }
-    (build, run)
-}
-
 /// One xtask invocation: its steps, test outcomes and diagnostics.
 pub struct Run {
     pub project: String,
@@ -355,9 +294,13 @@ impl Run {
     pub fn step<T>(&mut self, name: &str, step: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let began = Instant::now();
         let result = step(self);
+        self.record_step(name, began.elapsed(), result)
+    }
+
+    fn record_step<T>(&mut self, name: &str, duration: Duration, result: Result<T>) -> Result<T> {
         self.stages.push(Stage {
             name: name.to_owned(),
-            duration: began.elapsed(),
+            duration,
             ok: result.is_ok(),
         });
         if let Err(failed) = &result {
@@ -392,17 +335,16 @@ impl Run {
             .envs(env.iter().cloned());
         self.step(name, |run| {
             command.current_dir(&run.root);
-            run.capture_cargo_json(&mut command)
+            run.capture_cargo_json(&mut command, None)
         })
     }
 
     /// Builds the tests (stage `<name> build`), then runs them under nextest
     /// (stage `<name>`), keeping each test's outcome. Every selected test runs
     /// unless the arguments ask for `--fail-fast` or `--max-fail`, and
-    /// selecting no tests fails unless allowed. Options that only the run
-    /// takes (partition, retries, stress, threads, reporter) stay out of the
-    /// build; a changed-file selection that selects nothing succeeds without
-    /// building.
+    /// selecting no tests fails unless allowed. Nextest owns the build and
+    /// runner options in one invocation. An empty changed-file selection
+    /// succeeds without building.
     pub fn nextest(&mut self, name: &str, options: &Nextest) -> Result {
         self.nextest_with_setup(name, options, |_| Ok(Vec::new()))
     }
@@ -429,7 +371,7 @@ impl Run {
         &mut self,
         name: &str,
         options: &Nextest,
-        cargo: impl Fn() -> Command,
+        cargo: impl FnOnce() -> Command,
         prefix: &[&str],
         setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
     ) -> Result {
@@ -470,36 +412,20 @@ impl Run {
             .map_err(|e| format!("{}: {e}", config.display()))?;
             Ok((temp, state, env, junit, config))
         })?;
-        let (build_args, run_args) = split_run_options(&selected_args);
         // The caller's own fail-fast choice, either way, replaces devkit's.
-        let fail_fast_chosen = run_args.iter().any(|arg| {
-            arg == "--fail-fast" || arg == "--no-fail-fast" || arg.starts_with("--max-fail")
-        });
-        let run_args: Vec<String> = build_args
+        let fail_fast_chosen = selected_args
             .iter()
             .take_while(|arg| arg.as_str() != "--")
-            .chain(&run_args)
-            .chain(build_args.iter().skip_while(|arg| arg.as_str() != "--"))
-            .cloned()
-            .collect();
-
-        let mut build = cargo();
-        build
-            .args(prefix)
-            .args([
-                "--no-run",
-                "--cargo-message-format",
-                "json-diagnostic-rendered-ansi",
-            ])
-            .args(&build_args)
-            .envs(env.iter().cloned());
-        self.step(&format!("{name} build"), |run| {
-            build.current_dir(&run.root);
-            run.capture_cargo_json(&mut build)
-        })?;
+            .any(|arg| {
+                arg == "--fail-fast"
+                    || arg == "--no-fail-fast"
+                    || arg == "--max-fail"
+                    || arg.starts_with("--max-fail=")
+            });
 
         let mut test = cargo();
-        test.args(prefix);
+        test.args(prefix)
+            .args(["--cargo-message-format", "json-diagnostic-rendered-ansi"]);
         if !fail_fast_chosen {
             test.arg("--no-fail-fast");
         }
@@ -510,13 +436,21 @@ impl Run {
         })
         .arg("--tool-config-file")
         .arg(format!("devkit:{}", config.display()))
-        .args(&run_args)
-        .envs(env.iter().cloned())
-        .env("XDG_STATE_HOME", &state);
-        let result = self.step(name, |run| {
-            test.current_dir(&run.root);
-            status(&mut test)
-        });
+        .args(&selected_args)
+        .envs(env)
+        .env("XDG_STATE_HOME", &state)
+        .current_dir(&self.root);
+        let began = Instant::now();
+        let mut build_finished = None;
+        let result = self.capture_cargo_json(&mut test, Some(&mut build_finished));
+        let build_name = format!("{name} build");
+        let result = if let Some(finished) = build_finished {
+            self.record_step(&build_name, finished.duration_since(began), Ok(()))?;
+            self.record_step(name, finished.elapsed(), result)
+        } else {
+            self.record_step(&build_name, began.elapsed(), result)?;
+            Ok(())
+        };
         let report = self.step(&format!("{name} report"), |run| {
             let xml = fs::read_to_string(&junit)
                 .map_err(|error| format!("no test report at {}: {error}", junit.display()))?;
@@ -556,14 +490,18 @@ impl Run {
         Ok(target)
     }
 
-    fn capture_cargo_json(&mut self, command: &mut Command) -> Result {
+    fn capture_cargo_json(
+        &mut self,
+        command: &mut Command,
+        mut build_finished: Option<&mut Option<Instant>>,
+    ) -> Result {
         let mut child = command
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{command:?}: {e}"))?;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let mut stderr = std::io::stderr();
-        for line in BufReader::new(stdout).lines() {
+        let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let mut stderr = io::stderr();
+        for line in (&mut output).lines() {
             let line = line.map_err(|e| e.to_string())?;
             match serde_json::from_str::<Value>(&line) {
                 Ok(message) if message["reason"] == "compiler-message" => {
@@ -577,11 +515,24 @@ impl Run {
                     let _ = stderr.write_all(rendered.as_bytes());
                     self.diagnostics.extend(found);
                 }
+                Ok(message)
+                    if message["reason"] == "build-finished" && message["success"] == true =>
+                {
+                    if let Some(finish) = build_finished.as_deref_mut() {
+                        *finish = Some(Instant::now());
+                        break;
+                    }
+                }
                 Ok(_) => {}
                 Err(_) => {
                     let _ = writeln!(stderr, "{line}");
                 }
             }
+        }
+        if build_finished.is_some_and(|finish| finish.is_some()) {
+            // Nextest now emits test output. Preserve it byte for byte,
+            // including structured reports and uncaptured test stdout.
+            io::copy(&mut output, &mut io::stdout()).map_err(|e| e.to_string())?;
         }
         let status = child.wait().map_err(|e| e.to_string())?;
         if status.success() {

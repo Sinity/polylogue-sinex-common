@@ -61,11 +61,11 @@ Nested Cargo commands use `devkit::cargo_command()`, which drops the parent's
 `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and `CARGO_PKG_*` so they do not
 invalidate build-script fingerprints.
 
-`Run::nextest` passes Cargo's package selection unchanged to both the build
-and execution commands. Options that only running takes (`--partition`,
-`--retries`, `--stress-count`, `--test-threads`, fail-fast and reporter
-options) go to the run and never to its `--no-run` build. Every selected test
-runs unless the arguments ask for `--fail-fast` or `--max-fail`.
+`Run::nextest` builds and runs tests in one nextest invocation. Cargo's
+build-finished message ends the build stage. The runner records compiler
+diagnostics, then forwards test output. Nextest interprets the package,
+target and test options. Every selected test runs unless the arguments ask
+for `--fail-fast` or `--max-fail`.
 `Nextest::junit` names a path the run's JUnit report is copied to after the
 run, also when tests fail; a changed-file selection that selects nothing
 builds and reports nothing. `Run::nextest_with_setup` runs a fixture callback

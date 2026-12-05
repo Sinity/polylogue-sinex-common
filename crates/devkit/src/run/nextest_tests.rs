@@ -289,6 +289,8 @@ fn native_package_selection_builds_dependencies_without_unrelated_test_targets()
         let (run, result) = execute(&args);
         assert!(result.is_err(), "{args:?} must build the broken package");
         assert!(run.tests.is_empty());
+        assert_eq!(run.stages.last().unwrap().name, "test build");
+        assert!(!run.stages.last().unwrap().ok);
         assert!(run.diagnostics.iter().any(|diagnostic| {
             diagnostic.package == "unrelated"
                 && diagnostic.text.contains("unrelated package must not build")
@@ -319,8 +321,8 @@ fn native_package_selection_builds_dependencies_without_unrelated_test_targets()
     assert_eq!(statuses(&run), selected);
     assert!(run.tests.iter().all(|test| test.binary == "selected"));
     assert!(run.stages.iter().all(|stage| stage.ok));
-    // Run-only options reach the run and not the build, which refuses them;
-    // the report is copied out even though the scratch directory goes.
+    // Nextest sees the native run options, and the report survives removal
+    // of the scratch directory.
     let report = root.join("reports/selected.xml");
     fs::create_dir(root.join("reports")).unwrap();
     let mut run = Run::unrecorded("package-selection", "test", &[]);
@@ -461,10 +463,7 @@ fn tests_keep_state_in_a_directory_of_their_own() {
 
 #[test]
 fn concurrent_runs_share_build_artifacts_but_never_reports_or_configuration() {
-    use std::sync::{
-        Arc, Barrier,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::{Arc, Barrier};
     let fixture = tempfile::tempdir().unwrap();
     let target = fixture.path().join("shared-target");
     let shared = fixture.path().join("coordination");
@@ -486,7 +485,6 @@ fn concurrent_runs_share_build_artifacts_but_never_reports_or_configuration() {
                 threads.spawn(move || {
                     let mut run = Run::unrecorded("report-fixture", "test", &[]);
                     run.root = root;
-                    let calls = AtomicUsize::new(0);
                     run.nextest_with(
                         "test",
                         &Nextest {
@@ -495,15 +493,13 @@ fn concurrent_runs_share_build_artifacts_but_never_reports_or_configuration() {
                         },
                         || {
                             // Both configurations exist before either peer reads one.
-                            if calls.fetch_add(1, Ordering::SeqCst) == 1 {
-                                gate.wait();
-                            }
+                            gate.wait();
                             let mut command = Command::new("sh");
                             command
                                 .args([
                                     "-c",
                                     r#"[ -n "$DEVKIT_REPORT_LABEL" ] || exit 1
-for argument in "$@"; do [ "$argument" = --no-run ] && exit 0; done
+printf '%s\n' '{"reason":"build-finished","success":true}'
 config=''
 for argument in "$@"; do
     if [ "$config" = next ]; then export DEVKIT_REPORT_CONFIG="${argument#devkit:}"; break; fi
@@ -586,20 +582,4 @@ fn concurrent_report_child() {
     if label == "one" {
         wait("two.written");
     }
-}
-
-#[test]
-fn run_only_options_stay_out_of_the_build() {
-    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    assert_eq!(
-        split_run_options(&words(
-            "-p a --partition hash:1/3 --retries=2 -j4 --test-threads 8 --no-fail-fast -E test(x) --stress-count 3 --features f -- --exact x"
-        )),
-        (
-            words("-p a -E test(x) --features f -- --exact x"),
-            words(
-                "--partition hash:1/3 --retries=2 -j4 --test-threads 8 --no-fail-fast --stress-count 3"
-            ),
-        )
-    );
 }
