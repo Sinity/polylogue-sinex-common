@@ -75,7 +75,7 @@ fn fake_report(
         let mut command = std::process::Command::new("sh");
         let script = format!(
             r#"if [ "$1" = llvm-cov ] && [ "$2" = nextest ]; then
-            case " $* " in *' --no-run '*) exit 0;; esac
+            case " $* " in *' --no-run '*) exit 9;; esac
             no_tests=''
             for argument in "$@"; do
                 [ "$argument" = --no-tests=fail ] && no_tests=yes
@@ -86,6 +86,7 @@ fn fake_report(
                 if [ "$config" = next ]; then export DEVKIT_REPORT_CONFIG="${{argument#devkit:}}"; break; fi
                 [ "$argument" = --tool-config-file ] && config=next
             done
+            printf '%s\n' '{{"reason":"build-finished","success":true}}'
             "$DEVKIT_REPORT_FIXTURE" --exact coverage::tests::nextest_report --nocapture
             exit $?
         fi
