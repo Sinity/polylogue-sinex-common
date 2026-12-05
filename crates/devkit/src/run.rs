@@ -409,7 +409,7 @@ impl Run {
 
     /// Like `nextest`, with fixture setup after a nonempty selection. The
     /// returned environment is used for both the build and the test run.
-    /// The caller owns the lifetime of any services it starts.
+    /// The caller maintains and owns the lifetime of the services it starts.
     pub fn nextest_with_setup(
         &mut self,
         name: &str,
@@ -433,6 +433,8 @@ impl Run {
         prefix: &[&str],
         setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
     ) -> Result {
+        #[cfg(feature = "pg")]
+        crate::pg::Server::prepare_run(&options.env);
         let (selected_args, unchanged) = self.step(&format!("{name} selection"), |run| {
             Ok(crate::select::nextest_args(&run.root, &options.args)?)
         })?;
@@ -441,8 +443,6 @@ impl Run {
         }
         let mut env = options.env.clone();
         env.extend(setup(self)?);
-        #[cfg(feature = "pg")]
-        crate::pg::Server::prepare_run(&env);
         let (temp, state, env, junit, config) = self.step(&format!("{name} setup"), |run| {
             let temp = RunTemp::new()?;
             // Tests keep state, such as a history store of runs they start, in a
