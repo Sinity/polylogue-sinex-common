@@ -68,8 +68,10 @@ options) go to the run and never to its `--no-run` build. Every selected test
 runs unless the arguments ask for `--fail-fast` or `--max-fail`.
 `Nextest::junit` names a path the run's JUnit report is copied to after the
 run, also when tests fail; a changed-file selection that selects nothing
-builds and reports nothing. Use `-p <package>` to compile that package's test
-targets and its dependencies. A nextest `-E 'package(...)'` filter selects
+builds and reports nothing. `Run::nextest_with_setup` runs a fixture callback
+after a selection calls for a build and passes the returned environment to
+both the build and the test processes. Use `-p <package>` to compile that
+package's test targets and its dependencies. A nextest `-E 'package(...)'` filter selects
 execution within the Cargo build scope; it does not replace `-p`. A product
 keeps its full-workspace defaults for `check` and unscoped `test` runs, and
 passes explicit package selectors through to Cargo.

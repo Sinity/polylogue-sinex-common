@@ -85,6 +85,7 @@ fn execute_with(
         },
         &cargo,
         &["llvm-cov", "nextest", "--no-report"],
+        |_| Ok(Vec::new()),
     )?;
     let mut command = cargo();
     command

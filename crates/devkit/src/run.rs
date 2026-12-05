@@ -404,7 +404,25 @@ impl Run {
     /// build; a changed-file selection that selects nothing succeeds without
     /// building.
     pub fn nextest(&mut self, name: &str, options: &Nextest) -> Result {
-        self.nextest_with(name, options, crate::cargo_command, &["nextest", "run"])
+        self.nextest_with_setup(name, options, |_| Ok(Vec::new()))
+    }
+
+    /// Like `nextest`, with fixture setup after a nonempty selection. The
+    /// returned environment is used for both the build and the test run.
+    /// The caller owns the lifetime of any services it starts.
+    pub fn nextest_with_setup(
+        &mut self,
+        name: &str,
+        options: &Nextest,
+        setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
+    ) -> Result {
+        self.nextest_with(
+            name,
+            options,
+            crate::cargo_command,
+            &["nextest", "run"],
+            setup,
+        )
     }
 
     pub(crate) fn nextest_with(
@@ -413,22 +431,24 @@ impl Run {
         options: &Nextest,
         cargo: impl Fn() -> Command,
         prefix: &[&str],
+        setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
     ) -> Result {
-        #[cfg(feature = "pg")]
-        crate::pg::Server::prepare_run(&options.env);
         let (selected_args, unchanged) = self.step(&format!("{name} selection"), |run| {
             Ok(crate::select::nextest_args(&run.root, &options.args)?)
         })?;
         if unchanged {
             return self.step(name, |_| Ok(()));
         }
+        let mut env = options.env.clone();
+        env.extend(setup(self)?);
+        #[cfg(feature = "pg")]
+        crate::pg::Server::prepare_run(&env);
         let (temp, state, env, junit, config) = self.step(&format!("{name} setup"), |run| {
             let temp = RunTemp::new()?;
             // Tests keep state, such as a history store of runs they start, in a
             // directory of their own, never the user's.
             let state = temp.path().join("state");
             fs::create_dir(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-            let mut env = options.env.clone();
             if options.tmpfs {
                 let durable = run.target_dir()?.join("tmp");
                 fs::create_dir_all(&durable).map_err(|e| format!("{}: {e}", durable.display()))?;

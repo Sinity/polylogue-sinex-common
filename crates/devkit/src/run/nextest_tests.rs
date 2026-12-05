@@ -16,6 +16,7 @@ fn nextest_setup_failure_marks_the_run_failed_before_building() {
         },
         || panic!("building must wait for successful setup"),
         &["nextest", "run"],
+        |_| Ok(Vec::new()),
     );
     assert!(result.is_err());
     let failure = run
@@ -168,16 +169,60 @@ fn a_changed_selection_error_fails_the_recorded_run() {
     let mut run = Run::unrecorded("selection", "test", &[]);
     run.root = fixture.path().into();
     assert!(
-        run.nextest(
+        run.nextest_with_setup(
             "test",
             &Nextest {
                 args: vec!["--base".into(), "does-not-exist".into()],
                 ..Nextest::default()
-            }
+            },
+            |_| panic!("invalid selections must not prepare fixtures"),
         )
         .is_err()
     );
     assert!(run.failure.as_ref().unwrap().contains("selection"));
+}
+
+#[test]
+fn an_empty_affected_selection_skips_fixtures_and_cargo() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    for args in [
+        &["init", "-b", "master"][..],
+        &["add", "Cargo.toml"],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "initial",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut run = Run::unrecorded("selection", "test", &[]);
+    run.root = root.into();
+    run.nextest_with(
+        "test",
+        &Nextest {
+            args: vec!["--base=HEAD".into()],
+            ..Nextest::default()
+        },
+        || panic!("nothing to build or execute"),
+        &["nextest", "run"],
+        |_| panic!("empty selections must not prepare fixtures"),
+    )
+    .unwrap();
+    assert_eq!(run.finish(), ExitCode::SUCCESS);
 }
 
 #[test]
@@ -430,37 +475,54 @@ fn concurrent_runs_share_build_artifacts_but_never_reports_or_configuration() {
     fs::write(&old_config, "preceding configuration").unwrap();
     let gate = Arc::new(Barrier::new(2));
     let runs = std::thread::scope(|threads| {
-        let handles: Vec<_> = ["one", "two"].into_iter().map(|label| {
-            let root = fixture.path().to_path_buf();
-            let target = target.clone();
-            let shared = shared.clone();
-            let gate = gate.clone();
-            threads.spawn(move || {
-                let mut run = Run::unrecorded("report-fixture", "test", &[]);
-                run.root = root;
-                let calls = AtomicUsize::new(0);
-                run.nextest_with("test", &Nextest {
-                    env: vec![("CARGO_TARGET_DIR".into(), target.display().to_string())],
-                    ..Nextest::default()
-                }, || {
-                    // Both configurations exist before either peer reads one.
-                    if calls.fetch_add(1, Ordering::SeqCst) == 1 { gate.wait(); }
-                    let mut command = Command::new("sh");
-                    command.args(["-c", r#"for argument in "$@"; do [ "$argument" = --no-run ] && exit 0; done
+        let handles: Vec<_> = ["one", "two"]
+            .into_iter()
+            .map(|label| {
+                let root = fixture.path().to_path_buf();
+                let target = target.clone();
+                let shared = shared.clone();
+                let gate = gate.clone();
+                threads.spawn(move || {
+                    let mut run = Run::unrecorded("report-fixture", "test", &[]);
+                    run.root = root;
+                    let calls = AtomicUsize::new(0);
+                    run.nextest_with(
+                        "test",
+                        &Nextest {
+                            env: vec![("CARGO_TARGET_DIR".into(), target.display().to_string())],
+                            ..Nextest::default()
+                        },
+                        || {
+                            // Both configurations exist before either peer reads one.
+                            if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                                gate.wait();
+                            }
+                            let mut command = Command::new("sh");
+                            command
+                                .args([
+                                    "-c",
+                                    r#"[ -n "$DEVKIT_REPORT_LABEL" ] || exit 1
+for argument in "$@"; do [ "$argument" = --no-run ] && exit 0; done
 config=''
 for argument in "$@"; do
     if [ "$config" = next ]; then export DEVKIT_REPORT_CONFIG="${argument#devkit:}"; break; fi
     [ "$argument" = --tool-config-file ] && config=next
 done
-exec "$DEVKIT_REPORT_FIXTURE" --exact run::nextest_tests::concurrent_report_child --nocapture"#, "fake-cargo"])
-                        .env("DEVKIT_REPORT_FIXTURE", env::current_exe().unwrap())
-                        .env("DEVKIT_REPORT_LABEL", label)
-                        .env("DEVKIT_REPORT_SHARED", &shared);
-                    command
-                }, &["nextest", "run"]).unwrap();
-                (label, run)
+exec "$DEVKIT_REPORT_FIXTURE" --exact run::nextest_tests::concurrent_report_child --nocapture"#,
+                                    "fake-cargo",
+                                ])
+                                .env("DEVKIT_REPORT_FIXTURE", env::current_exe().unwrap())
+                                .env("DEVKIT_REPORT_SHARED", &shared);
+                            command
+                        },
+                        &["nextest", "run"],
+                        |_| Ok(vec![("DEVKIT_REPORT_LABEL".into(), label.into())]),
+                    )
+                    .unwrap();
+                    (label, run)
+                })
             })
-        }).collect();
+            .collect();
         handles
             .into_iter()
             .map(|handle| handle.join().unwrap())
