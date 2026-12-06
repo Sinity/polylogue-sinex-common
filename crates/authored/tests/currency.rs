@@ -183,6 +183,28 @@ fn affected_roots_follow_withdrawals_of_withdrawals() {
 }
 
 #[test]
+fn withdrawing_a_revision_recomputes_the_heads_of_its_other_base_families() {
+    let mut history = History::new();
+    let (x, y) = (revision("x", "x"), revision("y", "y"));
+    let merge = revision("x", "merged");
+    let head = revision("x", "head");
+    history.push(record("x", "x", &[], &[]), vec![]);
+    history.push(record("y", "y", &[], &[]), vec![]);
+    history.push(record("x", "merged", &[&x, &y], &[]), vec![]);
+    history.push(record("x", "head", &[&merge], &[]), vec![]);
+    withdraw(&mut history, "drop-merge", Target::Revision(merge));
+    assert!(Currency::new(&mut history).heads("y").unwrap().is_empty());
+
+    let withdrawal = record("drop-head", "drop-head", &[], &[Target::Revision(head)]);
+    assert_eq!(
+        authored::affected_roots(&mut history, &withdrawal).unwrap(),
+        BTreeSet::from(["drop-head", "x", "y"].map(String::from)),
+    );
+    history.push(withdrawal, vec![]);
+    assert_eq!(Currency::new(&mut history).heads("y").unwrap(), vec![y]);
+}
+
+#[test]
 fn unknown_authored_time_is_distinct_from_a_recorded_epoch_without_changing_identity() {
     let mut known = record("x", "x", &[], &[]);
     let revision = known.revision();

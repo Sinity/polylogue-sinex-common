@@ -480,6 +480,17 @@ impl<S: Holders> Links for Overlay<'_, S> {
         Ok(found)
     }
 
+    fn revises(&mut self, revision: &Revision) -> Result<Vec<Revision>, Self::Error> {
+        match self
+            .pending
+            .iter()
+            .find(|(header, _)| &header.revision() == revision)
+        {
+            Some((header, _)) => Ok(header.revises.iter().cloned().collect()),
+            None => self.store.revises(revision),
+        }
+    }
+
     fn withdraws(&mut self, record: &Revision) -> Result<Vec<Target>, Self::Error> {
         match self
             .pending

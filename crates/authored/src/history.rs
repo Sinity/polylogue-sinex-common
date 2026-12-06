@@ -105,6 +105,13 @@ impl Links for History {
         Ok(self.withdrawers.get(target).cloned().unwrap_or_default())
     }
 
+    fn revises(&mut self, revision: &Revision) -> Result<Vec<Revision>, Infallible> {
+        Ok(self
+            .record(revision)
+            .map(|header| header.revises.iter().cloned().collect())
+            .unwrap_or_default())
+    }
+
     fn withdraws(&mut self, record: &Revision) -> Result<Vec<Target>, Infallible> {
         Ok(self
             .record(record)

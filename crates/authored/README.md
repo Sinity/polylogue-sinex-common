@@ -73,7 +73,7 @@ makes R1 current again beside R3, a false conflict. The descendant rule
 replaces it in both products.
 
 `Currency` evaluates the rule over a product's `Links` (revisions of a root,
-revisers of a revision, withdrawers of a target, what a record withdraws),
+revision bases and revisers, withdrawal targets and withdrawers),
 remembering what it has computed. Withdrawals that withdraw each other have
 no meaning and are reported as `CurrencyError::Cycle`, never resolved by
 evaluation order; a write path cannot produce one, because a new record can
@@ -81,10 +81,10 @@ only name records that exist.
 
 **Stored currency.** A product that keeps currency in an index (Polylogue's
 `revision_state`) recomputes, in the writing transaction, exactly the roots
-`affected_roots` returns for each new record: its own root, the roots of the
-revisions it revises, the roots it withdraws, and through withdrawals of withdrawals the roots those name. The
-index is then equal to the function by construction, like an SQL index, and
-needs no rebuild or repair step.
+`affected_roots` returns for each new record. The walk follows targets of
+withdrawals and their withdrawals, then follows every revision's bases
+transitively. Withdrawing a revision that resolved a conflict can bring
+back a prior head in a different root, even through intervening revisions.
 
 ## Stale base
 

@@ -23,6 +23,8 @@ pub trait Links {
     fn revisers(&mut self, revision: &Revision) -> Result<Vec<Revision>, Self::Error>;
     /// The records whose `withdraws` names exactly this target.
     fn withdrawers(&mut self, target: &Target) -> Result<Vec<Revision>, Self::Error>;
+    /// The exact bases this revision revises.
+    fn revises(&mut self, revision: &Revision) -> Result<Vec<Revision>, Self::Error>;
     /// What this record's `withdraws` names.
     fn withdraws(&mut self, record: &Revision) -> Result<Vec<Target>, Self::Error>;
 }
@@ -187,22 +189,20 @@ impl<'a, L: Links> Currency<'a, L> {
     }
 }
 
-/// The roots whose currency can change when `record` is added: its own root,
-/// the roots of the revisions it revises (another record's, when it resolves
-/// a conflict between records holding one slot), the roots it withdraws, and,
-/// through withdrawals of withdrawals, the roots those withdrawals name, as
-/// far as `withdraws` links reach. A product that
-/// stores currency recomputes exactly these roots in the writing transaction.
+/// The roots whose currency can change when `record` is added. Include
+/// its family, the revisions whose withdrawal can change, and the bases
+/// reachable from either through `revises`. A base in another family can
+/// become current again when a revision that reached it is withdrawn.
 pub fn affected_roots<L: Links>(
     links: &mut L,
     record: &Header,
 ) -> Result<BTreeSet<String>, L::Error> {
     let mut roots = BTreeSet::from([record.root.clone()]);
-    roots.extend(record.revises.iter().map(|revision| revision.root.clone()));
-    let mut visited = HashSet::new();
+    let mut bases: Vec<Revision> = record.revises.iter().cloned().collect();
+    let mut visited_targets = HashSet::new();
     let mut queue: VecDeque<Target> = record.withdraws.iter().cloned().collect();
     while let Some(target) = queue.pop_front() {
-        if !visited.insert(target.clone()) {
+        if !visited_targets.insert(target.clone()) {
             continue;
         }
         roots.insert(target.root().to_owned());
@@ -214,6 +214,14 @@ pub fn affected_roots<L: Links>(
         };
         for withdrawal in withdrawals {
             queue.extend(links.withdraws(&withdrawal)?);
+            bases.push(withdrawal);
+        }
+    }
+    let mut visited_bases = HashSet::new();
+    while let Some(revision) = bases.pop() {
+        if visited_bases.insert(revision.clone()) {
+            roots.insert(revision.root.clone());
+            bases.extend(links.revises(&revision)?);
         }
     }
     Ok(roots)
