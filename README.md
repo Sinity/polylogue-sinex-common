@@ -73,22 +73,14 @@ summary also gives the product's own check of the same master commit, so a
 product that was already failing is not mistaken for this change's fault.
 
 When `master` moves, the `Update product locks` workflow opens or updates a
-pull request in Sinex on its `update-polylogue-sinex-common` branch that
-moves every workspace lock to the new commit (Sinex's `fuzz/Cargo.lock`
-included). Polylogue also pins Sinex by revision, and its one lock must
-resolve that Sinex revision's common dependencies and its own to the same
-common commit, so Polylogue moves after Sinex: when Sinex's master lock
-changes, Sinex's `Update Polylogue` workflow starts `Update product locks`
-again, which opens or updates the pull request on Polylogue's
-`update-polylogue-sinex-common` branch that moves its Sinex revision to Sinex's
-master and its common lock to the commit that master pins. Each product's own
-checks decide when to merge. Convert affected callers on the update branch;
-later updates start from the branch's current tip and keep its caller commits
-and pull request description, and a concurrent push rejects the update until
-the next run starts from the new tip. The workflow here needs the repository
-secret `COMMON_BUMP_TOKEN` with Contents and Pull requests read/write access to
-both products; Sinex's workflow needs a secret of the same name with Actions
-read/write access to this repository.
+pull request in each product, on its `update-polylogue-sinex-common` branch,
+that moves every workspace lock to the new commit (Sinex's `fuzz/Cargo.lock`
+included). Each product's own checks decide when to merge. Convert affected
+callers on the update branch; later updates start from the branch's current
+tip and keep its caller commits and pull request description, and a
+concurrent push rejects the update until the next run starts from the new
+tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with
+Contents and Pull requests read/write access to both products.
 
 To work on this repository and a product together, check both out side by
 side and run `cargo xtask link-common` in the product: it writes a git-ignored

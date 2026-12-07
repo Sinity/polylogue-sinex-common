@@ -1,8 +1,8 @@
 # Cloud development environments
 
 All three repositories use this directory's setup implementation. Include
-`polylogue-sinex-common` in a product environment; Polylogue also needs Sinex
-for its Git dependencies. The product's `dev/cloud/setup.sh` delegates here.
+`polylogue-sinex-common` in a product environment: each product fetches its Git
+dependencies from it. The product's `dev/cloud/setup.sh` delegates here.
 Run setup from the checkout you want to prepare:
 
 ```sh
