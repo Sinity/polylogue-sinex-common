@@ -1,4 +1,4 @@
-use std::{env, ffi::OsStr, process::Command};
+use std::{env, ffi::OsStr, path::Path, process::Command};
 
 /// A child Cargo command without the calling package's metadata.
 ///
@@ -10,6 +10,27 @@ pub fn cargo_command() -> Command {
     let mut command = Command::new("cargo");
     remove_package_context(&mut command);
     command
+}
+
+/// `cargo metadata --format-version 1` with `arguments`, run in `directory`.
+pub fn cargo_metadata(
+    directory: &Path,
+    arguments: &[impl AsRef<OsStr>],
+) -> Result<serde_json::Value, String> {
+    let output = cargo_command()
+        .args(["metadata", "--format-version", "1"])
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .map_err(|error| format!("cargo metadata: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata in {}: {}",
+            directory.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| format!("cargo metadata: {error}"))
 }
 
 fn remove_package_context(command: &mut Command) {

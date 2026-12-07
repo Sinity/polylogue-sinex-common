@@ -108,31 +108,41 @@ impl Error {
         self.length = length;
         self
     }
-    /// Render the source line and a caret under the refused text, at valid
-    /// Unicode character boundaries.
+    /// The message, then the source line and a caret under the refused text.
     pub fn diagnostic(&self, source: &str) -> String {
-        let mut offset = self.position.min(source.len());
-        while !source.is_char_boundary(offset) {
-            offset -= 1;
-        }
-        let start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
-        let end = source[offset..]
-            .find('\n')
-            .map_or(source.len(), |i| offset + i);
-        let column = source[start..offset].chars().count();
-        let mut caret_end = (offset + self.length).min(end);
-        while !source.is_char_boundary(caret_end) {
-            caret_end -= 1;
-        }
-        let width = source[offset..caret_end].chars().count().max(1);
         format!(
-            "{}\n{}\n{}{}",
+            "{}\n{}",
             self.message,
-            &source[start..end],
-            " ".repeat(column),
-            "^".repeat(width)
+            caret(source, self.position, self.length)
         )
     }
+}
+
+/// The line of `source` that holds the `length` bytes at `position`, and
+/// under it `^` for each of their characters on that line (at least one).
+/// Positions inside a character move back to its start.
+pub fn caret(source: &str, position: usize, length: usize) -> String {
+    let offset = floor_char_boundary(source, position.min(source.len()));
+    let start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |i| offset + i);
+    let column = source[start..offset].chars().count();
+    let caret_end = floor_char_boundary(source, (offset + length).min(end));
+    let width = source[offset..caret_end].chars().count().max(1);
+    format!(
+        "{}\n{}{}",
+        &source[start..end],
+        " ".repeat(column),
+        "^".repeat(width)
+    )
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

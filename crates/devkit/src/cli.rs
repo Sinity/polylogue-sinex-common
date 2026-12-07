@@ -216,6 +216,38 @@ pub fn bench(project: &str, command: Bench) -> ExitCode {
     }
 }
 
+/// Parses the command line of an xtask command that hands arguments through
+/// to test binaries. clap consumes the `--` that hands what follows to them,
+/// so that part is split off and returned as written, `None` without a `--`.
+/// With pass-through arguments allowed, clap reads a short option with an
+/// attached value (`-pNAME`, `-p=NAME`) as the first argument it does not
+/// interpret, so the short options `attached` are spelled as two words first.
+pub fn parse_with_pass_through<C: clap::Parser>(
+    mut args: Vec<String>,
+    attached: &[&str],
+) -> Result<(C, Option<Vec<String>>), clap::Error> {
+    let after = args
+        .iter()
+        .position(|arg| arg == "--")
+        .map(|separator| args.split_off(separator));
+    let mut separated = Vec::with_capacity(args.len());
+    for arg in args {
+        match attached.iter().find_map(|flag| {
+            Some((
+                *flag,
+                arg.strip_prefix(flag).filter(|value| !value.is_empty())?,
+            ))
+        }) {
+            Some((flag, value)) => {
+                separated.push(flag.to_owned());
+                separated.push(value.strip_prefix('=').unwrap_or(value).to_owned());
+            }
+            None => separated.push(arg),
+        }
+    }
+    Ok((C::try_parse_from(separated)?, after))
+}
+
 pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
     let result = match command {

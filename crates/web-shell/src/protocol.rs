@@ -252,22 +252,20 @@ fn read_route(route: &str, request: &str) -> String {
                 .map(str::to_owned)
                 .unwrap_or_else(|| value.to_string());
             route.push(if route.contains('?') { '&' } else { '?' });
-            route.push_str(&encode_component(name));
+            route.push_str(&encode_url_component(name));
             route.push('=');
-            route.push_str(&encode_component(&value));
+            route.push_str(&encode_url_component(&value));
         }
     }
     route
 }
-fn encode_component(value: &str) -> String {
-    use std::fmt::Write;
-    let mut encoded = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            write!(encoded, "%{byte:02X}").expect("string writes do not fail");
-        }
-    }
-    encoded
+/// `value` as one URL path segment or query component: RFC 3986 unreserved
+/// characters stay, every other byte of its UTF-8 is `%XX`.
+pub fn encode_url_component(value: &str) -> String {
+    const KEPT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    percent_encoding::utf8_percent_encode(value, KEPT).to_string()
 }

@@ -165,6 +165,21 @@ impl Decimal {
         }
     }
 
+    /// One text for every spelling of the value: significant digits and a
+    /// symbolic exponent (`1.50` and `15e-1` give `15e-1`; zero gives `0`).
+    /// Values that compare unequal give different texts.
+    pub fn canonical(&self) -> String {
+        if self.is_zero() {
+            return "0".into();
+        }
+        format!(
+            "{}{}e{}",
+            if self.negative { "-" } else { "" },
+            self.digits,
+            self.scale
+        )
+    }
+
     fn absolute_cmp(&self, other: &Self) -> Ordering {
         if self.is_zero() || other.is_zero() {
             return (!self.is_zero()).cmp(&!other.is_zero());
@@ -279,16 +294,24 @@ fn subtract_digits(left: &str, right: &str) -> String {
 
 /// Exponents remain symbolic, without allocating in proportion to the exponent.
 pub(crate) fn canonical(text: &str) -> Option<String> {
-    let value = Decimal::parse(text)?;
-    if value.is_zero() {
-        return Some("0".into());
-    }
-    Some(format!(
-        "{}{}e{}",
-        if value.negative { "-" } else { "" },
-        value.digits,
-        value.scale
-    ))
+    Some(Decimal::parse(text)?.canonical())
+}
+
+/// The exact decimal text of `units / 10^places`, with no exponent and no
+/// trailing fractional zeros: `decimal_text(1_234_500_000, 9)` is `1.2345`,
+/// `decimal_text(-5, 9)` is `-0.000000005`. The inverse of
+/// [`Decimal::exact_scaled_i128`] for amounts held as scaled integers.
+pub fn decimal_text(units: i128, places: u32) -> String {
+    let magnitude = units.unsigned_abs().to_string();
+    let places = places as usize;
+    let padded = format!("{magnitude:0>width$}", width = places + 1);
+    let (whole, fraction) = padded.split_at(padded.len() - places);
+    let fraction = fraction.trim_end_matches('0');
+    format!(
+        "{}{whole}{}{fraction}",
+        if units < 0 { "-" } else { "" },
+        if fraction.is_empty() { "" } else { "." },
+    )
 }
 pub(crate) fn compare(left: &str, right: &str) -> Option<Ordering> {
     Some(Decimal::parse(left)?.cmp(&Decimal::parse(right)?))

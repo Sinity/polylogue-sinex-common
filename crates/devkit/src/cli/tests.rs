@@ -98,3 +98,34 @@ fn explicit_run_ids_keep_project_ownership_and_allow_named_cross_checkout_runs()
             .is_none()
     );
 }
+
+#[derive(Parser, Debug, PartialEq)]
+struct PassThrough {
+    #[arg(short)]
+    p: Vec<String>,
+    #[arg(short = 'E')]
+    expression: Option<String>,
+}
+
+#[test]
+fn pass_through_separates_attached_short_values_and_keeps_the_tail() {
+    let args = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+    let (parsed, after) = parse_with_pass_through::<PassThrough>(
+        args(&["xtask", "-pone", "-p=two", "-Etest(x)", "--", "-pthree"]),
+        &["-p", "-E"],
+    )
+    .unwrap();
+    assert_eq!(
+        parsed,
+        PassThrough {
+            p: vec!["one".into(), "two".into()],
+            expression: Some("test(x)".into()),
+        }
+    );
+    assert_eq!(after, Some(vec!["--".to_owned(), "-pthree".to_owned()]));
+
+    let (parsed, after) =
+        parse_with_pass_through::<PassThrough>(args(&["xtask", "-p", "one"]), &["-p"]).unwrap();
+    assert_eq!(parsed.p, ["one"]);
+    assert_eq!(after, None);
+}

@@ -472,16 +472,7 @@ impl Run {
         if let Some(target) = &self.target {
             return Ok(target.clone());
         }
-        let output = crate::cargo_command()
-            .args(["metadata", "--format-version", "1", "--no-deps"])
-            .current_dir(&self.root)
-            .output()
-            .map_err(|e| format!("cargo metadata: {e}"))?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
-        }
-        let metadata: Value =
-            serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+        let metadata = crate::cargo_metadata(&self.root, &["--no-deps"])?;
         let target = metadata["target_directory"]
             .as_str()
             .map(PathBuf::from)
