@@ -120,7 +120,7 @@ pub enum ReferenceError {
 
 /// Whether `name` is a kind name: a lowercase ASCII letter followed by
 /// lowercase letters, digits, `-` or `_`.
-pub fn is_kind_name(name: &str) -> bool {
+pub(crate) fn is_kind_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
         && bytes.all(|byte| {
@@ -172,14 +172,6 @@ impl Object {
     /// The revision, decoded, when the reference names one.
     pub fn revision(&self) -> Option<&str> {
         self.revision.as_deref()
-    }
-
-    /// The same object without a revision.
-    pub fn without_revision(&self) -> Self {
-        Self {
-            revision: None,
-            ..self.clone()
-        }
     }
 
     /// `<id>[@<revision>]` with the grammar's escapes.

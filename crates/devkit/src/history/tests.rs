@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Diagnostic, Stage, TestOutcome, TestStatus, Tree};
+use crate::{Diagnostic, Stage, TestStatus, Tree, run::TestOutcome};
 
 #[test]
 fn a_run_round_trips() {

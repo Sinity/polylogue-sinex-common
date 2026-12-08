@@ -260,7 +260,7 @@ impl NotificationState {
         }
         receipts
     }
-    pub fn invalidate_server(&mut self) {
+    pub(crate) fn invalidate_server(&mut self) {
         self.slots.clear();
         self.shown_delivery.clear();
         for attempt in self.attempts.values_mut() {

@@ -80,7 +80,7 @@ impl Index {
         }
         self.binding = Hash(*table.finalize().as_bytes());
     }
-    pub fn aad(&self, number: usize) -> Vec<u8> {
+    pub(crate) fn aad(&self, number: usize) -> Vec<u8> {
         let mut out = b"hashed-blobs frame v3".to_vec();
         out.extend(self.binding.0);
         out.extend((number as u64).to_le_bytes());

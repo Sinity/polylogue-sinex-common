@@ -300,8 +300,3 @@ impl<T: Serialize> Resume<'_, T> {
         }
     }
 }
-pub const SSE_HEADERS: [(&str, &str); 3] = [
-    ("content-type", "text/event-stream"),
-    ("cache-control", "no-cache"),
-    ("x-accel-buffering", "no"),
-];

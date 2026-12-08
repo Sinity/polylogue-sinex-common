@@ -27,5 +27,5 @@ pub use catalog::{
 };
 pub use locator::{Located, Locator, LocatorError, LocatorKind};
 pub use pattern::{PatternError, UrlPattern};
-pub use reference::{Object, Product, Reference, ReferenceError, Target, is_kind_name};
+pub use reference::{Object, Product, Reference, ReferenceError, Target};
 pub use selector::{Selector, SelectorError};

@@ -173,7 +173,7 @@ pub enum Format {
     Json,
 }
 impl Format {
-    pub fn is_text(&self) -> bool {
+    pub(crate) fn is_text(&self) -> bool {
         *self == Self::Text
     }
 }

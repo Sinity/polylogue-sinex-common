@@ -1,7 +1,7 @@
 //! Test outcomes in the store: each run's passed, ignored and filtered tests
 //! as one compressed set (`test_sets`), its failed, flaky and skipped tests as
 //! rows (`test_results`), and every binary ID and test name once.
-use crate::{TestOutcome, TestStatus};
+use crate::{TestStatus, run::TestOutcome};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 

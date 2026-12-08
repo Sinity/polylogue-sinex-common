@@ -122,7 +122,7 @@ impl Decision {
     pub fn interrupts(&self) -> bool {
         matches!(self, Self::Show { .. } | Self::SendAway)
     }
-    pub fn sends_away(&self) -> bool {
+    pub(crate) fn sends_away(&self) -> bool {
         matches!(self, Self::Show { send_away: true } | Self::SendAway)
     }
 }

@@ -694,7 +694,7 @@ const BOORU_SITES: &[BooruSite] = &[
 ];
 
 /// The shared catalog patterns, tried in order on a canonical `http(s)` URL.
-pub static CATALOG_PATTERNS: LazyLock<Vec<UrlPattern>> = LazyLock::new(|| {
+pub(crate) static CATALOG_PATTERNS: LazyLock<Vec<UrlPattern>> = LazyLock::new(|| {
     let youtube_hosts = [
         "youtube.com",
         "www.youtube.com",

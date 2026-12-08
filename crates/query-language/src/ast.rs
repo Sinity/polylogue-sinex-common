@@ -172,7 +172,7 @@ pub enum MatchChoice {
     },
 }
 impl MatchChoice {
-    pub fn is_nearest(&self) -> bool {
+    pub(crate) fn is_nearest(&self) -> bool {
         matches!(self, Self::Nearest)
     }
 }
@@ -326,7 +326,7 @@ impl Arithmetic {
         })
     }
     /// Multiplication and division bind tighter than addition and subtraction.
-    pub const fn binds_tightly(self) -> bool {
+    pub(crate) const fn binds_tightly(self) -> bool {
         matches!(self, Self::Multiply | Self::Divide)
     }
 }
@@ -543,7 +543,7 @@ impl OrderRelation {
             .find(|relation| relation.name().eq_ignore_ascii_case(text))
     }
     /// During and containing compare spans in time; positions have no extent.
-    pub const fn measures_steps(self) -> bool {
+    pub(crate) const fn measures_steps(self) -> bool {
         matches!(self, Self::Near | Self::Before | Self::After)
     }
 }

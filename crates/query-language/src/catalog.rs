@@ -258,9 +258,9 @@ pub const FUNCTIONS: &[&str] = &[
     "text",
 ];
 /// Bucket functions whose groups `fill` can complete.
-pub const TIME_BUCKETS: &[&str] = &["hour", "day", "week", "month", "year"];
+pub(crate) const TIME_BUCKETS: &[&str] = &["hour", "day", "week", "month", "year"];
 /// The prefix of an order relation's or join's inner-row fields (`match.F`).
-pub const MATCH_PREFIX: &str = "match.";
+pub(crate) const MATCH_PREFIX: &str = "match.";
 /// The signed distance from an outer row to its matched row, in the
 /// distance's unit (time or steps).
 pub const MATCH_DISTANCE: &str = "match.distance";
@@ -268,7 +268,7 @@ pub const MATCH_DISTANCE: &str = "match.distance";
 /// relation's distance, `diff`'s change and ranks, and `fill`'s coverage.
 /// A generated field never hides a stored one; `Catalog::hidden_fields`
 /// finds a catalog that would.
-pub const GENERATED_FIELDS: &[&str] = &[
+pub(crate) const GENERATED_FIELDS: &[&str] = &[
     MATCH_DISTANCE,
     "change",
     "old_rank",
@@ -411,7 +411,7 @@ impl Catalog {
 }
 /// The answer-relative references every product reads the same way: an
 /// answer object, the latest answer, and a row of the latest answer.
-pub fn is_language_reference(text: &str) -> bool {
+pub(crate) fn is_language_reference(text: &str) -> bool {
     text.strip_prefix("answer:")
         .is_some_and(|id| !id.is_empty())
         || text == "@last"

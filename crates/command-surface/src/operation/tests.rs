@@ -170,13 +170,9 @@ impl Operation for DurableWrite {
             {
                 gate.release.acquire().await.unwrap().forget();
             }
-            if request.value == "unknown-progress" || request.value == "zero-progress" {
+            if request.value == "zero-progress" {
                 let narrower = Some(super::tests::request("narrower", "one"));
-                if request.value == "unknown-progress" {
-                    context.progress_unknown("writer", narrower).unwrap();
-                } else {
-                    context.progress("writer", 0, narrower).unwrap();
-                }
+                context.progress("writer", 0, narrower).unwrap();
             }
             if request.value == "misclassified" {
                 let mut error = Failure::new(FailureKind::BadValue, "synthetic unregistered code");
@@ -498,11 +494,8 @@ async fn misclassified_failure_codes_are_reported_as_product_bugs() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn timeout_distinguishes_unmeasured_work_from_measured_zero_and_keeps_followups() {
-    for (value, diagnostic) in [
-        ("unknown-progress", "rows scanned unknown"),
-        ("zero-progress", "after 0 rows scanned"),
-    ] {
+async fn timeout_names_the_rows_scanned_and_keeps_followups() {
+    for (value, diagnostic) in [("zero-progress", "after 0 rows scanned")] {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("product.sqlite"));
         let gate = Gate::after();

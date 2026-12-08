@@ -1,4 +1,5 @@
 use super::*;
+use compare::Arm;
 
 fn cand(stratum: &str, rel: &str, size: u64) -> Candidate {
     Candidate {

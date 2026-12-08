@@ -8,7 +8,7 @@
 //! overlap the figure shows no difference; otherwise the comparison gives
 //! the ratio of the second build's median to the first's, with the range
 //! that ratio can take between the two ranges.
-use super::{Limit, Measured};
+use super::Limit;
 use serde_json::{Value, json};
 
 /// What a figure measures, which decides where it is listed.
@@ -52,19 +52,6 @@ impl Figure {
             kind: Kind::Time,
             value: value.filter(|v| v.is_finite()),
         }
-    }
-
-    /// The figures a measured process's unit gives: CPU-seconds, peak
-    /// memory, bytes read and written, and wall seconds.
-    pub fn of_unit(measured: &Measured) -> Vec<Figure> {
-        let a = &measured.accounting;
-        vec![
-            Figure::work("cpu_seconds", a.cpu_seconds),
-            Figure::work("memory_peak_bytes", a.memory_peak_bytes.map(|n| n as f64)),
-            Figure::work("read_bytes", a.read_bytes.map(|n| n as f64)),
-            Figure::work("written_bytes", a.written_bytes.map(|n| n as f64)),
-            Figure::time("wall_seconds", a.wall_seconds),
-        ]
     }
 }
 

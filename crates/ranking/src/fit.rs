@@ -6,7 +6,7 @@ use crate::model::{Model, maximize, variances};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The method and its prior, stated in every fit.
-pub const METHOD: &str = "plackett-luce, minorization-maximization (Hunter 2004), \
+pub(crate) const METHOD: &str = "plackett-luce, minorization-maximization (Hunter 2004), \
     Laplace intervals from observed information; weak prior of one virtual win \
     and one virtual loss against a reference of strength 1; tie groups by uniform \
     random tie-break";

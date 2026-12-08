@@ -179,7 +179,7 @@ impl Store {
         Self::open_at(&path)
     }
 
-    pub fn open_at(path: &Path) -> rusqlite::Result<Self> {
+    pub(crate) fn open_at(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(30))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -267,7 +267,11 @@ impl Store {
     }
 
     /// The most recent finished or running run of a checkout.
-    pub fn last_run(&self, project: &str, checkout: &str) -> rusqlite::Result<Option<RunRow>> {
+    pub(crate) fn last_run(
+        &self,
+        project: &str,
+        checkout: &str,
+    ) -> rusqlite::Result<Option<RunRow>> {
         self.conn
             .query_row(
                 &format!(
@@ -356,7 +360,7 @@ impl Store {
     }
 
     /// Counts of a run's tests by status.
-    pub fn test_counts(&self, run: i64) -> rusqlite::Result<Vec<(String, i64)>> {
+    pub(crate) fn test_counts(&self, run: i64) -> rusqlite::Result<Vec<(String, i64)>> {
         let mut counts = std::collections::BTreeMap::<String, i64>::new();
         for outcome in self.outcomes(run)? {
             *counts.entry(outcome.status.to_owned()).or_default() += 1;

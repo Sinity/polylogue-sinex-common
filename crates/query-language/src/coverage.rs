@@ -60,6 +60,6 @@ impl CoverageState {
     }
 }
 /// The field `fill` adds with the bucket's state name.
-pub const STATE_FIELD: &str = "coverage";
+pub(crate) const STATE_FIELD: &str = "coverage";
 /// The field `fill` adds with a gap's reason or an unavailable source's cause.
-pub const DETAIL_FIELD: &str = "coverage_detail";
+pub(crate) const DETAIL_FIELD: &str = "coverage_detail";

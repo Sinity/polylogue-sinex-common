@@ -426,7 +426,7 @@ impl TextQuote {
 
     /// The byte range of `exact` when prefix, exact and suffix together
     /// occur exactly once in `text`.
-    pub fn find_unique(&self, text: &str) -> Option<Range<usize>> {
+    pub(crate) fn find_unique(&self, text: &str) -> Option<Range<usize>> {
         let whole = format!("{}{}{}", self.prefix, self.exact, self.suffix);
         let mut found = None;
         let mut from = 0;

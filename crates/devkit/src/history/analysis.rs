@@ -123,7 +123,7 @@ impl Store {
     }
 
     /// UTC daily groups keep exact command scope, host and toolchain separate.
-    pub fn compare_days(
+    pub(crate) fn compare_days(
         &self,
         project: &str,
         checkout: &str,

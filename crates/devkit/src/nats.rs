@@ -26,7 +26,7 @@ use std::{
 pub type Result<T = ()> = std::result::Result<T, String>;
 
 /// The environment variable that carries a run's server URL to its tests.
-pub const URL_VAR: &str = "DEVKIT_NATS_URL";
+pub(crate) const URL_VAR: &str = "DEVKIT_NATS_URL";
 
 /// How long a starting server may take to accept clients.
 const START_TIMEOUT: Duration = Duration::from_secs(15);

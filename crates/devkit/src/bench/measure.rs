@@ -14,7 +14,8 @@
 //! Without a user manager (a hosted runner, a cloud session) the process
 //! runs directly, its wall time is measured from here, and the accounting
 //! says that no limit was applied and why.
-use super::{LoadInterval, LoadMonitor};
+use super::LoadMonitor;
+use super::load::LoadInterval;
 use serde_json::{Value, json};
 use std::{
     env,

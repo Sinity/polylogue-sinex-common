@@ -101,7 +101,7 @@ impl<'a> Checker<'a> {
             key_by_address: false,
         }
     }
-    pub fn for_tree(catalog: &'a Catalog) -> Self {
+    pub(crate) fn for_tree(catalog: &'a Catalog) -> Self {
         Self {
             catalog,
             text: None,
@@ -133,7 +133,7 @@ impl<'a> Checker<'a> {
     }
     /// A refusal naming the known names nearest to an unknown one; the nearest
     /// becomes the suggestion.
-    pub fn near_miss(
+    pub(crate) fn near_miss(
         &self,
         word: &str,
         span: Span,
@@ -150,7 +150,7 @@ impl<'a> Checker<'a> {
         }
         e.candidates(nearest)
     }
-    pub fn unknown_unit(&self, word: &str, span: Span) -> Error {
+    pub(crate) fn unknown_unit(&self, word: &str, span: Span) -> Error {
         let names: Vec<&str> = self
             .catalog
             .units
@@ -222,7 +222,7 @@ impl<'a> Checker<'a> {
         }
     }
     /// The step patterns a relation's source exposes to `matches`.
-    pub fn source_patterns(&self, source: &Source) -> Option<Vec<String>> {
+    pub(crate) fn source_patterns(&self, source: &Source) -> Option<Vec<String>> {
         match source {
             Source::Unit { condition, .. } => Some(patterns(condition.as_ref())),
             Source::Saved { condition, .. } => self
@@ -236,7 +236,7 @@ impl<'a> Checker<'a> {
             Source::Result { .. } => None,
         }
     }
-    pub fn scope_field<'s>(&'s self, scope: &'s Scope, name: &str) -> Option<&'s Field> {
+    pub(crate) fn scope_field<'s>(&'s self, scope: &'s Scope, name: &str) -> Option<&'s Field> {
         scope
             .typed_extra
             .iter()
@@ -292,7 +292,7 @@ impl<'a> Checker<'a> {
             .and_then(|unit| unit.sequence_unit.clone())
             .unwrap_or_else(|| scope.unit.clone())
     }
-    pub fn field_known(&self, scope: &Scope, field: &str) -> bool {
+    pub(crate) fn field_known(&self, scope: &Scope, field: &str) -> bool {
         if (scope.columns_unknown && scope.columns.is_none()) || scope.extra.contains(field) {
             return true;
         }
@@ -303,20 +303,25 @@ impl<'a> Checker<'a> {
     }
     /// A word that is not a field reads as a value inside a function call,
     /// and anywhere when it is a literal.
-    pub fn reads_as_value(&self, scope: &Scope, word: &str, place: Place) -> bool {
+    pub(crate) fn reads_as_value(&self, scope: &Scope, word: &str, place: Place) -> bool {
         !self.field_known(scope, word) && (place == Place::Argument || is_literal(word))
     }
     /// A word the catalog declares a reference reads as that reference;
     /// `field:value` does so only when the scope has no such field or the
     /// reference form overrides it.
-    pub fn reads_as_reference(&self, scope: &Scope, word: &str) -> bool {
+    pub(crate) fn reads_as_reference(&self, scope: &Scope, word: &str) -> bool {
         self.catalog.is_reference(word)
             && word.split_once(':').is_none_or(|(field, _)| {
                 self.scope_field(scope, field).is_none()
                     || self.catalog.reference_overrides_field(word)
             })
     }
-    pub fn check_field(&self, scope: &Scope, field: &str, position: usize) -> Result<(), Error> {
+    pub(crate) fn check_field(
+        &self,
+        scope: &Scope,
+        field: &str,
+        position: usize,
+    ) -> Result<(), Error> {
         if self.field_known(scope, field) {
             return Ok(());
         }
@@ -351,12 +356,17 @@ impl<'a> Checker<'a> {
             names.iter().map(String::as_str).collect(),
         ))
     }
-    pub fn normalize_expression_value(&self, scope: &Scope, left: &Expression, value: &mut Value) {
+    pub(crate) fn normalize_expression_value(
+        &self,
+        scope: &Scope,
+        left: &Expression,
+        value: &mut Value,
+    ) {
         if let Expression::Field { name } = left {
             self.normalize_field_value(scope, name, value);
         }
     }
-    pub fn normalize_field_value(&self, scope: &Scope, field: &str, value: &mut Value) {
+    pub(crate) fn normalize_field_value(&self, scope: &Scope, field: &str, value: &mut Value) {
         crate::depth::deeper(|| {
             if let Value::Set { values } = value {
                 for value in values {
@@ -435,7 +445,7 @@ impl<'a> Checker<'a> {
             }
         })
     }
-    pub fn check_expression_value(
+    pub(crate) fn check_expression_value(
         &self,
         scope: &Scope,
         left: &Expression,
@@ -461,7 +471,7 @@ impl<'a> Checker<'a> {
     }
     /// Refuse a comparison whose two sides have different dimensions:
     /// `cost * 2 > 1h` compares money with a duration.
-    pub fn check_comparable(
+    pub(crate) fn check_comparable(
         &self,
         left: &FieldKind,
         right: &FieldKind,
@@ -483,7 +493,7 @@ impl<'a> Checker<'a> {
     }
     /// `field:value`: the field is known, the value takes its canonical
     /// spelling and is one the field accepts.
-    pub fn check_match(
+    pub(crate) fn check_match(
         &self,
         scope: &Scope,
         field: &str,
@@ -509,7 +519,7 @@ impl<'a> Checker<'a> {
         self.check_expression_value(scope, left, to, start)
     }
     /// `left OP value`, the comparison `span` covers.
-    pub fn check_compare_value(
+    pub(crate) fn check_compare_value(
         &self,
         scope: &Scope,
         left: &Expression,
@@ -541,7 +551,7 @@ impl<'a> Checker<'a> {
         self.check_expression_value(scope, left, value, span.start)
     }
     /// `left OP right` where the right side is an expression.
-    pub fn check_compare_expressions(
+    pub(crate) fn check_compare_expressions(
         &self,
         scope: &Scope,
         left: &Expression,
@@ -555,7 +565,7 @@ impl<'a> Checker<'a> {
         )
     }
     /// `left OPERATOR right` combines kinds the operator accepts.
-    pub fn check_arithmetic(
+    pub(crate) fn check_arithmetic(
         &self,
         scope: &Scope,
         operator: Arithmetic,
@@ -586,7 +596,7 @@ impl<'a> Checker<'a> {
     }
     /// A call of a declared function: its argument count, the kinds its
     /// arguments take, and for `case_eq` its compared value.
-    pub fn check_function(
+    pub(crate) fn check_function(
         &self,
         scope: &Scope,
         function: &crate::catalog::Function,
@@ -699,7 +709,7 @@ impl<'a> Checker<'a> {
             .unit(unit)
             .and_then(|unit| unit.order_scope.clone())
     }
-    pub fn require_order_scope(&self, unit: &str, at: usize) -> Result<String, Error> {
+    pub(crate) fn require_order_scope(&self, unit: &str, at: usize) -> Result<String, Error> {
         if self.catalog.unit(unit).is_none() {
             return Ok(String::new());
         }
@@ -715,7 +725,7 @@ impl<'a> Checker<'a> {
     /// `inner` query's rows: a distance where one is needed, and steps only
     /// within one order scope.
     #[allow(clippy::too_many_arguments)]
-    pub fn check_order_options(
+    pub(crate) fn check_order_options(
         &self,
         relation: OrderRelation,
         outer: &Scope,
@@ -782,7 +792,7 @@ impl<'a> Checker<'a> {
     }
     /// The rows an order relation's `pick first by` keys read: the inner
     /// query's rows and the match's own fields.
-    pub fn match_scope(&self, inner: &Scope, within: Option<&Distance>) -> Scope {
+    pub(crate) fn match_scope(&self, inner: &Scope, within: Option<&Distance>) -> Scope {
         let mut candidate = inner.clone();
         for (name, kind) in [
             ("match.id", FieldKind::Reference),
@@ -810,7 +820,7 @@ impl<'a> Checker<'a> {
     }
     /// One top-level order relation in a relation's condition exposes its
     /// nearest inner row as `match.F` and the signed distance as `match.distance`.
-    pub fn expose_order_match(&self, scope: &mut Scope, condition: &Condition) {
+    pub(crate) fn expose_order_match(&self, scope: &mut Scope, condition: &Condition) {
         if let Some(order) = condition.exposed_order()
             && let ConditionKind::Order { within, .. } = &order.kind
             && let Some(inner) = self.inner_scopes.get(&self.order_key(order))
@@ -818,7 +828,7 @@ impl<'a> Checker<'a> {
             self.expose_inner(scope, inner, within.as_ref());
         }
     }
-    pub fn expose_inner(&self, scope: &mut Scope, inner: &Scope, within: Option<&Distance>) {
+    pub(crate) fn expose_inner(&self, scope: &mut Scope, inner: &Scope, within: Option<&Distance>) {
         for info in self.visible(inner) {
             let mut field = info.field.clone();
             field.name = format!("match.{}", info.field.name);
@@ -845,7 +855,7 @@ impl<'a> Checker<'a> {
             );
         }
     }
-    pub fn add_generated(&self, scope: &mut Scope, field: Field, origin: Origin) {
+    pub(crate) fn add_generated(&self, scope: &mut Scope, field: Field, origin: Origin) {
         let name = field.name.clone();
         Arc::make_mut(&mut scope.typed_extra).retain(|f| f.name != name);
         Arc::make_mut(&mut scope.typed_extra).push(field);
@@ -858,21 +868,21 @@ impl<'a> Checker<'a> {
     }
 
     /// `| where C`: its top-level patterns and order match join the scope.
-    pub fn where_scope(&self, scope: &mut Scope, condition: &Condition) {
+    pub(crate) fn where_scope(&self, scope: &mut Scope, condition: &Condition) {
         if let Some(known) = &mut scope.patterns {
             known.extend(patterns(Some(condition)));
         }
         self.expose_order_match(scope, condition);
     }
     /// After `| UNIT where C`: the condition's patterns and order match.
-    pub fn unit_condition_scope(&self, scope: &mut Scope, condition: Option<&Condition>) {
+    pub(crate) fn unit_condition_scope(&self, scope: &mut Scope, condition: Option<&Condition>) {
         scope.patterns = Some(patterns(condition));
         if let Some(condition) = condition {
             self.expose_order_match(scope, condition);
         }
     }
     /// `| group by K, …`: one row per key, showing the keys and `count`.
-    pub fn group_scope(&self, scope: &mut Scope, keys: &[Column]) {
+    pub(crate) fn group_scope(&self, scope: &mut Scope, keys: &[Column]) {
         let inputs: Vec<_> = keys
             .iter()
             .map(|key| self.expression_info(scope, &key.expression))
@@ -922,7 +932,7 @@ impl<'a> Checker<'a> {
         }
     }
     /// `| fill` after a time-bucket grouping adds each bucket's coverage.
-    pub fn fill_scope(&self, scope: &mut Scope, position: usize) -> Result<(), Error> {
+    pub(crate) fn fill_scope(&self, scope: &mut Scope, position: usize) -> Result<(), Error> {
         if !scope.bucketed {
             return Err(Error::new(
                 ErrorKind::InvalidQuery,
@@ -955,7 +965,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
     /// `| fields C, …` shows exactly the named columns.
-    pub fn fields_scope(
+    pub(crate) fn fields_scope(
         &self,
         scope: &mut Scope,
         columns: &[Column],
@@ -990,7 +1000,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
     /// `| union (Q)` and the other combinations need comparable rows.
-    pub fn check_combination(
+    pub(crate) fn check_combination(
         &self,
         scope: &Scope,
         inner: &Scope,
@@ -1027,7 +1037,12 @@ impl<'a> Checker<'a> {
         Ok(())
     }
     /// `| diff (Q)`: rows of one kind, each with its change and ranks.
-    pub fn diff_scope(&self, scope: &mut Scope, inner: &Scope, start: usize) -> Result<(), Error> {
+    pub(crate) fn diff_scope(
+        &self,
+        scope: &mut Scope,
+        inner: &Scope,
+        start: usize,
+    ) -> Result<(), Error> {
         self.check_same_rows(scope, inner, "diff", start)?;
         self.add_generated(
             scope,
@@ -1126,7 +1141,7 @@ impl<'a> Checker<'a> {
     }
     /// One row per step of each match: `parent`, `match`, `position`, `step`,
     /// and the step row's fields as `step.F`.
-    pub fn matches_scope(&self, scope: &mut Scope, start: usize) -> Result<(), Error> {
+    pub(crate) fn matches_scope(&self, scope: &mut Scope, start: usize) -> Result<(), Error> {
         let Some(patterns) = scope.patterns.clone() else {
             // Unknown saved outputs are syntax until the caller supplies their
             // immutable schema; binding checks the actual steps.
@@ -1204,7 +1219,7 @@ impl<'a> Checker<'a> {
     }
     /// `| agg A, …` starts: returns the rows the aggregates read, and leaves
     /// an ungrouped scope with no columns until each aggregate adds its own.
-    pub fn begin_aggregates(&self, scope: &mut Scope) -> Scope {
+    pub(crate) fn begin_aggregates(&self, scope: &mut Scope) -> Scope {
         let grouped = scope.group_input.is_some();
         let rows = scope
             .group_input
@@ -1221,7 +1236,7 @@ impl<'a> Checker<'a> {
     }
     /// An aggregate's arguments: how many it takes, and for `covered` an
     /// interval of one kind.
-    pub fn check_aggregate_arguments(
+    pub(crate) fn check_aggregate_arguments(
         &self,
         rows: &Scope,
         function: &AggregateFunction,
@@ -1267,7 +1282,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
     /// The aggregate at `index` adds its column.
-    pub fn add_aggregate(
+    pub(crate) fn add_aggregate(
         &self,
         scope: &mut Scope,
         rows: &Scope,
@@ -1288,7 +1303,7 @@ impl<'a> Checker<'a> {
     }
     /// What every transform leaves: grouping and aggregation have no native
     /// row domain, and only they keep the rows a grouping was built from.
-    pub fn finish_transform(&self, scope: &mut Scope, kind: &TransformKind) {
+    pub(crate) fn finish_transform(&self, scope: &mut Scope, kind: &TransformKind) {
         if matches!(
             kind,
             TransformKind::Group { .. } | TransformKind::Aggregate { .. }

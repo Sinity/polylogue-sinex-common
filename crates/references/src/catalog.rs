@@ -176,7 +176,7 @@ impl ContextWord {
             Self::Latest => "latest",
         }
     }
-    pub fn from_word(word: &str) -> Option<Self> {
+    pub(crate) fn from_word(word: &str) -> Option<Self> {
         [Self::CallingSession, Self::Here, Self::Last, Self::Latest]
             .into_iter()
             .find(|candidate| candidate.word() == word)

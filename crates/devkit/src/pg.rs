@@ -91,7 +91,7 @@ impl Server {
     }
 
     /// The socket directory of the per-user service.
-    pub fn service_socket() -> Option<PathBuf> {
+    pub(crate) fn service_socket() -> Option<PathBuf> {
         env::var_os("XDG_RUNTIME_DIR").map(|dir| Path::new(&dir).join("devkit").join("pg"))
     }
 
@@ -132,7 +132,7 @@ impl Server {
     /// must exist, its path must fit PostgreSQL's Unix socket limit, and when
     /// the caller is root, `nobody` must be able to reach it. The cluster is
     /// stopped and removed when the server is dropped.
-    pub fn start_in(options: &ClusterOptions, base: &Path) -> Result<Self> {
+    pub(crate) fn start_in(options: &ClusterOptions, base: &Path) -> Result<Self> {
         // Clusters left by killed runs whose watchdog died too.
         crate::owner::sweep(
             base,
@@ -274,7 +274,7 @@ impl Server {
         Ok(())
     }
 
-    pub fn database_exists(&self, name: &str) -> Result<bool> {
+    pub(crate) fn database_exists(&self, name: &str) -> Result<bool> {
         check_name(name)?;
         Ok(self
             .sql(
@@ -414,7 +414,7 @@ impl Server {
         .map(drop)
     }
 
-    pub fn drop_database(&self, name: &str) -> Result {
+    pub(crate) fn drop_database(&self, name: &str) -> Result {
         check_name(name)?;
         self.sql(
             "postgres",
@@ -710,7 +710,7 @@ impl Default for Slots {
 
 impl Slots {
     /// The defaults, replaced by each variable that is set.
-    pub fn from_env() -> Result<Self> {
+    pub(crate) fn from_env() -> Result<Self> {
         let mut slots = Self::default();
         for (variable, value, least) in [
             ("DEVKIT_PG_SLOTS", &mut slots.ordinary, 1),

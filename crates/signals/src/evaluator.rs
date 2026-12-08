@@ -50,7 +50,7 @@ pub struct Row {
     pub evidence: serde_json::Value,
 }
 impl Row {
-    pub fn current_at(&self, at: Instant) -> bool {
+    pub(crate) fn current_at(&self, at: Instant) -> bool {
         self.start <= at && self.end.is_none_or(|end| at < end)
     }
 }
@@ -570,14 +570,6 @@ impl Evaluator {
         calendar: &impl Calendar,
     ) -> Result<Vec<Report>, EvaluationError> {
         self.run(stop, calendar, None, false)?;
-        Ok(std::mem::take(&mut self.reports))
-    }
-    pub fn resume_reports(
-        &mut self,
-        stop: Instant,
-        calendar: &impl Calendar,
-    ) -> Result<Vec<Report>, EvaluationError> {
-        self.run(stop, calendar, None, true)?;
         Ok(std::mem::take(&mut self.reports))
     }
     fn run(

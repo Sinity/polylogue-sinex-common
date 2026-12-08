@@ -226,7 +226,7 @@ impl Preparation {
     ) -> Result<Chunked> {
         self.chunked_checked(reader, level, sizes, key, lookup, || Ok(()))
     }
-    pub fn chunked_checked<E: From<Error>>(
+    pub(crate) fn chunked_checked<E: From<Error>>(
         &self,
         reader: impl Read,
         level: i32,

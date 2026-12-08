@@ -33,7 +33,11 @@ impl Store {
     /// Tests that passed in one run and failed in another at the same Git
     /// tree and the same uncommitted changes. Runs whose checkout could not be
     /// read are left out and their results counted.
-    pub fn intermittent(&self, project: &str, checkouts: &[String]) -> rusqlite::Result<Value> {
+    pub(crate) fn intermittent(
+        &self,
+        project: &str,
+        checkouts: &[String],
+    ) -> rusqlite::Result<Value> {
         let runs = self.scope_runs(project, checkouts)?;
         let mut unreadable = 0;
         // (git tree, dirty hash) of each run that has a tree.
@@ -137,7 +141,7 @@ impl Store {
     /// Every recorded result of one test in start order, and the first that
     /// failed (or was flaky). A failure with uncommitted changes is not
     /// attributed to its HEAD.
-    pub fn first_failing(
+    pub(crate) fn first_failing(
         &self,
         project: &str,
         checkouts: &[String],
@@ -299,7 +303,7 @@ impl Store {
     }
 
     /// Equal compiler messages across the named checkouts, grouped by text.
-    pub fn diagnostic_groups(
+    pub(crate) fn diagnostic_groups(
         &self,
         project: &str,
         checkouts: &[String],

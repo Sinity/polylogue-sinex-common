@@ -37,7 +37,7 @@ impl From<f64> for Scalar {
     }
 }
 impl Scalar {
-    pub fn is_unknown(&self) -> bool {
+    pub(crate) fn is_unknown(&self) -> bool {
         matches!(self, Self::Unknown)
     }
     fn order(&self, other: &Self) -> Option<Ordering> {

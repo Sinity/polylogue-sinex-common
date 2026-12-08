@@ -574,14 +574,6 @@ impl RequestContext {
     ) -> Result<(), Failure> {
         self.set_progress(stage, Some(rows_scanned), narrower)
     }
-    /// Report a stage without inventing a row count when it was not measured.
-    pub fn progress_unknown(
-        &self,
-        stage: impl Into<String>,
-        narrower: Option<RunnableRequest>,
-    ) -> Result<(), Failure> {
-        self.set_progress(stage, None, narrower)
-    }
     fn set_progress(
         &self,
         stage: impl Into<String>,
@@ -595,7 +587,7 @@ impl RequestContext {
         };
         self.check_cancelled()
     }
-    pub fn check_cancelled(&self) -> Result<(), Failure> {
+    pub(crate) fn check_cancelled(&self) -> Result<(), Failure> {
         self.read_state(false)
     }
 }

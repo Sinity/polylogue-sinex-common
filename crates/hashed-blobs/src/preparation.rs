@@ -161,7 +161,7 @@ impl Preparation {
     pub fn plain(&self, reader: impl Read, level: i32) -> Result<Prepared> {
         self.plain_checked(reader, level, || Ok(()))
     }
-    pub fn plain_checked<E: From<Error>>(
+    pub(crate) fn plain_checked<E: From<Error>>(
         &self,
         reader: impl Read,
         level: i32,
@@ -196,7 +196,7 @@ impl Preparation {
             failed: false,
         })
     }
-    pub fn plain_into_checked<E: From<Error>>(
+    pub(crate) fn plain_into_checked<E: From<Error>>(
         &self,
         file: File,
         mut reader: impl Read,
@@ -242,7 +242,7 @@ impl Preparation {
     ) -> Result<Prepared> {
         self.sealed_into_checked(file, reader, level, key, || Ok(()))
     }
-    pub fn sealed_into_checked<E: From<Error>>(
+    pub(crate) fn sealed_into_checked<E: From<Error>>(
         &self,
         mut file: File,
         mut reader: impl Read + Seek,

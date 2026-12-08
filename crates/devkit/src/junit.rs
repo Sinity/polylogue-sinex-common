@@ -1,6 +1,6 @@
 //! Test outcomes from nextest's JUnit report, its stable machine-readable
 //! output.
-use crate::{TestOutcome, TestStatus};
+use crate::{TestStatus, run::TestOutcome};
 use quick_xml::{Reader, events::Event};
 use std::time::Duration;
 

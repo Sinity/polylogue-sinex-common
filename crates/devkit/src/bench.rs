@@ -279,7 +279,7 @@ impl Manifest {
     }
 
     /// The sample's own shape, per stratum.
-    pub fn sample_shape(&self) -> BTreeMap<String, Spread> {
+    pub(crate) fn sample_shape(&self) -> BTreeMap<String, Spread> {
         let mut sizes: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         for e in &self.entries {
             sizes.entry(e.stratum.clone()).or_default().push(e.size);
@@ -429,7 +429,7 @@ mod compare;
 mod load;
 mod measure;
 pub use compare::{Arm, Figure, Kind, Repetition, compare, interleave, report, summarize};
-pub use load::{HostLoad, LoadInterval, LoadMonitor};
+pub use load::{LoadInterval, LoadMonitor};
 pub use measure::{Accounting, Limit, Measured, Process, measure};
 
 /// Where a bench run kept its output: on the production disk, or in memory

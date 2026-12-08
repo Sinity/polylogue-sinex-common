@@ -12,6 +12,6 @@ mod linalg;
 mod model;
 mod select;
 
-pub use fit::{Fit, FitItem, FitOptions, FitStatus, METHOD, RankRange, fit, fit_warm};
+pub use fit::{Fit, FitItem, FitOptions, FitStatus, RankRange, fit, fit_warm};
 pub use judgment::{JudgeSet, Judgment, RankError};
 pub use select::{Proposal, Seat, SeatWhy, SelectionRule, next_set};

@@ -75,7 +75,7 @@ impl<T> Measurement<T> {
             age: 0,
         }
     }
-    pub fn not_measured(name: impl Into<String>, reason: impl Into<String>) -> Self {
+    pub(crate) fn not_measured(name: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             value: None,
@@ -117,7 +117,7 @@ pub enum Verdict {
     Unknown { reason: String },
 }
 impl Verdict {
-    pub fn from_measurements<T>(measurements: &[Measurement<T>]) -> Self {
+    pub(crate) fn from_measurements<T>(measurements: &[Measurement<T>]) -> Self {
         if measurements.is_empty() {
             return Self::Unknown {
                 reason: "no measurements measured".into(),

@@ -13,7 +13,7 @@ const PERIOD: Duration = Duration::from_secs(1);
 
 /// One host-load reading.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HostLoad {
+pub(crate) struct HostLoad {
     pub load1: Option<f64>,
     pub cpus: Option<usize>,
     /// `full avg60` of /proc/pressure/io and /proc/pressure/memory.

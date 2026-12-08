@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// A notification closed by the operator this soon after it was shown counts
 /// as dismissed at once.
-pub const DISMISSED_FAST: i64 = 3_000;
+pub(crate) const DISMISSED_FAST: i64 = 3_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -107,26 +107,5 @@ impl DeliveryState {
             }
         }
         state
-    }
-}
-
-/// How a rule's notifications fared: the evidence behind "make it passive?".
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Usefulness {
-    pub shown: usize,
-    pub opened: usize,
-    pub dismissed_fast: usize,
-    pub expired: usize,
-}
-impl Usefulness {
-    pub fn of<'a>(states: impl IntoIterator<Item = &'a DeliveryState>) -> Self {
-        let mut figures = Self::default();
-        for state in states {
-            figures.shown += usize::from(state.shown_at.is_some());
-            figures.opened += usize::from(state.opened);
-            figures.dismissed_fast += usize::from(state.dismissed_fast);
-            figures.expired += usize::from(state.closed == Some(CloseReason::Expired));
-        }
-        figures
     }
 }

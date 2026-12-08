@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// The variables gathering reads: each harness's session and marker
 /// variables. Nothing else from the caller's environment is kept.
-pub const HARNESS_VARIABLES: [&str; 7] = [
+pub(crate) const HARNESS_VARIABLES: [&str; 7] = [
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_PID",
     "CLAUDECODE",
@@ -243,7 +243,10 @@ impl Process {
 /// The harness processes from `pid` upward, nearest first, with their IDs.
 /// `below` holds the harness variables of the process `pid` started (the
 /// caller).
-pub fn harness_ancestors(pid: u32, below: &BTreeMap<String, OsString>) -> Vec<(u32, Harness)> {
+pub(crate) fn harness_ancestors(
+    pid: u32,
+    below: &BTreeMap<String, OsString>,
+) -> Vec<(u32, Harness)> {
     harness_chain(pid, below, Process::read)
 }
 
