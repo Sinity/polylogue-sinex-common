@@ -306,7 +306,7 @@ key of its own.
 
 ## Seen marks
 
-A [seen mark](../command-surface/README.md#seen-marks) records, per consumer
+A seen mark records, per consumer
 and target, the latest position displayed to that consumer; the products
 store it with their authored state, and "N new since you last looked" is read
 from it. The

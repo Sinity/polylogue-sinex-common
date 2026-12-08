@@ -1,4 +1,6 @@
 //! MCP tools grouped from the table, streams and local rows.
+use crate::checks;
+use crate::cli::{SocketLine, cli, cli_write};
 use command_surface::*;
 use proptest::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -643,30 +645,30 @@ async fn streams_and_local_rows_are_not_tools() {
 #[tokio::test]
 async fn streams_reach_the_command_line_and_the_socket() {
     let table = table();
-    let cli = table
-        .cli(
-            &["follow", "--text", "3"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
-    assert_eq!(cli.stdout, "event 1\nevent 2\nevent 3\n");
-    assert_eq!(cli.exit_code, 0);
-    let json = table
-        .cli(
-            &["follow", "--text", "2", "--json"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
-    let lines: Vec<StreamLine> = json
+    let printed = cli(
+        &table,
+        &["follow", "--text", "3"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(printed.stdout, "event 1\nevent 2\nevent 3\n");
+    assert_eq!(printed.exit_code, 0);
+    let json = cli(
+        &table,
+        &["follow", "--text", "2", "--json"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
+    let lines: Vec<SocketLine> = json
         .stdout
         .lines()
-        .map(|line| StreamLine::parse(line).unwrap())
+        .map(|line| SocketLine::parse(line).unwrap())
         .collect();
-    assert_eq!(lines[0], StreamLine::Event(json!(1)));
-    assert_eq!(lines[1], StreamLine::Event(json!(2)));
-    assert!(matches!(&lines[2], StreamLine::End(answer) if !answer.is_error()));
+    assert_eq!(lines[0], SocketLine::Event(json!(1)));
+    assert_eq!(lines[1], SocketLine::Event(json!(2)));
+    assert!(matches!(&lines[2], SocketLine::End(answer) if !answer.is_error()));
 
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
@@ -681,8 +683,8 @@ async fn streams_reach_the_command_line_and_the_socket() {
         loop {
             let mut line = String::new();
             reader.read_line(&mut line).await.unwrap();
-            let parsed = StreamLine::parse(&line).unwrap();
-            let end = matches!(parsed, StreamLine::End(_));
+            let parsed = SocketLine::parse(&line).unwrap();
+            let end = matches!(parsed, SocketLine::End(_));
             received.push(parsed);
             if end {
                 break;
@@ -701,7 +703,7 @@ async fn streams_reach_the_command_line_and_the_socket() {
         reading
     );
     assert_eq!(received.len(), 3);
-    assert_eq!(received[1], StreamLine::Event(json!(2)));
+    assert_eq!(received[1], SocketLine::Event(json!(2)));
 
     let http = table
         .http(
@@ -785,13 +787,13 @@ async fn commands_list_reads_back_as_descriptions() {
 #[tokio::test]
 async fn zero_event_stream_prints_nothing_and_succeeds() {
     let table = table();
-    let cli = table
-        .cli(
-            &["follow", "--text", "0"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
+    let cli = cli(
+        &table,
+        &["follow", "--text", "0"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(
         (cli.stdout.as_str(), cli.stderr.as_str(), cli.exit_code),
         ("", "", 0)
@@ -813,7 +815,8 @@ async fn stream_lines_print_as_they_arrive() {
     let (mut stdout, reading) = tokio::io::duplex(1024);
     let mut stderr = Vec::new();
     let args = ["ticks".to_string(), "--text".into(), "x".into()];
-    let running = table.cli_write(
+    let running = cli_write(
+        &table,
         &args,
         "r-1",
         Caller::default(),
@@ -1035,13 +1038,13 @@ async fn request_options_are_offered_and_taken_only_when_accepted() {
     );
     // The command line's --json prints JSON either way.
     let plain = self::table();
-    let cli = plain
-        .cli(
-            &["status", "--text", "x", "--json"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
+    let cli = cli(
+        &plain,
+        &["status", "--text", "x", "--json"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(cli.exit_code, 0);
     assert!(cli.stdout.starts_with('{'));
 }

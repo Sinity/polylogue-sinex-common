@@ -1,3 +1,4 @@
+use crate::cli::cli;
 use command_surface::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -336,13 +337,13 @@ async fn late_event_failure_is_terminal_and_cli_never_reports_completion() {
         FailureKind::StoppedEarly
     );
     assert!(events.next().await.is_none());
-    let output = table
-        .cli(
-            &["read".into(), "--events".into(), "true".into()],
-            "request",
-            CancellationToken::new(),
-        )
-        .await;
+    let output = cli(
+        &table,
+        &["read".into(), "--events".into(), "true".into()],
+        "request",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(output.stdout, "event 1\n");
     assert!(output.stderr.contains("stopped_early"));
     assert_ne!(output.exit_code, 0);

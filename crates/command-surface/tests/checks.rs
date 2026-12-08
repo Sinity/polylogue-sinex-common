@@ -1,5 +1,5 @@
-//! Checks a product runs against its own operation table, in its own tests.
-use crate::{
+//! Checks of an operation table and of the authorship rules, shared by these tests.
+use command_surface::{
     AgentSession, Author, Authorship, CallerEvidence, Harness, HookIdentity, OperationDeclarations,
     OperationKind, Via,
 };
@@ -44,8 +44,8 @@ pub fn tools_generated(table: &OperationDeclarations) -> Result<(), String> {
             }
             let read_only = tool["annotations"]["readOnlyHint"] == Value::Bool(true);
             let destructive = tool["annotations"]["destructiveHint"] == Value::Bool(true);
-            if read_only != (spec.access == crate::Access::Read)
-                || destructive != (spec.access == crate::Access::Permanent)
+            if read_only != (spec.access == command_surface::Access::Read)
+                || destructive != (spec.access == command_surface::Access::Permanent)
             {
                 return Err(format!("{name}'s hints do not hold for {row}"));
             }

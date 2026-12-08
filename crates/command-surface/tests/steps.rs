@@ -1,3 +1,4 @@
+use crate::checks;
 use command_surface::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

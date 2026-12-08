@@ -1,3 +1,4 @@
+use crate::cli::cli;
 use command_surface::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -217,13 +218,13 @@ async fn surface_parity_and_typed_output_schema() {
         let expected = table
             .call(request.clone(), Via::Cli, CancellationToken::new())
             .await;
-        let cli = table
-            .cli(
-                &["read", "--text", text, "--deadline", "none", "--json"].map(str::to_string),
-                "r-1",
-                CancellationToken::new(),
-            )
-            .await;
+        let cli = cli(
+            &table,
+            &["read", "--text", text, "--deadline", "none", "--json"].map(str::to_string),
+            "r-1",
+            CancellationToken::new(),
+        )
+        .await;
         assert_eq!(
             serde_json::from_str::<Answer<Value>>(&cli.stdout).unwrap(),
             expected
@@ -259,13 +260,13 @@ async fn surface_parity_and_typed_output_schema() {
 async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text() {
     let (table, _, _) = table();
     let reason = json!({"name": "window_too_wide", "fields": {"limit_days": 30, "asked": "90d"}});
-    let json_cli = table
-        .cli(
-            &["read", "--text", "reasoned", "--json"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
+    let json_cli = cli(
+        &table,
+        &["read", "--text", "reasoned", "--json"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
     let printed: Value = serde_json::from_str(&json_cli.stdout).unwrap();
     assert_eq!(printed["error"]["reason"], reason);
     assert_eq!(
@@ -282,13 +283,13 @@ async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text(
         over_mcp["result"]["structuredContent"]["error"]["reason"],
         reason
     );
-    let text_cli = table
-        .cli(
-            &["read", "--text", "reasoned"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
+    let text_cli = cli(
+        &table,
+        &["read", "--text", "reasoned"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(
         text_cli.stderr,
         "error (bad_value): the window is wider than 30 days\n"
@@ -432,13 +433,13 @@ async fn every_surface_times_out_without_partial_rows() {
     request.deadline = Deadline::Default;
     // The command line asks with `--json`, and a follow-up keeps the format.
     request.format = Format::Json;
-    let cli = table
-        .cli(
-            &["read", "--text", "wait", "--wait", "true", "--json"].map(str::to_string),
-            "r-1",
-            CancellationToken::new(),
-        )
-        .await;
+    let cli = cli(
+        &table,
+        &["read", "--text", "wait", "--wait", "true", "--json"].map(str::to_string),
+        "r-1",
+        CancellationToken::new(),
+    )
+    .await;
     let expected: Answer<Value> = serde_json::from_str(&cli.stdout).unwrap();
     assert_eq!(cli.exit_code, 7);
     assert_eq!(socket(&table, &request).await, expected);
@@ -458,13 +459,13 @@ async fn every_surface_times_out_without_partial_rows() {
 #[tokio::test(start_paused = true)]
 async fn terminal_timeout_prints_runnable_lifted_followup() {
     let (table, _, _) = table();
-    let cli = table
-        .cli(
-            &["read", "--text", "wait", "--wait", "true"].map(str::to_string),
-            "request-identity",
-            CancellationToken::new(),
-        )
-        .await;
+    let cli = cli(
+        &table,
+        &["read", "--text", "wait", "--wait", "true"].map(str::to_string),
+        "request-identity",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(cli.exit_code, 7);
     assert!(cli.stdout.is_empty());
     assert!(cli.stderr.contains("error (timeout):"));
@@ -607,28 +608,28 @@ async fn arbitrary_typed_requests_are_reachable_and_string_flags_do_not_change_m
         json!(["one", "two"]),
         json!("string"),
     ] {
-        let cli = table
-            .cli(
-                &[
-                    "echo".into(),
-                    "--request".into(),
-                    value.to_string(),
-                    "--json".into(),
-                ],
-                "id",
-                CancellationToken::new(),
-            )
-            .await;
-        let answer: Answer<Value> = serde_json::from_str(&cli.stdout).unwrap();
-        assert_eq!(answer.value(), Some(&value));
-    }
-    let cli = table
-        .cli(
-            &["read", "--text", "--json"].map(str::to_string),
+        let cli = cli(
+            &table,
+            &[
+                "echo".into(),
+                "--request".into(),
+                value.to_string(),
+                "--json".into(),
+            ],
             "id",
             CancellationToken::new(),
         )
         .await;
+        let answer: Answer<Value> = serde_json::from_str(&cli.stdout).unwrap();
+        assert_eq!(answer.value(), Some(&value));
+    }
+    let cli = cli(
+        &table,
+        &["read", "--text", "--json"].map(str::to_string),
+        "id",
+        CancellationToken::new(),
+    )
+    .await;
     assert_eq!(cli.stdout, "--json\n");
 }
 

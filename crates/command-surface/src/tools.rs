@@ -20,7 +20,7 @@ use crate::operation::{Forms, terminal_text};
 use crate::{
     Access, Answer, Caller, CancellationToken, Deadline, Failure, Format, LeftOut,
     OperationDeclarations, OperationTable, Outcome, RunnableRequest, Suggestion, TextStyle, Via,
-    approximate_tokens, bad_request,
+    bad_request,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -719,4 +719,9 @@ impl OperationDeclarations {
             footer,
         }
     }
+}
+
+/// Tokens counted one per four bytes, rounded up, the same way everywhere.
+fn approximate_tokens(text: &str) -> u32 {
+    u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX)
 }

@@ -1,7 +1,7 @@
 //! Typed operations and one dispatch boundary shared by every adapter.
 use crate::{
-    Answer, Authorship, Budget, Deadline, Failure, FailureKind, LatencyClass, LeftOut, Outcome,
-    RunnableRequest, Section, Via, approximate_tokens, bad_request,
+    Answer, Authorship, Deadline, Failure, FailureKind, LatencyClass, Outcome, RunnableRequest,
+    Via, bad_request,
 };
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -183,9 +183,6 @@ pub struct OperationSpec {
     /// Shown in help; a row that programs run and people do not is not.
     #[serde(default = "listed")]
     pub listed: bool,
-    /// The token budget of an answer whose request names none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_budget_tokens: Option<u32>,
 }
 fn listed() -> bool {
     true
@@ -217,7 +214,6 @@ impl OperationSpec {
             access: Access::Read,
             arguments: vec![],
             listed: true,
-            default_budget_tokens: None,
         }
     }
     pub fn tool(&self) -> Option<&str> {
@@ -387,8 +383,6 @@ pub struct RequestContext {
     caller: Caller,
     request: Arc<RunnableRequest>,
     lifetime: Arc<Mutex<ReadLifetime>>,
-    budget_tokens: crate::TokenBudget,
-    default_budget_tokens: Option<u32>,
     cursor: Option<String>,
     fresh: bool,
     format: crate::Format,
@@ -566,60 +560,10 @@ impl RequestContext {
     pub fn format(&self) -> crate::Format {
         self.format
     }
-    /// The answer's budget: the request's, else the operation's default (or
-    /// `fallback` when it declares none), lowered to the caller's `cap`.
-    pub fn budget(&self, fallback: u32, cap: Option<u32>) -> Budget {
-        Budget::new(
-            self.budget_tokens,
-            self.default_budget_tokens.unwrap_or(fallback),
-            cap,
-        )
-    }
     /// How this request's surface writes a follow-up: a command line, or an
     /// MCP tool call.
     pub fn follow_up(&self, request: &RunnableRequest) -> Result<String, Failure> {
         self.forms.follow_up(self.via, request)
-    }
-    /// Fit a typed answer's logical entries once. Its outcome is preserved;
-    /// this owner updates the shown count, omissions and cap note together.
-    /// JSON carries the value as data, so a text budget does not cut its rows.
-    pub fn fit(&self, mut answer: Answer<Vec<Section>>, budget: Budget) -> Answer<Vec<Section>> {
-        if answer.is_error() {
-            return answer;
-        }
-        let budget = if self.format == crate::Format::Json {
-            Budget::new(crate::TokenBudget::Unlimited, 0, None)
-        } else {
-            budget
-        };
-        if let Some(note) = budget.note() {
-            answer.envelope.notes.push(note);
-        }
-        let mut rest = answer.envelope.clone();
-        // Reserve the count line in its longest form, including lower bounds
-        // that dispatch can establish after fitting.
-        rest.mark_lower_bounds(true);
-        if let Some(count) = rest.count {
-            rest.shown = Some(count.value);
-        }
-        let held = approximate_tokens(&self.forms.footer(self.via, &answer.outcome, &rest));
-        let budget = budget.reserve(held);
-        let mut left_out = Vec::new();
-        answer.outcome = answer.outcome.map(|sections| {
-            let fitted = crate::fit(sections, budget, &approximate_tokens, &|item: &LeftOut| {
-                self.forms.left_out_line(self.via, item)
-            });
-            left_out = fitted.left_out;
-            fitted.sections
-        });
-        answer.envelope.shown = answer.value().map(|sections| {
-            sections
-                .iter()
-                .map(|section| section.entries.len() as u64)
-                .sum()
-        });
-        answer.envelope.left_out.extend(left_out);
-        answer
     }
     /// Called between bounded work units. Also supplies the timeout diagnostic.
     pub fn progress(
@@ -1747,10 +1691,6 @@ impl OperationTable {
                 },
                 parent: cancellation,
             })),
-            budget_tokens: request.budget_tokens,
-            default_budget_tokens: self
-                .spec_named(&request.operation)
-                .and_then(|spec| spec.default_budget_tokens),
             cursor: request.cursor.clone(),
             fresh: request.fresh,
             format: request.format,

@@ -1,3 +1,4 @@
+use crate::checks;
 use command_surface::*;
 use std::collections::BTreeMap;
 use std::ffi::OsString;

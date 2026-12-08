@@ -1,3 +1,4 @@
+use crate::checks;
 use command_surface::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -209,7 +210,6 @@ fn declaration(
         access,
         arguments: vec![],
         listed,
-        default_budget_tokens: None,
     }
 }
 fn styled(text: &str, style: TextStyle) -> String {

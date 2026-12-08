@@ -6,8 +6,8 @@ HTTP and MCP exposure of every operation. Transport adapters share those
 declarations and the same authenticated execution handlers. This
 crate holds the mechanics both products share: the `Operation` trait, the
 answer contract every surface of both products uses, the `Failure` type with
-its exit and HTTP table, who the caller is and who authored a write, the
-seen mark, latency classes and deadlines, server-sent-event framing, and the
+its exit and HTTP table, who the caller is and who authored a write,
+latency classes and deadlines, server-sent-event framing, and the
 status format of measurements and a verdict.
 
 ## Selection and step words
@@ -253,8 +253,7 @@ mistyped value is refused there. Tools carry no `outputSchema`: results keep
 `structuredContent`, and a product serves the answer's schema
 (`OperationTable::answer_schema`) and each family's full row schemas
 (`OperationDeclarations::family_schemas`) once, from its explain or capabilities
-answer. `checks::tools_list_within` holds a product's whole tool list to the
-byte budget it passes. Hints come from the
+answer. Hints come from the
 family: read-only for read access, destructive for permanent, and
 idempotent (a retried `request_id` is applied once) and open-world as the
 family declares; a family whose rows start a new action on every call is
@@ -273,7 +272,7 @@ under Retries. The command line uses the fresh ID its caller supplies. Every req
 also carry:
 
 - `budget_tokens`: how much text the answer may hold, the one name for it on
-  every surface; absence uses the operation's default, and JSON null
+  every surface; absence leaves it to the operation, and JSON null
   (`--budget none`) lifts it. A caller's declared tool-output cap still applies;
 - `cursor`, to continue an answer;
 - `fresh`, which renders in full what the caller already holds (below);
@@ -311,16 +310,6 @@ lines. Text surfaces print what completed and then the failure.
 | `collapsed` | references rendered as one line because the caller already holds them |
 | `used_tokens` | the size of the rendered answer |
 
-**Sections.** An answer assembled from several queries (a pack, a brief, a
-status page) is a list of sections. Each section has a `status`:
-`complete`, `partial(reason)`, `not_estimable(reason)`,
-`not_observed(sources)` or `empty`; whether it is **pending** work; its
-**entries** (a line, or several lines that belong together, each citing at
-least one reference); and the request that reads it in full. An **expand
-handle** (the `expand` request of a `left_out` item) reads more of what was
-left out at the answer's own read context, so expanding never mixes two
-states of the archive.
-
 **Values.** A number carries `{value, unit, kind, state, unknown_count,
 denominator, query}`. Its `state` is one vocabulary for both products and the
 web: `complete`, `partial` (some inputs unknown, counted in
@@ -331,43 +320,12 @@ of (a count, its unit and the query that lists it); a ratio over a zero
 denominator is unknown.
 [web-shell](../web-shell/README.md#visual-language) renders each state.
 
-**Fitting a budget.** The answer is fitted to `budget_tokens` in whole logical entries:
-pending before past, every omission counted in `left_out` with its expand
-handle, never a cut inside a structure. A deadline, a page size and a budget
-each bound only what they name; none changes the question. The fitter:
-
-- keeps a section whole when it fits, and otherwise takes its entries in
-  order until the next one would not fit beside the section's left-out line,
-  the rest becoming one left-out item;
-- offers pending sections room first, then the rest in their order, and
-  keeps the sections' own order in the text;
-- holds back, for each section not yet placed, what it is sure to need
-  (being kept whole or named as left out, whichever is cheaper), so no
-  section takes the room another needs and everything is kept whenever
-  everything fits; a section with no room for its heading is left out whole;
-- counts each left-out line as the answer's surface prints it (a command
-  line, or an MCP tool call), and holds back the envelope's other lines
-  (`RequestContext::fit` takes the typed answer), so the whole text stays within
-  any budget that can hold what every section is sure to need.
-
-The budget is the request's `budget_tokens`, else the operation's default,
-lowered to the caller's output cap; a lowered budget is named in `notes`.
-Tokens are counted one per four bytes, rounded up (`approximate_tokens`),
-the same way everywhere. The operation fits its typed logical sections
-through `RequestContext::fit`, before giving its response to a transport.
-That method preserves the outcome and updates the typed value, shown count,
-omissions and any cap note together.
-Every omitted section or entry keeps an expansion request with the budget
-explicitly lifted; expanding cannot accidentally request the same default
-budget again. The response retains exactly the fitted sections and entries,
-and `shown` counts those entries.
-
 Every surface that shows an answer as text takes one rendering path,
 `OperationTable::render_answer`: the command line and MCP here, and a
 product's client for an answer it read from the socket. The socket and HTTP
 carry the typed answer, and the web renders HTML. Rendering measures the
 final value and envelope into `used_tokens` and preserves the operation's
-logical entries. It does not fit a second time or trim rendered lines.
+logical entries. It does not trim rendered lines.
 
 **Text and data.** The text part is the rendering: rows one line each,
 values every row shares printed once in a header line, absolute times, and
@@ -496,29 +454,7 @@ authorship`; each product keeps its own stored columns.
 Authors are stored as text: `operator`, `agent:<harness>:<native>`,
 `agent:<harness>`, `agent`, `script:<unit>`, `unattributed`. A product whose
 stored session IDs differ from the harness's own (Polylogue's
-profile-qualified Hermes sessions) maps the session after gathering. The
-shared caller fixtures (`checks::author_cases`) state every rule;
-`checks::id_one` runs them against the function a product's transports call.
-
-## Seen marks
-
-A **seen mark** is, per consumer (the operator or an agent session) and
-target, the latest position that consumer was shown, plus the anchor inside
-a session: latest only, no history, and it only moves forward. It is written
-only when the target was displayed to that consumer (the web shell's
-[display rule](../web-shell/README.md#seen-marks)) or when an agent's read asks
-`since: seen`; previews, prerendering, polling, hidden tabs and plain reads
-never write one (`Showing::moves_seen_mark`). A view counts as displayed
-once it has been visible for `Showing::DISPLAY_TIME` (one second, so
-scrolling past or a flicker never counts; `Showing::of_visible_view`); the
-web shell measures visibility and reports the showing. `SeenMark::show`
-applies a showing. `SeenMark<A>` takes the product's ordered item anchor;
-within an unchanged position, later anchors advance the mark. Opaque IDs
-alone do not establish reading order. It moves the mark only forward within one generation of
-the product's index, and a showing from a new generation replaces it. Only the operator and an
-identified session are consumers. Each product stores seen marks with its
-authored state, so they survive a rebuild of everything derived. `--since
-seen` reads from the mark; an explicit position works as before (`Since`).
+profile-qualified Hermes sessions) maps the session after gathering.
 
 ## Latency classes and deadlines
 
@@ -637,11 +573,9 @@ row naming an undeclared family or a family of another access level, rows of
 one family that define one schema name two ways, and argument declarations
 the request type cannot hold or the command line cannot read back.
 
-The table provides `parse_cli` and `cli_command`, help and completion,
-`cli_write` (writing as it goes: a request row's output, or a stream's
-events as each arrives) and `cli_as` (the same, collected), a JSONL socket
+The table provides `parse_cli` and `cli_command`, help and completion, a JSONL socket
 server and client (a stream's events arrive as `{"event": …}` lines, then
-one answer ends it; `StreamLine` reads either; a line holding an MCP
+one answer ends it; a line holding an MCP
 JSON-RPC message is answered as MCP, so the stdio MCP server each harness
 starts is a proxy forwarding to the daemon's one socket, as the agent
 contract's performance design has it, with each call's `_meta` reaching the
