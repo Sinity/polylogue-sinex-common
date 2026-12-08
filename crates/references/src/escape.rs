@@ -62,30 +62,13 @@ fn hex_digit(value: u8) -> char {
         .to_ascii_uppercase()
 }
 
-fn hex_value(byte: u8) -> Option<u8> {
-    (byte as char).to_digit(16).map(|digit| digit as u8)
-}
-
 /// Decodes `%XX` escapes. A `%` not followed by two hex digits is a literal
 /// `%`. Fails only when the decoded bytes are not UTF-8.
 pub(crate) fn decode(text: &str) -> Result<String, NotUtf8> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let (Some(high), Some(low)) =
-                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
-        {
-            out.push(high << 4 | low);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| NotUtf8)
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8()
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|_| NotUtf8)
 }
 
 /// Decoded percent escapes that do not form UTF-8 text.

@@ -38,6 +38,21 @@ pub enum FailureKind {
     Cancelled,
 }
 
+/// A query-language refusal keeps its kind on every surface.
+impl From<query_language::ErrorKind> for FailureKind {
+    fn from(kind: query_language::ErrorKind) -> Self {
+        use query_language::ErrorKind as Q;
+        match kind {
+            Q::InvalidQuery => Self::InvalidQuery,
+            Q::UnknownField => Self::UnknownField,
+            Q::BadValue => Self::BadValue,
+            Q::NotAQuery => Self::NotAQuery,
+            Q::Ambiguous => Self::Ambiguous,
+            Q::StaleCursor => Self::StaleCursor,
+        }
+    }
+}
+
 impl FailureKind {
     pub const ALL: [Self; 19] = [
         Self::InvalidQuery,
@@ -235,7 +250,7 @@ impl Failure {
     /// Place the failure at `span` of `input`: sets the position and the caret.
     pub fn at(mut self, input: &str, span: InputSpan) -> Self {
         self.position = Some(span);
-        self.detail_mut().caret = Some(caret(input, span));
+        self.detail_mut().caret = Some(query_language::caret(input, span.offset, span.length));
         self
     }
     /// The product's typed reason for the refusal, when it declares one.
@@ -258,15 +273,7 @@ impl Failure {
     /// message, hint, suggestion, candidates and retryability, and its place
     /// in `query` with its exact byte span and caret.
     pub fn from_query_error(error: query_language::Error, query: &str) -> Self {
-        use query_language::ErrorKind as Q;
-        let kind = match error.kind {
-            Q::InvalidQuery => FailureKind::InvalidQuery,
-            Q::UnknownField => FailureKind::UnknownField,
-            Q::BadValue => FailureKind::BadValue,
-            Q::NotAQuery => FailureKind::NotAQuery,
-            Q::Ambiguous => FailureKind::Ambiguous,
-            Q::StaleCursor => FailureKind::StaleCursor,
-        };
+        let kind = FailureKind::from(error.kind);
         let span = InputSpan {
             offset: error.position,
             length: error.length,
@@ -281,28 +288,6 @@ impl Failure {
             None => failure,
         }
     }
-}
-
-/// The line of `input` that holds `span`, and under it `^` for each of the
-/// span's characters on that line (at least one).
-pub fn caret(input: &str, span: InputSpan) -> String {
-    let offset = floor_char_boundary(input, span.offset.min(input.len()));
-    let start = input[..offset].rfind('\n').map_or(0, |n| n + 1);
-    let end = input[offset..]
-        .find('\n')
-        .map_or(input.len(), |n| offset + n);
-    let line = &input[start..end];
-    let column = input[start..offset].chars().count();
-    let span_end = floor_char_boundary(input, (offset + span.length).min(end));
-    let width = input[offset..span_end].chars().count().max(1);
-    format!("{line}\n{}{}", " ".repeat(column), "^".repeat(width))
-}
-
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 impl std::fmt::Display for Failure {

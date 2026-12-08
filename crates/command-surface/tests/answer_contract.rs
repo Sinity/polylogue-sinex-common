@@ -479,32 +479,6 @@ fn query_error_converts_once() {
     }
 }
 
-#[test]
-fn caret_marks_the_span_on_its_own_line() {
-    let input = "first line\nsessions where λreop:x\nlast";
-    let offset = input.find("λreop").unwrap();
-    assert_eq!(
-        caret(
-            input,
-            InputSpan {
-                offset,
-                length: "λreop".len()
-            }
-        ),
-        "sessions where λreop:x\n               ^^^^^"
-    );
-    assert_eq!(
-        caret(
-            "abc",
-            InputSpan {
-                offset: 3,
-                length: 0
-            }
-        ),
-        "abc\n   ^"
-    );
-}
-
 #[tokio::test]
 async fn caller_is_echoed_in_every_answer() {
     let table = table();

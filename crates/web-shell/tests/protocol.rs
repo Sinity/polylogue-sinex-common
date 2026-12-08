@@ -357,3 +357,11 @@ fn resume_reload_matches_browser_fixture() {
     };
     assert_eq!(resume.encode().unwrap(), include_str!("reload.sse"));
 }
+
+#[test]
+fn url_components_keep_only_unreserved_characters() {
+    assert_eq!(
+        web_shell::encode_url_component("a-b_c.d~e/f g?h#i%j@λ"),
+        "a-b_c.d~e%2Ff%20g%3Fh%23i%25j%40%CE%BB"
+    );
+}

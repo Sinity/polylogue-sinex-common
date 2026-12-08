@@ -219,7 +219,9 @@ Four operators, each with one meaning in both products:
   zero, `None` outside `i128`) or `exact_scaled_i128(places)` (`None` when
   rounding would be needed). A product then narrows to its own width with
   `try_from`, so an out-of-range amount such as `1e300` dollars is refused,
-  never saturated. Money is nano-USD at 9 places.
+  never saturated. Money is nano-USD at 9 places. `Decimal::canonical` gives
+  one text per value, and `decimal_text(units, places)` writes a scaled
+  integer back as exact decimal text.
 
 ## Transforms
 

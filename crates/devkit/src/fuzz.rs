@@ -27,26 +27,14 @@ pub enum Fuzz {
 
 pub fn targets(root: &Path) -> Result<Vec<String>, String> {
     let manifest = root.join("fuzz/Cargo.toml");
-    let result = cargo_command()
-        .args([
-            "metadata",
-            "--no-deps",
-            "--format-version",
-            "1",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !result.status.success() {
-        return Err(format!(
-            "fuzz manifest {}: {}",
-            manifest.display(),
-            String::from_utf8_lossy(&result.stderr)
-        ));
-    }
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())?;
+    let metadata = crate::cargo_metadata(
+        root,
+        &[
+            std::ffi::OsStr::new("--no-deps"),
+            std::ffi::OsStr::new("--manifest-path"),
+            manifest.as_os_str(),
+        ],
+    )?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("fuzz packages missing")?;

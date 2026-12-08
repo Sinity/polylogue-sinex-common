@@ -460,15 +460,7 @@ fn named_in_strings(directory: &Path, file_name: &str) -> Option<bool> {
 }
 
 fn packages(root: &Path) -> Result<Vec<Package>, String> {
-    let output = crate::cargo_command()
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("cargo metadata: {e}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-    }
-    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    let metadata = crate::cargo_metadata(root, &["--no-deps"])?;
     let members = metadata["workspace_members"]
         .as_array()
         .ok_or("cargo metadata has no workspace members")?;

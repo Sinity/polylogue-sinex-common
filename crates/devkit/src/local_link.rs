@@ -158,23 +158,8 @@ fn workspace(lock: &Path) -> Result<&Path> {
 }
 
 fn metadata(workspace: &Path, no_dependencies: bool) -> Result<Value> {
-    let mut command = crate::cargo_command();
-    command.args(["metadata", "--format-version", "1"]);
-    if no_dependencies {
-        command.arg("--no-deps");
-    }
-    let output = command
-        .current_dir(workspace)
-        .output()
-        .map_err(|error| format!("cargo metadata: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "cargo metadata in {}: {}",
-            workspace.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+    let arguments: &[&str] = if no_dependencies { &["--no-deps"] } else { &[] };
+    crate::cargo_metadata(workspace, arguments)
 }
 
 fn from_repository(source: &Value, repository: &str) -> bool {

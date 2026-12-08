@@ -34,7 +34,7 @@ pub mod nats;
 #[cfg(feature = "pg")]
 pub mod pg;
 
-pub use cargo::cargo_command;
+pub use cargo::{cargo_command, cargo_metadata};
 pub use devkit_macros::test;
 #[cfg(feature = "runner")]
 pub use run::{Diagnostic, Failed, Nextest, Run, Stage, TestOutcome, TestStatus, Tree};

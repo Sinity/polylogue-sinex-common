@@ -1354,6 +1354,7 @@ dependencies = [
 name = "references"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "proptest",
  "serde",
  "serde_json",
@@ -2005,6 +2006,7 @@ dependencies = [
  "command-surface",
  "http",
  "maud",
+ "percent-encoding",
  "serde",
  "serde_json",
  "ts-rs",

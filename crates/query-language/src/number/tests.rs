@@ -167,3 +167,30 @@ proptest! {
         prop_assert_eq!(scaled(&format!("{numerator}e-{scale}"), 0), Some(expected));
     }
 }
+
+#[test]
+fn decimal_text_writes_scaled_integers_exactly() {
+    for (units, places, expected) in [
+        (1_234_500_000, 9, "1.2345"),
+        (-5, 9, "-0.000000005"),
+        (0, 9, "0"),
+        (3_000_000, 6, "3"),
+        (12_500_000, 6, "12.5"),
+        (-1_000_000_000, 9, "-1"),
+        (42, 0, "42"),
+        (i128::MIN, 9, "-170141183460469231731687303715.884105728"),
+    ] {
+        assert_eq!(decimal_text(units, places), expected, "{units} at {places}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn decimal_text_reads_back_to_the_same_scaled_integer(units in any::<i64>(), places in 0u32..12) {
+        let text = decimal_text(i128::from(units), places);
+        prop_assert_eq!(
+            Decimal::parse(&text).and_then(|value| value.exact_scaled_i128(i64::from(places))),
+            Some(i128::from(units))
+        );
+    }
+}
