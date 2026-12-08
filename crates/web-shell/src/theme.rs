@@ -87,8 +87,8 @@ impl Palette {
     fn accents(&self) -> Result<[Color; 2], String> {
         let mut accents = [self.ink; 2];
         for (index, (name, candidates)) in [
-            ("Polylogue", ["#455c9c", "#a2b8f4"]),
-            ("Sinex", ["#2c6d57", "#8ed2b1"]),
+            ("Polylogue", ["#1f5fa0", "#7fb0ec"]),
+            ("Sinex", ["#0f5f59", "#8ed2b1"]),
         ]
         .into_iter()
         .enumerate()

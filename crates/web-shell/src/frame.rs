@@ -126,6 +126,9 @@ pub struct Frame<'a> {
     /// Existing operation view returning action HTML for selected references.
     pub actions_route: Option<&'a str>,
     pub command: Cow<'a, str>,
+    /// The MCP tool call that reproduces the page, where its operation has
+    /// an MCP surface.
+    pub tool_call: Option<Cow<'a, str>>,
     pub result_handle: Option<&'a str>,
     /// What the page follows live; lanes and other fragments render their own.
     pub feeds: &'a [Feed<'a>],
@@ -149,6 +152,7 @@ impl<'a> Frame<'a> {
             actions: &[],
             actions_route: None,
             command: Cow::Borrowed(command),
+            tool_call: None,
             result_handle: None,
             feeds: &[],
             notices: None,
@@ -158,7 +162,8 @@ impl<'a> Frame<'a> {
             inspector: None,
         }
     }
-    /// Preferred constructor: footer command derives from the operation request.
+    /// Preferred constructor: the footer's command line and MCP call derive
+    /// from the operation request.
     pub fn for_request(
         product: Product,
         title: &'a str,
@@ -168,6 +173,10 @@ impl<'a> Frame<'a> {
     ) -> Result<Self, command_surface::Failure> {
         let mut frame = Self::new(product, title, query_route, "");
         frame.command = Cow::Owned(table.cli_command(request)?);
+        frame.tool_call = table
+            .follow_up(command_surface::Via::Mcp, request)
+            .ok()
+            .map(Cow::Owned);
         Ok(frame)
     }
     pub fn render<A>(&self, answer: &A, view: &impl View<A>) -> Markup {
@@ -178,6 +187,13 @@ impl<'a> Frame<'a> {
                 text: self.command.to_string(),
             }],
         };
+        let tool_call = self.tool_call.as_ref().map(|call| CopyTarget {
+            label: "page".into(),
+            forms: vec![CopyForm {
+                label: "MCP call".into(),
+                text: call.to_string(),
+            }],
+        });
         html! {
             (DOCTYPE)
             html lang="en" data-theme=[match self.preferences.theme { ThemeMode::System => None, ThemeMode::Light => Some("light"), ThemeMode::Dark => Some("dark") }] {
@@ -205,15 +221,9 @@ impl<'a> Frame<'a> {
                             label for="query" class="visually-hidden" { "Query" }
                             input id="query" data-query="" data-completion=[self.completion_route] name="q" type="search" value=(self.query) autocomplete="off" aria-autocomplete="list" list="query-completions";
                             datalist id="query-completions" {}
-                            button type="submit" { "Find" }
+                            button class="primary" type="submit" { "Find" }
                         }
-                        button type="button" data-open-palette="" { ": Actions" }
-                    }
-                    details id="key-help" {
-                        summary { "Keyboard help (?)" }
-                        label { input type="checkbox" data-shortcuts="" checked[self.preferences.shortcuts]; " Single-character shortcuts" }
-                        dl { @for binding in KEYS { dt { kbd { (binding.web_key()) } } dd { (binding.label) @if binding.place == Place::Timeline { " (timeline)" } } } }
-                        p { "Inside an entered card, the keys shown on its buttons come first." }
+                        button type="button" data-open-palette="" { "Actions" kbd { ":" } }
                     }
                     div class="page-frame" {
                         @if let Some(left) = &self.left { details class="rail left" open { summary { "Outline and filters" } (left) } }
@@ -222,10 +232,26 @@ impl<'a> Frame<'a> {
                     }
                     footer {
                         (command.render(html! { code id="page-command" { (self.command.as_ref()) } }))
+                        @if let (Some(target), Some(call)) = (&tool_call, &self.tool_call) {
+                            (target.render(html! { code id="page-tool-call" { (call.as_ref()) } }))
+                        }
                         @if let Some(handle) = self.result_handle { p { "Result: " code { (handle) } } }
                     }
+                    details id="key-help" {
+                        summary { "Keyboard help" }
+                        label { input type="checkbox" data-shortcuts="" checked[self.preferences.shortcuts]; " Single-character shortcuts" }
+                        dl { @for binding in KEYS { dt { kbd { (binding.web_key()) } } dd { (binding.label) @if binding.place == Place::Timeline { " (timeline)" } } } }
+                        p { "Inside an entered card, the keys shown on its buttons come first." }
+                    }
                     @for feed in self.feeds { (feed.render()) }
-                    div class="status-strip" role="status" { (self.status) " · " button type="button" data-open-help="" { "? keys" } }
+                    div class="status-strip" role="status" {
+                        (self.status)
+                        span class="keys" {
+                            span { kbd { ":" } " actions" }
+                            span { kbd { "/" } " query" }
+                            button type="button" data-open-help="" { kbd { "?" } " keys" }
+                        }
+                    }
                     dialog id="palette" aria-labelledby="palette-title" {
                         h2 id="palette-title" { "Actions" }
                         label for="palette-query" { "Filter actions" }

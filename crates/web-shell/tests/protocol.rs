@@ -134,11 +134,31 @@ fn assets_validate_cache_and_font_identity() {
         "text/javascript; charset=utf-8"
     );
     assert!(!worker.body().is_empty());
-    for family in ["Sans", "Mono"] {
-        let request = HttpRequest::builder()
-            .uri(format!("/assets/fonts/IBMPlex{family}-Regular.woff2"))
+    // Every face the token stylesheet declares is served.
+    let tokens = web_shell::assets::serve(
+        &HttpRequest::builder()
+            .uri("/assets/tokens.css")
             .body(())
-            .unwrap();
+            .unwrap(),
+    );
+    let tokens = String::from_utf8(tokens.into_body()).unwrap();
+    let faces: Vec<&str> = tokens
+        .split("url(\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    assert_eq!(
+        faces,
+        [
+            "/assets/fonts/IBMPlexSans-Regular.woff2",
+            "/assets/fonts/IBMPlexSans-Medium.woff2",
+            "/assets/fonts/IBMPlexSans-SemiBold.woff2",
+            "/assets/fonts/IBMPlexMono-Regular.woff2",
+            "/assets/fonts/IBMPlexMono-SemiBold.woff2",
+        ]
+    );
+    for face in faces {
+        let request = HttpRequest::builder().uri(face).body(()).unwrap();
         let font = web_shell::assets::serve(&request);
         assert_eq!(&font.body()[..4], b"wOF2");
         assert_eq!(font.headers()["content-type"], "font/woff2");

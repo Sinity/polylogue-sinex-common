@@ -305,6 +305,8 @@ function copyMenu(source: HTMLElement): void {
   openDialog("copy-menu");
 }
 function currentCopy(): HTMLElement | null { return focusedRow()?.closest<HTMLElement>("[data-copy]") ?? one<HTMLElement>("[data-copy]", focusedRow() ?? document); }
+// Opening the key help moves focus into it, so it is read where it opens and Esc or `?` closes it from there.
+function toggleHelp(): void { const help = one<HTMLDetailsElement>("#key-help"); if (!help) return; help.open = !help.open; if (help.open) help.querySelector<HTMLElement>("summary")?.focus(); }
 function copyCommand(): void { dialog("copy-menu")?.close(); const source = document.getElementById("page-command")?.closest<HTMLElement>("[data-copy]"); if (source) void copyTarget(source, 0).catch(report); }
 function paletteFilter(): void {
   const query = one<HTMLInputElement>("#palette-query")?.value ?? "";
@@ -430,7 +432,7 @@ export function keydown(event: KeyboardEvent): void {
   switch (keyAction) {
     case "focus_query": event.preventDefault(); one<HTMLInputElement>("[data-query]")?.focus(); break;
     case "palette": event.preventDefault(); openDialog("palette"); break;
-    case "help": { event.preventDefault(); const help = one<HTMLDetailsElement>("#key-help"); if (help) help.open = !help.open; break; }
+    case "help": event.preventDefault(); toggleHelp(); break;
     case "go_prefix": prefix = event.key; prefixExpires = Date.now() + 1000; break;
     case "go_notices": {
       event.preventDefault();
@@ -916,7 +918,7 @@ function boot(): void {
   document.addEventListener("click", event => {
     const element = target(event);
     if (element?.closest("[data-open-palette]")) openDialog("palette");
-    if (element?.closest("[data-open-help]")) { const help = one<HTMLDetailsElement>("#key-help"); if (help) help.open = !help.open; }
+    if (element?.closest("[data-open-help]")) toggleHelp();
     if (element?.closest("[data-close-dialog]")) element.closest<HTMLDialogElement>("dialog")?.close();
     const action = element?.closest<HTMLElement>("[data-action]");
     if (action?.dataset.action) { event.preventDefault(); void runAction(JSON.parse(action.dataset.action) as Action).catch(report); }

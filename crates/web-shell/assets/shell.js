@@ -693,6 +693,12 @@ function copyMenu(source) {
 function currentCopy() {
   return focusedRow()?.closest("[data-copy]") ?? one("[data-copy]", focusedRow() ?? document);
 }
+function toggleHelp() {
+  const help = one("#key-help");
+  if (!help) return;
+  help.open = !help.open;
+  if (help.open) help.querySelector("summary")?.focus();
+}
 function copyCommand() {
   dialog("copy-menu")?.close();
   const source = document.getElementById("page-command")?.closest("[data-copy]");
@@ -857,12 +863,10 @@ function keydown(event) {
       event.preventDefault();
       openDialog("palette");
       break;
-    case "help": {
+    case "help":
       event.preventDefault();
-      const help = one("#key-help");
-      if (help) help.open = !help.open;
+      toggleHelp();
       break;
-    }
     case "go_prefix":
       prefix = event.key;
       prefixExpires = Date.now() + 1e3;
@@ -1583,10 +1587,7 @@ function boot() {
   document.addEventListener("click", (event) => {
     const element = target(event);
     if (element?.closest("[data-open-palette]")) openDialog("palette");
-    if (element?.closest("[data-open-help]")) {
-      const help = one("#key-help");
-      if (help) help.open = !help.open;
-    }
+    if (element?.closest("[data-open-help]")) toggleHelp();
     if (element?.closest("[data-close-dialog]")) element.closest("dialog")?.close();
     const action = element?.closest("[data-action]");
     if (action?.dataset.action) {

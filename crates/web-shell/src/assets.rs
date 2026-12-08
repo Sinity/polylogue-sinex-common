@@ -57,15 +57,10 @@ pub fn serve_with_theme<B>(
             "text/javascript; charset=utf-8",
             include_bytes!("../assets/feed-worker.js"),
         )),
-        "/assets/fonts/IBMPlexSans-Regular.woff2" => Some((
-            "font/woff2",
-            include_bytes!("../assets/fonts/IBMPlexSans-Regular.woff2"),
-        )),
-        "/assets/fonts/IBMPlexMono-Regular.woff2" => Some((
-            "font/woff2",
-            include_bytes!("../assets/fonts/IBMPlexMono-Regular.woff2"),
-        )),
-        _ => None,
+        path => path
+            .strip_prefix("/assets/fonts/")
+            .and_then(font)
+            .map(|bytes| ("font/woff2", bytes)),
     };
     let mut response = Response::new(Vec::new());
     if request.method() != Method::GET && request.method() != Method::HEAD {
@@ -111,6 +106,21 @@ pub fn serve_with_theme<B>(
         *response.status_mut() = StatusCode::NOT_FOUND;
     }
     secure(response)
+}
+/// The bundled IBM Plex faces `tokens.css` declares, by file name.
+fn font(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "IBMPlexSans-Regular.woff2" => include_bytes!("../assets/fonts/IBMPlexSans-Regular.woff2"),
+        "IBMPlexSans-Medium.woff2" => include_bytes!("../assets/fonts/IBMPlexSans-Medium.woff2"),
+        "IBMPlexSans-SemiBold.woff2" => {
+            include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.woff2")
+        }
+        "IBMPlexMono-Regular.woff2" => include_bytes!("../assets/fonts/IBMPlexMono-Regular.woff2"),
+        "IBMPlexMono-SemiBold.woff2" => {
+            include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.woff2")
+        }
+        _ => return None,
+    })
 }
 // A deterministic cache validator, not a security identity.
 fn checksum(bytes: &[u8]) -> u64 {
