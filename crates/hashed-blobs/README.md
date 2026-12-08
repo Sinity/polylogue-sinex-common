@@ -225,12 +225,6 @@ revision. `Chunker` exposes the cut points alone (`cut`, `chunks`) for products
 that need boundaries without storage. `ChunkSizes::new` requires
 `0 < min <= target <= max` with the target a power of two of at least 8.
 
-`cargo run -p hashed-blobs --example group_metrics -- 10000` reports material
-throughput, group count, input bytes, appended bytes and byte amplification
-with a one-second group cadence. These synthetic figures qualify the shared
-container. Product first-build amplification is measured by the product's
-integration run.
-
 `cargo run --release -p hashed-blobs --example rewrite_metrics -- 200 3000`
 stores a synthetic session snapshot rewritten 200 times, gaining a user and an
 assistant turn each time, once as one blob per revision and once as chunks,
