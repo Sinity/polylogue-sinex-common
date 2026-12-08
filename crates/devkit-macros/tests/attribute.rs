@@ -1,11 +1,16 @@
+// A test that must panic proves its body ran: a body the attribute dropped
+// would pass an ordinary test but fails `should_panic`.
 #[devkit_macros::test]
-fn a_plain_test_runs() {
-    assert_eq!(1 + 1, 2);
+#[should_panic(expected = "the plain body was reached")]
+fn a_plain_test_runs_its_body() {
+    panic!("the plain body was reached");
 }
 
 #[devkit_macros::test]
-async fn an_async_test_runs() {
+#[should_panic(expected = "the async body was reached after a yield")]
+async fn an_async_test_runs_its_body_past_an_await() {
     tokio::task::yield_now().await;
+    panic!("the async body was reached after a yield");
 }
 
 #[devkit_macros::test(timeout = "5s")]
