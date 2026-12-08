@@ -65,10 +65,11 @@ the fixes changed. Then verify scoped to the change.
 messages whose body says why, stage explicit paths. A pull request is
 verified by GitHub Actions; master requires the `check` status on the pull
 request's head, branches need not be up to date, so rebase only to resolve a
-conflict. Land with `dev/land <n>`: it waits for `check` on the head, and when master
+conflict. Land with `cargo xtask land <n>` (devkit's landing script, shared by
+the products): it waits for `check` on the head, and when master
 has since changed a package the pull request changes it merges master into the
 branch and waits again; then it squash-merges the tested head.
-`dev/land --dry-run <n>` says whether a green result is still current.
+`cargo xtask land --dry-run <n>` says whether a green result is still current.
 Development speed comes before a perfectly green master (operator,
 2026-11-09): whoever's change breaks master fixes it next. PR descriptions are plain prose: what changed and why, the
 decisions taken, what was verified and what was not, and what each product

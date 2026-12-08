@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The base commit under the tested merge commit, as an annotation on
-      # this check run, where `dev/land` reads it.
+      # this check run, where `cargo xtask land` reads it.
       - name: Record the tested base
         if: ${{ github.event_name == 'pull_request' }}
         env:

@@ -1,5 +1,5 @@
-//! Commands every project's xtask includes: `status`, `history …` and
-//! `changed`. A project flattens [`Command`] into its own clap enum and
+//! Commands every project's xtask includes: `status`, `history …`,
+//! `changed` and `land`. A project flattens [`Command`] into its own clap enum and
 //! passes it to [`execute`].
 use crate::{
     history::{RunRow, Store},
@@ -29,6 +29,13 @@ pub enum Command {
     Changed {
         #[arg(long, default_value = "origin/master")]
         base: String,
+    },
+    /// Merge a pull request once its required checks are green on a base
+    /// still current for what it changes (`land <number>`), or run the
+    /// landing queue (`land --queue`); without arguments it prints its usage.
+    Land {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
     },
 }
 
@@ -251,6 +258,11 @@ pub fn parse_with_pass_through<C: clap::Parser>(
 pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
     let result = match command {
+        Command::Land { arguments } => {
+            let error = crate::land::exec(&root, &arguments);
+            eprintln!("land: bash could not be started: {error}");
+            return ExitCode::FAILURE;
+        }
         Command::Changed { base } => {
             select::changed(&root, &base).map(|selection| match selection.filterset() {
                 Some(filter) => println!("{filter}"),

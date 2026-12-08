@@ -5,7 +5,7 @@ history, changed-package selection, test databases and NATS servers, the
 `#[devkit::test]` fixtures, and the bench, coverage, fuzz and VM runners. A
 product's `xtask` is a thin binary that starts a `devkit::Run`, adds its own
 steps and checks, and passes the shared commands (`status`, `history`,
-`changed`, `db`) to `devkit::cli`.
+`changed`, `land`, `db`) to `devkit::cli`.
 
 Devkit targets data and guarantees, not one machine. It starts what a run
 needs and stops it on drop, takes paths and services from configuration or
@@ -145,6 +145,22 @@ packages selected alone, the binaries and the named tests.
 `packages_to_build(&selection)` gives the packages whose test targets must be
 built to run it (`None` for all), so a caller can pass them to Cargo as
 `-p`; `filterset()` gives the nextest expression.
+
+## Landing
+
+`cargo xtask land <number>` squash-merges one pull request once its
+required checks are green and the base commit the `check` workflow tested
+(its "tested base" annotation) is still current for the packages the pull
+request changes; otherwise it merges the base branch into the pull
+request's branch and waits again. `cargo xtask land --queue` is the landing
+queue: each cycle it puts the ready pull requests, oldest first, as squash
+commits on one staging commit on the default branch's tip, dispatches the
+`check` workflow on it (input `rev`, run titled `Staging <rev>`), merges the
+batch in order when that run is green and splits it in half when red. The
+rules (the required checks, and whether unresolved review conversations
+block a merge) come from the default branch's protection on GitHub, so the
+same script serves every repository. The script is `src/land.sh`; it needs
+bash, git, gh and awk, and keeps no state beyond what GitHub holds.
 
 ## History
 
