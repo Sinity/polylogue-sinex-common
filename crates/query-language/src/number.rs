@@ -165,10 +165,26 @@ impl Decimal {
         }
     }
 
+    /// The significant digits, without leading or trailing zeros: `15` for
+    /// `1.50` and for `150`; `0` for zero.
+    pub fn digits(&self) -> &str {
+        &self.digits
+    }
+
+    /// The power of ten of the leading significant digit, as integer text of
+    /// any size: `0` for `1.5`, `2` for `150`, `-3` for `0.001`, and `0` for
+    /// zero.
+    pub fn leading_power(&self) -> String {
+        if self.is_zero() {
+            return "0".into();
+        }
+        add_integer(&self.scale, &(self.digits.len() - 1).to_string())
+    }
+
     /// One text for every spelling of the value: significant digits and a
     /// symbolic exponent (`1.50` and `15e-1` give `15e-1`; zero gives `0`).
     /// Values that compare unequal give different texts.
-    pub fn canonical(&self) -> String {
+    pub(crate) fn canonical(&self) -> String {
         if self.is_zero() {
             return "0".into();
         }

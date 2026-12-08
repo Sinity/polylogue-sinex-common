@@ -194,3 +194,25 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn digits_and_leading_power_read_any_spelling() {
+    for (text, digits, power) in [
+        ("0", "0", "0"),
+        ("-0.00e9", "0", "0"),
+        ("1.50", "15", "0"),
+        ("150", "15", "2"),
+        ("-15e1", "15", "2"),
+        ("0.001", "1", "-3"),
+        ("9.99e-1", "999", "-1"),
+        ("1e99999999999999999999", "1", "99999999999999999999"),
+        ("12.3e-99999999999999999999", "123", "-99999999999999999998"),
+    ] {
+        let value = Decimal::parse(text).unwrap();
+        assert_eq!(
+            (value.digits(), value.leading_power().as_str()),
+            (digits, power),
+            "{text}"
+        );
+    }
+}
