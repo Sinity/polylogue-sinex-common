@@ -409,7 +409,7 @@ fn one_kind_one_exit_independent_table() {
         ("io", 4, Some(500)),
         ("internal", 4, Some(500)),
         ("stopped_early", 5, Some(500)),
-        ("not_running", 6, None),
+        ("not_running", 6, Some(503)),
         ("timeout", 7, Some(504)),
         ("cancelled", 7, None),
     ];

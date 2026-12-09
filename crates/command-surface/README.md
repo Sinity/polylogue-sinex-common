@@ -393,7 +393,7 @@ and one HTTP status:
 | 3 | `refused`, with the operation's stated reason | 403 |
 | 4 | `not_found`, `conflict`, `io`, `internal` | 404, 409, 500, 500 |
 | 5 | `degraded` (rows returned, part of what was needed is missing); `stopped_early` (an operation that did not finish; never reported as ok) | 200 with the outcome; 500 |
-| 6 | `not_running` (the daemon is down) | none: the client reports it |
+| 6 | `not_running` (the daemon, or the part a request needs, is not running) | 503 from a server; a client that cannot reach one reports it itself |
 | 7 | `timeout`, `cancelled` | 504; none |
 
 `internal` is a failure inside the product that no change to the request fixes:
