@@ -630,7 +630,15 @@ pub(crate) struct Forms {
     pub(crate) steps: BTreeMap<(String, String), crate::StepDeclarations>,
     /// `(operation, argument)`: the access a call needs beyond its row's own
     /// when that argument's value passes the test.
-    pub(crate) argument_access: BTreeMap<(String, String), (Access, fn(&Value) -> bool)>,
+    pub(crate) argument_access: BTreeMap<(String, String), ArgumentAccess>,
+}
+
+/// The access an argument may need, and the test of its value that says
+/// when it does.
+#[derive(Clone, Copy)]
+pub(crate) struct ArgumentAccess {
+    pub(crate) access: Access,
+    pub(crate) needs: fn(&Value) -> bool,
 }
 impl Forms {
     pub(crate) fn description(&self, name: &str) -> Option<&OperationDescription> {
@@ -1197,7 +1205,10 @@ impl DeclarationsBuilder {
         }
         Arc::make_mut(&mut self.declarations.forms)
             .argument_access
-            .insert((operation.to_owned(), argument.to_owned()), (access, needs));
+            .insert(
+                (operation.to_owned(), argument.to_owned()),
+                ArgumentAccess { access, needs },
+            );
         Ok(())
     }
     /// Serve a request option on every row: tools offer it, and dispatch

@@ -303,7 +303,7 @@ impl Forms {
             || self
                 .argument_access
                 .get(&(row.spec.name.clone(), argument.to_owned()))
-                .is_none_or(|(access, _)| *access <= tool.access)
+                .is_none_or(|declared| declared.access <= tool.access)
     }
     /// The row a call to `tool` runs when it names none: the tool's own
     /// default, else that of the highest tool below it that declares one.

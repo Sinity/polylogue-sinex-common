@@ -366,10 +366,11 @@ impl crate::operation::Forms {
         let given = self
             .argument_access
             .iter()
-            .filter(|((row, argument), (_, needs))| {
-                row == operation && needs(arguments.get(argument).unwrap_or(&Value::Null))
+            .filter(|((row, argument), declared)| {
+                row == operation
+                    && (declared.needs)(arguments.get(argument).unwrap_or(&Value::Null))
             })
-            .map(|(_, (access, _))| *access);
+            .map(|(_, declared)| declared.access);
         self.declared_steps(operation, arguments)
             .map(StepDeclaration::access)
             .chain(given)
