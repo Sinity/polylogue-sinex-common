@@ -14,12 +14,15 @@
 # back at their current head), oldest first, at most eight. It builds one
 # staging commit on master's tip with each as a squash commit, without a
 # working tree, pushes it to its own staging branch and dispatches the check
-# workflow on exactly that commit. When the run is green, and master has not
-# moved since in a package the batch changes, it squash-merges the members in
-# order and compares master's tree with the staging commit's. When it is red
-# it splits the unchanged ready members in half, oldest half first. A pull
-# request red alone has its failed jobs run once more, and is merged if they
-# pass or sent back with a comment if they fail again. The queue dispatches
+# workflow on exactly that commit. When the run is green and master has not
+# moved since, it posts the commit status `check` on each member's head,
+# naming the tested tree, the staging commit and the run, squash-merges the
+# members in order and compares master's tree with the staging commit's. A
+# status is attached to one head, so a new head starts without it. When the
+# run is red it splits the unchanged ready members in half, oldest half
+# first. A pull request red alone has its failed jobs run once more, and is
+# merged if they pass, or gets a failed `check` status and a comment sending
+# it back if they fail again. The queue dispatches
 # the `check` workflow (.github/workflows/check.yml) on its staging branch
 # with the input `rev`, and the workflow titles that run `Staging <rev>`.
 # --once runs one cycle; --dry-run prints
@@ -28,11 +31,14 @@
 # up-to-date branch,
 # so no pull request head is rewritten.
 #
-# With a number it lands that one pull request by hand: once its required
-# check is green and the base commit that check tested (the "tested base"
+# With a number it lands that one pull request by hand. Once the required
+# checks on its head are green: when the default branch requires a status the
+# head does not carry (the `check` a staging run gives), it tests the pull
+# request alone on a staging commit as the queue does and merges it when
+# green. Otherwise, when the base commit the check tested (the "tested base"
 # annotation the `check` workflow records) is still current for the packages
-# it changes, it squash-merges it; otherwise it merges master into the branch
-# and waits for the check again. A package is a directory with a Cargo.toml;
+# it changes, it squash-merges it, and if not it merges master into the
+# branch and waits for the check again. A package is a directory with a Cargo.toml;
 # files outside every package count by their top-level directory; root
 # manifests, Cargo.lock, rust-toolchain.toml, the flake, .cargo/, .config/
 # and .github/ count as every package; Markdown never counts. It refuses
@@ -63,20 +69,21 @@ read -r owner name default_branch < <(gh repo view --json owner,name,defaultBran
 
 # Unresolved review threads block a merge only where the default branch
 # requires resolved conversations; protection that cannot be read counts as
-# requiring them.
-conversations=$(gh api "repos/$owner/$name/branches/$default_branch/protection" \
-    --jq '.required_conversation_resolution.enabled // false' 2>/dev/null) || conversations=true
+# requiring them and as requiring no status checks.
+IFS=$'\t' read -r conversations required_contexts < <(gh api "repos/$owner/$name/branches/$default_branch/protection" \
+    --jq '[(.required_conversation_resolution.enabled // false), ([.required_status_checks.checks[]?.context] | join(",") | if . == "" then "-" else . end)] | @tsv' \
+    2>/dev/null || printf 'true\t-\n')
 # The unresolved threads that block a merge: all of them, or none.
 blocking_threads() { if [ "$conversations" = true ]; then echo "$threads"; else echo 0; fi; }
 
 # One GraphQL call for the given pull requests, oldest first, one line each:
 # number state draft mergeable base-branch head labels unresolved-threads
-# check-runs from-fork sent-back required failing title, tab-separated, "-" for an empty field. `required`
-# lists the required check runs on the head as name|status|conclusion|details
+# checks from-fork sent-back required failing title, tab-separated, "-" for an empty field. `required`
+# lists the required checks on the head as name|status|conclusion|details
 # URL, separated by semicolons; `failing` names the failed jobs, the
-# required ones only when nothing else failed. Each check counts by its latest
-# run on the head; a cancelled run, a queued run, or a job waiting for other
-# jobs reports nothing yet. Each tested base the required runs
+# required ones only when nothing else failed. A check is a check run or a
+# commit status, and counts by its latest report on the head; a cancelled
+# run, a queued run, or a job waiting for other jobs reports nothing yet. Each tested base the required runs
 # recorded is printed after its pull request's line as "base <number> <sha>".
 # `sent-back` is the head named in the queue's latest send-back comment.
 pr_rows() {
@@ -91,6 +98,7 @@ pr_rows() {
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { nodes {
       ... on CheckRun { name status conclusion startedAt detailsUrl isRequired(pullRequestNumber: $n)
         annotations(first: 10) { nodes { title message } } }
+      ... on StatusContext { context state createdAt targetUrl isRequired(pullRequestNumber: $n) }
     } } } } } }
   }"
     done
@@ -98,7 +106,12 @@ pr_rows() {
     gh api graphql -F owner="$owner" -F name="$name" -f query="$q" --jq '
       def dash: if . == "" then "-" else . end;
       [.data.repository[]] | sort_by(.createdAt)[] |
-      ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]? | select(.name != null)]
+      ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
+        | if .context then {name: .context, isRequired, startedAt: .createdAt, detailsUrl: .targetUrl,
+            status: (if .state == "PENDING" or .state == "EXPECTED" then "IN_PROGRESS" else "COMPLETED" end),
+            conclusion: ({SUCCESS: "SUCCESS", FAILURE: "FAILURE", ERROR: "FAILURE"}[.state]), annotations: {nodes: []}}
+          else . end
+        | select(.name != null)]
         | group_by(.name) | map(max_by(.startedAt // ""))) as $runs |
       ($runs | map(select(.isRequired and .conclusion != "CANCELLED"))) as $required |
       ($runs | map(select(.conclusion as $c | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"] | index($c)))) as $failed |
@@ -135,6 +148,19 @@ check_state() {
 }
 
 tip_of() { git ls-remote origin "refs/heads/$1" | cut -f1; }
+
+# The contexts the default branch requires that the head in `checks` does
+# not carry, comma-separated; empty when it carries them all.
+missing_contexts() {
+    local c names=,
+    [ "$required_contexts" != - ] || return 0
+    if [ "$checks" != - ]; then
+        IFS=';' read -ra present <<<"$checks"
+        for c in "${present[@]}"; do names+="${c%%|*},"; done
+    fi
+    IFS=',' read -ra wanted <<<"$required_contexts"
+    for c in "${wanted[@]}"; do [[ $names == *",$c,"* ]] || echo "$c"; done | paste -sd,
+}
 
 # Workspace units the paths on stdin change, one per line.
 units() {
@@ -247,6 +273,20 @@ land_one() {
         fi
         note_run passed
         git fetch -q --no-tags origin "$tip" "$head"
+        missing=$(missing_contexts)
+        if [ -n "$missing" ]; then
+            if $dry_run; then
+                say "would test it alone on a staging commit on $base_branch: the head lacks $missing, which a green staging run gives"
+                exit 0
+            fi
+            say "testing it alone on a staging commit on $base_branch: the head lacks $missing, which a green staging run gives"
+            declare -gA row_of=([$number]="$(head -1 <<<"$rows")")
+            declare -A finished_staging_branches=()
+            land_batch "$number"
+            delete_finished_staging
+            [ ${#merged_this_cycle[@]} -gt 0 ] || exit 1
+            exit 0
+        fi
         decide
         if ! $stale; then
             if $dry_run; then
@@ -291,7 +331,7 @@ classify() {
     entry() {
         local order
         case $1 in
-            waiting) order=3 ;; review) order=4 ;; red) order=5 ;; "sent back") order=6 ;;
+            waiting|"no check") order=3 ;; review) order=4 ;; red) order=5 ;; "sent back") order=6 ;;
             conflicting) order=7 ;; held) order=8 ;; draft) order=9 ;; *) order=10 ;;
         esac
         out+=("$(printf '%02d  %-12s #%s %s%s' "$order" "$1" "$number" "${title:0:72}" "${2:+ ($2)}")")
@@ -308,6 +348,12 @@ classify() {
             entry conflicting "conflicts with $default_branch: needs its owner or a new worker"; problems=true
         elif [ $check = failed ]; then entry red "$failing"; problems=true
         elif [ "$(blocking_threads)" != 0 ]; then entry review "waiting on $threads unresolved review threads"
+        elif [ $check != passed ] && [ "$runs" = 0 ]; then
+            if [ "$mergeable" = UNKNOWN ]; then
+                entry "no check" "nothing has run on its head; GitHub runs no check while a branch conflicts with $default_branch, and has not yet said whether this one does"
+            else
+                entry "no check" "nothing has run on its head yet"
+            fi
         elif [ $check != passed ]; then entry waiting "check queued or running on its head"
         elif [ "$sent_back" = "$head" ]; then
             entry "sent back" "fails combined with $default_branch; a new head or a branch update requeues it"; problems=true
@@ -538,6 +584,25 @@ merge_members() {
     fi
 }
 
+# Posts the commit status `check` with state $1 on the heads of the pull
+# requests after it, naming the run and the tree the staging commit holds.
+post_check() {
+    local state=$1 n tree description
+    shift
+    tree=$(git rev-parse "$staging^{tree}")
+    case $state in
+        success) description="full check passed on merged tree ${tree:0:12} (staging ${staging:0:10})" ;;
+        *) description="full check failed on merged tree ${tree:0:12} (staging ${staging:0:10})" ;;
+    esac
+    for n in "$@"; do
+        parse_row "${row_of[$n]}"
+        gh api --method POST "repos/$owner/$name/statuses/$head" -f state="$state" -f context=check \
+            -f description="$description" \
+            -f target_url="https://github.com/$owner/$name/actions/runs/$run/attempts/$run_attempt" >/dev/null ||
+            note "posting the check status on #$n failed"
+    done
+}
+
 # Sends pull request $1 back: it passes on its own head but fails combined
 # with master. The marker names the head; a new head requeues it.
 send_back() {
@@ -546,7 +611,7 @@ send_back() {
     [ ${#merged_this_cycle[@]} -eq 0 ] ||
         also=", which includes $(printf '#%s ' "${merged_this_cycle[@]}")merged from the same batch"
     gh pr comment "$n" -R "$owner/$name" --body "<!-- land-queue sent back $head -->
-The landing queue sent this pull request back. Its head \`${head:0:10}\` passes \`check\` on its own, but fails combined with $default_branch \`${base:0:10}\`$also.
+The landing queue sent this pull request back. Its head \`${head:0:10}\` passes its own checks, but the full check fails on it combined with $default_branch \`${base:0:10}\`$also.
 
 - First failure: https://github.com/$owner/$name/actions/runs/$run/attempts/1
 - Failed rerun: https://github.com/$owner/$name/actions/runs/$run/attempts/$run_attempt
@@ -587,7 +652,7 @@ refresh_members() {
 # commit on master's tip, tests it, merges it when green, and when red splits
 # it in half, oldest half first, until a single pull request is red.
 land_batch() {
-    local members=("$@") base moved batch_units moved_units jobs tests n
+    local members=("$@") base moved jobs tests n
     while [ ${#members[@]} -gt 0 ]; do
         base=$(tip_of "$default_branch")
         git fetch -q --no-tags origin "$base"
@@ -619,6 +684,7 @@ land_batch() {
                 note "failed once, passed on rerun (#${included[0]}): $(paste -sd' ' <<<"${tests:-unnamed}")"
             else
                 jobs=$(failed_jobs)
+                post_check failure "${included[0]}"
                 send_back "${included[0]}" "$jobs" "$(paste -sd',' <<<"$tests" | sed 's/,/, /g')" "$base"
                 return 0
             fi
@@ -633,22 +699,27 @@ land_batch() {
             return 0
         fi
         note "green"
+        # Only the tree that was tested may land.
         moved=$(tip_of "$default_branch")
         if [ "$moved" != "$base" ]; then
-            git fetch -q --no-tags origin "$moved"
-            package_dirs=$(git ls-tree -r --name-only "$moved" | sed -n 's|/Cargo\.toml$||p' | sort -u)
-            batch_units=$(git diff --no-renames --name-only "$base" "$staging" | units)
-            moved_units=$(git diff --no-renames --name-only "$base" "$moved" | units)
-            if overlap "$batch_units" "$moved_units"; then
-                note "$default_branch moved to ${moved:0:10} in $(list "$moved_units"), which the batch also changes; testing again"
-                continue
-            fi
-            note "$default_branch moved to ${moved:0:10} only in $(list "$moved_units"); the result stands"
-            base=$moved
+            note "$default_branch moved to ${moved:0:10} while the batch was tested; testing again"
+            continue
         fi
+        post_check success "${members[@]}"
         merge_members "$base" "${members[@]}"
         return 0
     done
+}
+
+# Deletes the staging branches whose runs finished, unless they moved since.
+delete_finished_staging() {
+    local branch leases=() branches=()
+    [ ${#finished_staging_branches[@]} -gt 0 ] || return 0
+    for branch in "${!finished_staging_branches[@]}"; do
+        leases+=("--force-with-lease=refs/heads/$branch:${finished_staging_branches[$branch]}")
+        branches+=("$branch")
+    done
+    git push -q "${leases[@]}" origin --delete "${branches[@]}"
 }
 
 # One cycle: the batch is the oldest ready pull requests, at most eight.
@@ -679,14 +750,7 @@ query($owner: String!, $name: String!) {
         land_batch "${batch[@]}"
         last_block=$SECONDS
     fi
-    if [ ${#finished_staging_branches[@]} -gt 0 ]; then
-        local branch leases=() branches=()
-        for branch in "${!finished_staging_branches[@]}"; do
-            leases+=("--force-with-lease=refs/heads/$branch:${finished_staging_branches[$branch]}")
-            branches+=("$branch")
-        done
-        git push -q "${leases[@]}" origin --delete "${branches[@]}"
-    fi
+    delete_finished_staging
     ! $problems
 }
 

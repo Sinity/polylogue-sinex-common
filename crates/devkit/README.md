@@ -148,15 +148,21 @@ built to run it (`None` for all), so a caller can pass them to Cargo as
 
 ## Landing
 
-`cargo xtask land <number>` squash-merges one pull request once its
-required checks are green and the base commit the `check` workflow tested
-(its "tested base" annotation) is still current for the packages the pull
-request changes; otherwise it merges the base branch into the pull
-request's branch and waits again. `cargo xtask land --queue` is the landing
+`cargo xtask land <number>` lands one pull request once the required checks
+on its head are green. When the default branch requires a status the head
+does not carry (the `check` status a staging run gives), it tests the pull
+request alone on a staging commit, as the queue does, and merges it when
+green. Otherwise it squash-merges it when the base commit the `check`
+workflow tested (its "tested base" annotation) is still current for the
+packages the pull request changes, and if not it merges the base branch into
+the pull request's branch and waits again. `cargo xtask land --queue` is the landing
 queue: each cycle it puts the ready pull requests, oldest first, as squash
 commits on one staging commit on the default branch's tip, dispatches the
-`check` workflow on it (input `rev`, run titled `Staging <rev>`), merges the
-batch in order when that run is green and splits it in half when red. The
+`check` workflow on it (input `rev`, run titled `Staging <rev>`), and when
+that run is green on an unmoved default branch posts the commit status
+`check` on each member's head, naming the tested tree and the run, and merges
+the batch in order; when red it splits the batch in half. A pull request red
+alone gets a failed `check` status and a comment. The
 rules (the required checks, and whether unresolved review conversations
 block a merge) come from the default branch's protection on GitHub, so the
 same script serves every repository. The script is `src/land.sh`; it needs
