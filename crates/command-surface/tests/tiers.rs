@@ -24,6 +24,11 @@ struct Flag {
 struct Text {
     text: String,
 }
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Setting {
+    key: Option<String>,
+    value: Option<String>,
+}
 
 fn family(
     name: &str,
@@ -91,6 +96,16 @@ fn declarations() -> Arc<OperationDeclarations> {
     builder
         .declare::<Empty, Value>(forget, |value, _| value.to_string())
         .unwrap();
+    // Reading a setting is a read; giving a value writes it.
+    builder
+        .declare::<Setting, Value>(
+            OperationSpec::request("setting", &["setting"], "write", "Setting", "Settings"),
+            |value, _| value.to_string(),
+        )
+        .unwrap();
+    builder
+        .declare_argument_access("setting", "value", Access::Write)
+        .unwrap();
     builder.set_tool_default("read", "rows").unwrap();
     builder.finish()
 }
@@ -112,16 +127,19 @@ fn each_tier_offers_the_rows_and_verbs_at_or_below_its_access() {
     };
     assert_eq!(
         offered("example_read"),
-        (json!(["rows", "status"]), json!(["read"]))
+        (json!(["rows", "status", "setting"]), json!(["read"]))
     );
     assert_eq!(
         offered("example_write"),
-        (json!(["rows", "status", "forget"]), json!(["read", "note"]))
+        (
+            json!(["rows", "status", "forget", "setting"]),
+            json!(["read", "note"])
+        )
     );
     assert_eq!(
         offered("example_act"),
         (
-            json!(["rows", "status", "forget"]),
+            json!(["rows", "status", "forget", "setting"]),
             json!(["read", "note", "send"])
         )
     );
@@ -207,6 +225,41 @@ fn a_call_that_needs_more_names_the_tool_that_can_run_it() {
     );
 }
 
+#[test]
+fn an_argument_that_needs_more_is_offered_and_checked_by_the_tools_that_may_give_it() {
+    let declarations = declarations();
+    let tools = declarations.mcp_tools();
+    let fields = |name: &str| {
+        let mut fields: Vec<String> = tool(&tools, name)["inputSchema"]["properties"]["arguments"]
+            ["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|field| ["key", "value"].contains(&field.as_str()))
+            .cloned()
+            .collect();
+        fields.sort();
+        fields
+    };
+    assert_eq!(fields("example_read"), ["key"]);
+    assert_eq!(fields("example_write"), ["key", "value"]);
+    assert_eq!(fields("example_act"), ["key", "value"]);
+    let parse = |tool: &str, arguments: Value| declarations.parse_mcp_call(tool, arguments);
+    let read = json!({"operation": "setting", "arguments": {"key": "theme"}});
+    assert_eq!(parse("example_read", read).unwrap().operation, "setting");
+    let write = json!({"operation": "setting", "arguments": {"key": "theme", "value": "dark"}});
+    let refused = parse("example_read", write.clone()).unwrap_err();
+    assert_eq!(refused.kind, FailureKind::Refused);
+    assert_eq!(
+        refused.message,
+        "setting with these arguments needs example_write"
+    );
+    assert!(parse("example_write", write).is_ok());
+    // A null value gives nothing.
+    let null = json!({"operation": "setting", "arguments": {"key": "theme", "value": null}});
+    assert!(parse("example_read", null).is_ok());
+}
+
 struct Echo(Arc<AtomicUsize>);
 impl Operation for Echo {
     type Request = Rows;
@@ -242,4 +295,45 @@ async fn dispatch_requires_the_access_of_the_steps() {
         )
         .await;
     assert_eq!(ran.value(), Some(&json!(1)));
+}
+
+struct Settings(Arc<AtomicUsize>);
+impl Operation for Settings {
+    type Request = Setting;
+    type Response = Value;
+    fn execute(&self, _: Setting, _: RequestContext) -> OperationFuture<'_, Answer<Value>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Answer::ok(json!("ok")) })
+    }
+}
+
+#[tokio::test]
+async fn dispatch_requires_the_access_of_the_arguments_given() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let mut table = OperationTable::new(declarations());
+    table.bind("setting", Settings(runs.clone())).unwrap();
+    let request = |arguments: Value| RunnableRequest::new("setting", arguments, "r");
+    let read = table
+        .call_as(
+            request(json!({"key": "theme"})),
+            Via::Web,
+            Caller::default(),
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(read.value(), Some(&json!("ok")));
+    let refused = table
+        .call_as(
+            request(json!({"key": "theme", "value": "dark"})),
+            Via::Web,
+            Caller::default(),
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(refused.is_error());
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "the write was refused before it ran"
+    );
 }

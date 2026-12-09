@@ -1,7 +1,8 @@
 //! MCP tools grouped from the operation table, and the text an agent reads.
 //!
 //! Each declared tool is an access tier: it offers the request rows that name
-//! it and every row of a tool with lower access, and the step verbs at or
+//! it and every row of a tool with lower access, a higher tool's row without
+//! the arguments that need more than its access, and the step verbs at or
 //! below its access. Its input schema is generated small: `operation` names
 //! the row, `arguments` is the rows' fields merged into one flat object, and
 //! the request options follow. Its hints come from its access.
@@ -115,6 +116,7 @@ pub(crate) fn tool_input(forms: &Forms, tool: &ToolFamily) -> Value {
                 .spec
                 .argument(name)
                 .is_some_and(|argument| !argument.listed)
+                || !forms.offers_argument(row, name, tool)
             {
                 continue;
             }
@@ -259,8 +261,10 @@ impl Forms {
             .and_then(|name| self.tool(name))
             .map(|tool| tool.access)
     }
-    /// The rows `tool` offers: its own and those of every tool with lower
-    /// access, in declaration order. Tools of equal access stay separate
+    /// The rows `tool` offers: its own, those of every tool with lower
+    /// access, and those of a higher tool whose own access is within this
+    /// tool's and that declare arguments needing more (offered without
+    /// them), in declaration order. Tools of equal access stay separate
     /// families.
     pub(crate) fn offered_rows(&self, tool: &ToolFamily) -> Vec<&OperationDescription> {
         self.descriptions
@@ -270,8 +274,36 @@ impl Forms {
                     || self
                         .home_access(d)
                         .is_some_and(|access| access < tool.access)
+                    || self.offered_without_some_arguments(d, tool)
             })
             .collect()
+    }
+    /// `row` belongs to a tool above `tool`, and `tool` offers it without
+    /// the arguments that need more than its access.
+    fn offered_without_some_arguments(
+        &self,
+        row: &OperationDescription,
+        tool: &ToolFamily,
+    ) -> bool {
+        self.home_access(row).is_some_and(|home| home > tool.access)
+            && row.spec.access <= tool.access
+            && self
+                .argument_access
+                .keys()
+                .any(|(operation, _)| *operation == row.spec.name)
+    }
+    /// Whether `tool` offers `argument` of `row`.
+    fn offers_argument(
+        &self,
+        row: &OperationDescription,
+        argument: &str,
+        tool: &ToolFamily,
+    ) -> bool {
+        !self.offered_without_some_arguments(row, tool)
+            || self
+                .argument_access
+                .get(&(row.spec.name.clone(), argument.to_owned()))
+                .is_none_or(|access| *access <= tool.access)
     }
     /// The row a call to `tool` runs when it names none: the tool's own
     /// default, else that of the highest tool below it that declares one.
@@ -289,11 +321,12 @@ impl Forms {
             .into_iter()
             .find_map(|other| self.tool_defaults.get(&other.name).map(String::as_str))
     }
-    /// The access `request` needs: its row's, raised by its steps'.
+    /// The access `request` needs: its row's, raised by its steps' and by
+    /// the arguments it gives.
     fn request_access(&self, request: &RunnableRequest) -> Option<Access> {
         let description = self.description(&request.operation)?;
-        let steps = self.steps_access(&request.operation, &request.arguments);
-        Some(description.spec.access.max(steps))
+        let call = self.call_access(&request.operation, &request.arguments);
+        Some(description.spec.access.max(call))
     }
     /// The smallest tool that offers `request`'s row and has the access the
     /// request needs.

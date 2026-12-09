@@ -299,9 +299,10 @@ impl OperationDeclarations {
             .get(&(operation.to_owned(), argument.to_owned()))
     }
 
-    /// The access the steps of a request need: the highest of their verbs'.
-    pub fn steps_access(&self, operation: &str, arguments: &Value) -> Access {
-        self.forms().steps_access(operation, arguments)
+    /// The access a call needs beyond its row's own: the highest of its
+    /// steps' verbs and of the arguments it gives that declare more.
+    pub fn call_access(&self, operation: &str, arguments: &Value) -> Access {
+        self.forms().call_access(operation, arguments)
     }
 
     pub(crate) fn validate_steps(&self, operation: &str, arguments: &Value) -> Result<(), Failure> {
@@ -361,9 +362,20 @@ impl crate::operation::Forms {
             })
     }
 
-    pub(crate) fn steps_access(&self, operation: &str, arguments: &Value) -> Access {
+    pub(crate) fn call_access(&self, operation: &str, arguments: &Value) -> Access {
+        let given = self
+            .argument_access
+            .iter()
+            .filter(|((row, argument), _)| {
+                row == operation
+                    && arguments
+                        .get(argument)
+                        .is_some_and(|value| !value.is_null())
+            })
+            .map(|(_, access)| *access);
         self.declared_steps(operation, arguments)
             .map(StepDeclaration::access)
+            .chain(given)
             .max()
             .unwrap_or(Access::Read)
     }

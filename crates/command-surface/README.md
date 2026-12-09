@@ -236,8 +236,12 @@ it, and also offers every row of a tool with lower access and the step
 verbs at or below its own access; tools of equal access stay separate
 families. A product with read, write and act tools declares each operation
 and verb once, and each tool follows. Registration refuses a row whose tool
-is undeclared or whose access exceeds its tool's. A call whose row and steps
-need more than the tool grants is refused (`Refused`, "<operation> with these
+is undeclared or whose access exceeds its tool's. An argument may need more
+than its row (`declare_argument_access(operation, argument, access)`: giving a
+setting's value writes where reading the setting does not); a tool below the
+row's own tool but within the row's access then offers the row without such
+arguments. A call whose row, steps and given arguments need more than the tool
+grants is refused (`Refused`, "<operation> with these
 arguments needs <tool>") with a hint and the same request as a ready call on
 the smallest tool that can run it; a call without an operation runs the
 tool's default, else the default of the highest tool below it.
