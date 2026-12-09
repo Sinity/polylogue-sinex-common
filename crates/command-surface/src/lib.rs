@@ -18,7 +18,6 @@ mod failure;
 pub mod line;
 #[cfg(feature = "runtime")]
 mod operation;
-#[cfg(feature = "runtime")]
 mod status;
 #[cfg(feature = "runtime")]
 mod steps;
@@ -38,7 +37,6 @@ pub use failure::*;
 pub use operation::*;
 pub use query_language::coverage::CoverageState;
 pub use schemars::JsonSchema;
-#[cfg(feature = "runtime")]
 pub use status::*;
 #[cfg(feature = "runtime")]
 pub use steps::{StepDeclaration, StepDeclarations};

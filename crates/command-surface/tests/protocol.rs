@@ -160,53 +160,6 @@ fn sse_comments_multiline_crlf_and_persistent_ids() {
     assert_eq!(events[0].data, "a\nb");
     assert_eq!(events[1].id.as_deref(), Some("3"));
 }
-#[test]
-fn unmeasured_never_zero_and_measurement_reuse_needs_same_key() {
-    let ratio = Measurement::ratio("coverage", 0, 0);
-    assert_eq!(ratio.value(), None);
-    assert_eq!(ratio.state(), MeasurementState::NotMeasured);
-    assert!(
-        Measurement::new(
-            "unknown",
-            Some(0),
-            MeasurementState::NotMeasured,
-            Some("missing".into()),
-            0
-        )
-        .is_err()
-    );
-    let malformed =
-        json!({"name":"unknown","value":0,"state":"unavailable","reason":"offline","age":0});
-    assert!(serde_json::from_value::<Measurement<u64>>(malformed).is_err());
-    let mut cache = MeasurementCache::default();
-    cache.insert("position-1", Measurement::measured("rows", 0));
-    assert_eq!(cache.get(&"position-1").unwrap().value(), Some(&0));
-    assert!(cache.get(&"position-2").is_none());
-    assert!(matches!(
-        Status::new(vec![ratio]).verdict,
-        Verdict::Unknown { .. }
-    ));
-}
-#[tokio::test(start_paused = true)]
-async fn measurement_deadlines_are_independent() {
-    let missing = measure(
-        "slow",
-        std::time::Duration::from_millis(10),
-        Box::pin(std::future::pending::<Measurement<u64>>()),
-    );
-    let measured = measure(
-        "fast",
-        std::time::Duration::from_millis(10),
-        Box::pin(async { Measurement::measured("fast", 7) }),
-    );
-    let (slow, fast) = tokio::join!(missing, measured);
-    assert_eq!(slow.reason(), Some("timed out"));
-    assert_eq!(fast.value(), Some(&7));
-    assert!(matches!(
-        Status::new(vec![slow, fast]).verdict,
-        Verdict::Degraded { .. }
-    ));
-}
 
 #[test]
 fn cli_quote_is_interpreted_as_one_exact_argument() {

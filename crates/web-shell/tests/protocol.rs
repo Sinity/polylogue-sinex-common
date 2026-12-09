@@ -30,38 +30,59 @@ fn live_fragment_equals_reload() {
 #[test]
 fn unknown_never_zero() {
     let states: Vec<ValueState<u64>> = vec![
+        ValueState::Unknown { reason: None },
         ValueState::Unknown {
-            reason: "timed out".into(),
+            reason: Some("timed out".into()),
         },
         ValueState::NotRecorded,
+        ValueState::Unavailable {
+            reason: "offline".into(),
+        },
         ValueState::NotApplicable,
         ValueState::Pending,
+        ValueState::Deferred { command: None },
+        ValueState::Error {
+            reason: "corrupt".into(),
+        },
+        ValueState::Stale {
+            value: None,
+            reason: "source moved".into(),
+        },
     ];
     for state in states {
         let cell = value_cell(&state).into_string();
         assert!(!cell.contains('0'), "{cell}");
     }
     assert!(
-        value_cell(&ValueState::Complete { value: 0 })
+        value_cell(&ValueState::known(0))
             .into_string()
             .contains(">0<")
     );
     assert!(
         value_cell(&ValueState::Partial {
             value: 3,
-            unknown_count: 2,
-            reason: None,
+            unknown: 2,
         })
         .into_string()
         .contains("≥ 3 (2 unknown)")
     );
     assert!(
-        value_cell(&ValueState::Inferred {
-            value: 4,
-            basis: "sampled".into(),
+        value_cell(&ValueState::Inferred { value: 4 })
+            .into_string()
+            .contains("≈ 4 (inferred)")
+    );
+    assert!(
+        value_cell(&ValueState::Inherited { value: 5 })
+            .into_string()
+            .contains("↳ 5")
+    );
+    assert!(
+        value_cell(&ValueState::Stale {
+            value: Some(6),
+            reason: "source moved".into(),
         })
         .into_string()
-        .contains("≈ 4 (inferred)")
+        .contains("stale: 6 (source moved)")
     );
 }
 

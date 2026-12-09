@@ -403,18 +403,30 @@ fn answer_wire_keeps_outcome_value_and_envelope_apart() {
 #[test]
 fn unmeasured_never_zero() {
     let missing: Vec<ValueState<u64>> = vec![
+        ValueState::Unknown { reason: None },
         ValueState::Unknown {
-            reason: "timed out".into(),
+            reason: Some("timed out".into()),
         },
         ValueState::NotRecorded,
+        ValueState::Unavailable {
+            reason: "offline".into(),
+        },
         ValueState::NotApplicable,
         ValueState::Pending,
+        ValueState::Deferred { command: None },
+        ValueState::Error {
+            reason: "bad input".into(),
+        },
+        ValueState::Stale {
+            value: None,
+            reason: "source moved".into(),
+        },
     ];
     for state in missing {
         assert_eq!(state.value(), None);
         assert!(!state.text().contains(char::is_numeric), "{}", state.text());
     }
-    assert_eq!(ValueState::Complete { value: 0 }.text(), "0");
+    assert_eq!(ValueState::known(0).text(), "0");
     let ratio = Number::ratio(
         3.0,
         Denominator {
@@ -431,9 +443,106 @@ fn unmeasured_never_zero() {
     assert_eq!(serde_json::from_value::<Number>(wire).unwrap(), ratio);
     let forged = json!({"state": "unknown", "reason": "x", "value": 0, "unit": "usd"});
     assert!(serde_json::from_value::<Number>(forged).is_err());
-    let partial = json!({"state": "partial", "value": 3.0, "unknown_count": 2, "unit": "sessions"});
+    let partial = json!({"state": "partial", "value": 3.0, "unknown": 2, "unit": "sessions"});
     let number: Number = serde_json::from_value(partial).unwrap();
     assert_eq!(number.value.text(), "≥ 3 (2 unknown)");
+}
+
+#[test]
+fn value_states_round_trip_each_variant() {
+    let variants: Vec<(ValueState<u64>, &str, Option<u64>)> = vec![
+        (ValueState::known(0), "value", Some(0)),
+        (ValueState::Unknown { reason: None }, "unknown", None),
+        (
+            ValueState::Unknown {
+                reason: Some("not measured".into()),
+            },
+            "unknown",
+            None,
+        ),
+        (ValueState::NotRecorded, "not_recorded", None),
+        (
+            ValueState::Unavailable {
+                reason: "offline".into(),
+            },
+            "unavailable",
+            None,
+        ),
+        (ValueState::NotApplicable, "not_applicable", None),
+        (
+            ValueState::Partial {
+                value: 3,
+                unknown: 2,
+            },
+            "partial",
+            Some(3),
+        ),
+        (ValueState::Inferred { value: 4 }, "inferred", Some(4)),
+        (ValueState::Pending, "pending", None),
+        (ValueState::Deferred { command: None }, "deferred", None),
+        (
+            ValueState::deferred("polylogue session:s --fields cost --deadline none"),
+            "deferred",
+            None,
+        ),
+        (
+            ValueState::Error {
+                reason: "corrupt".into(),
+            },
+            "error",
+            None,
+        ),
+        (
+            ValueState::Stale {
+                value: None,
+                reason: "reindexed".into(),
+            },
+            "stale",
+            None,
+        ),
+        (
+            ValueState::Stale {
+                value: Some(9),
+                reason: "reindexed".into(),
+            },
+            "stale",
+            Some(9),
+        ),
+        (ValueState::Inherited { value: 7 }, "inherited", Some(7)),
+    ];
+    for (state, name, expected_value) in variants {
+        assert_eq!(state.name(), name);
+        assert_eq!(state.value().copied(), expected_value);
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(wire["state"], name);
+        if expected_value.is_none() {
+            assert!(wire.get("value").is_none(), "{wire}");
+        }
+        let round_tripped: ValueState<u64> = serde_json::from_value(wire).unwrap();
+        assert_eq!(round_tripped, state);
+    }
+    assert!(
+        ValueState::<u64>::deferred("polylogue session:s --fields cost --deadline none")
+            .is_deferred()
+    );
+    assert_eq!(
+        ValueState::<u64>::deferred("polylogue session:s --fields cost --deadline none")
+            .deferred_command(),
+        Some("polylogue session:s --fields cost --deadline none")
+    );
+    assert!(
+        !ValueState::<u64>::Unknown {
+            reason: Some("deferred by user".into()),
+        }
+        .is_deferred()
+    );
+    assert!(
+        serde_json::from_value::<ValueState<u64>>(json!({"state": "deferred", "value": 0}))
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ValueState<u64>>(json!({"state": "unknown", "value": 0})).is_err()
+    );
 }
 
 #[test]

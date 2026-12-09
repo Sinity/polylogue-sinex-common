@@ -1,105 +1,175 @@
 //! Values that may not be plainly measured, in one vocabulary for both
-//! products and the web shell: numbers in answers and their cells.
+//! products and the web shell: numbers in answers, reading figures and cells.
 //! Unknown is never zero: only a state that holds a value has one.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A value with how much of it is known.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// Missing states carry no value; zero is an ordinary measured value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub enum ValueState<T> {
     /// Measured over everything it covers.
-    Complete { value: T },
-    /// A lower bound: `unknown_count` of the things it covers had no value.
-    Partial {
-        value: T,
-        unknown_count: u64,
+    Value { value: T },
+    /// Not known, with an optional recorded reason (`timed out`, `zero denominator` …).
+    Unknown {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// Estimated rather than measured, from the stated basis.
-    Inferred { value: T, basis: String },
-    /// Not known, for the stated reason (`timed out`, `zero denominator` …).
-    Unknown { reason: String },
     /// The source never records this.
     NotRecorded,
+    /// Unavailable for the stated reason.
+    Unavailable { reason: String },
     /// The value does not apply here.
     NotApplicable,
+    /// A lower bound: `unknown` of the things it covers had no value.
+    Partial { value: T, unknown: u64 },
+    /// Estimated rather than measured.
+    Inferred { value: T },
     /// Being computed; shown when it is ready.
     Pending,
+    /// Left out of this request's budget; `command` computes it without a deadline.
+    Deferred {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
+    /// Failed to compute, for the stated reason.
+    Error { reason: String },
+    /// Computed earlier and now stale, with an optional kept value and the reason.
+    Stale {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<T>,
+        reason: String,
+    },
+    /// Inherited from an ancestor rather than measured directly.
+    Inherited { value: T },
+}
+
+impl<T> Default for ValueState<T> {
+    fn default() -> Self {
+        Self::Unknown { reason: None }
+    }
 }
 
 impl<T> ValueState<T> {
+    pub fn known(value: T) -> Self {
+        Self::Value { value }
+    }
+
+    pub fn deferred(command: impl Into<String>) -> Self {
+        Self::Deferred {
+            command: Some(command.into()),
+        }
+    }
+
     pub fn value(&self) -> Option<&T> {
         match self {
-            Self::Complete { value }
+            Self::Value { value }
             | Self::Partial { value, .. }
-            | Self::Inferred { value, .. } => Some(value),
+            | Self::Inferred { value }
+            | Self::Inherited { value } => Some(value),
+            Self::Stale { value, .. } => value.as_ref(),
             _ => None,
         }
     }
+
+    pub fn is_deferred(&self) -> bool {
+        matches!(self, Self::Deferred { .. })
+    }
+
+    /// The continuation command that computes a deferred value without a deadline.
+    pub fn deferred_command(&self) -> Option<&str> {
+        match self {
+            Self::Deferred { command } => command.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The state's name on the wire and in markup (`not_recorded`).
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Complete { .. } => "complete",
-            Self::Partial { .. } => "partial",
-            Self::Inferred { .. } => "inferred",
+            Self::Value { .. } => "value",
             Self::Unknown { .. } => "unknown",
             Self::NotRecorded => "not_recorded",
+            Self::Unavailable { .. } => "unavailable",
             Self::NotApplicable => "not_applicable",
+            Self::Partial { .. } => "partial",
+            Self::Inferred { .. } => "inferred",
             Self::Pending => "pending",
+            Self::Deferred { .. } => "deferred",
+            Self::Error { .. } => "error",
+            Self::Stale { .. } => "stale",
+            Self::Inherited { .. } => "inherited",
         }
     }
-    /// The reason a value is missing or partial, when one was given.
+
+    /// The reason a value is missing, failed, unavailable or stale, when one was given.
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Partial { reason, .. } => reason.as_deref(),
-            Self::Inferred { basis, .. } => Some(basis),
-            Self::Unknown { reason } => Some(reason),
+            Self::Unknown { reason } => reason.as_deref(),
+            Self::Unavailable { reason } | Self::Error { reason } | Self::Stale { reason, .. } => {
+                Some(reason)
+            }
             _ => None,
         }
     }
+
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> ValueState<U> {
         match self {
-            Self::Complete { value } => ValueState::Complete { value: map(value) },
-            Self::Partial {
-                value,
-                unknown_count,
-                reason,
-            } => ValueState::Partial {
-                value: map(value),
-                unknown_count,
-                reason,
-            },
-            Self::Inferred { value, basis } => ValueState::Inferred {
-                value: map(value),
-                basis,
-            },
+            Self::Value { value } => ValueState::Value { value: map(value) },
             Self::Unknown { reason } => ValueState::Unknown { reason },
             Self::NotRecorded => ValueState::NotRecorded,
+            Self::Unavailable { reason } => ValueState::Unavailable { reason },
             Self::NotApplicable => ValueState::NotApplicable,
+            Self::Partial { value, unknown } => ValueState::Partial {
+                value: map(value),
+                unknown,
+            },
+            Self::Inferred { value } => ValueState::Inferred { value: map(value) },
             Self::Pending => ValueState::Pending,
+            Self::Deferred { command } => ValueState::Deferred { command },
+            Self::Error { reason } => ValueState::Error { reason },
+            Self::Stale { value, reason } => ValueState::Stale {
+                value: value.map(map),
+                reason,
+            },
+            Self::Inherited { value } => ValueState::Inherited { value: map(value) },
         }
     }
 }
 
 impl<T: std::fmt::Display> ValueState<T> {
     /// The plain-text form: `0`, `≥ 3 (2 unknown)`, `≈ 4 (inferred)`,
-    /// `— unknown (timed out)`, `— not recorded`, `∅ n/a`, `◷ pending`. No
-    /// missing state contains a digit of its own.
+    /// `↳ 5`, `— unknown (timed out)`, `— not recorded`, `∅ n/a`,
+    /// `◷ pending`, `◷ deferred`. No missing state contains a digit of its own.
     pub fn text(&self) -> String {
         match self {
-            Self::Complete { value } => value.to_string(),
-            Self::Partial {
-                value,
-                unknown_count,
-                ..
-            } => format!("≥ {value} ({unknown_count} unknown)"),
-            Self::Inferred { value, .. } => format!("≈ {value} (inferred)"),
-            Self::Unknown { reason } => format!("— unknown ({reason})"),
+            Self::Value { value } => value.to_string(),
+            Self::Partial { value, unknown } => format!("≥ {value} ({unknown} unknown)"),
+            Self::Inferred { value } => format!("≈ {value} (inferred)"),
+            Self::Inherited { value } => format!("↳ {value}"),
+            Self::Stale {
+                value: Some(value),
+                reason,
+            } => format!("stale: {value} ({reason})"),
+            Self::Stale {
+                value: None,
+                reason,
+            } => format!("— stale ({reason})"),
+            Self::Unknown {
+                reason: Some(reason),
+            } => format!("— unknown ({reason})"),
+            Self::Unknown { reason: None } => "— unknown".into(),
             Self::NotRecorded => "— not recorded".into(),
+            Self::Unavailable { reason } => format!("— unavailable ({reason})"),
             Self::NotApplicable => "∅ n/a".into(),
             Self::Pending => "◷ pending".into(),
+            Self::Deferred {
+                command: Some(command),
+            } => format!("◷ deferred ({command})"),
+            Self::Deferred { command: None } => "◷ deferred".into(),
+            Self::Error { reason } => format!("— error ({reason})"),
         }
     }
 }
@@ -138,10 +208,10 @@ impl Number {
     pub fn ratio(numerator: f64, denominator: Denominator, unit: impl Into<String>) -> Self {
         let value = if denominator.count == 0 {
             ValueState::Unknown {
-                reason: "zero denominator".into(),
+                reason: Some("zero denominator".into()),
             }
         } else {
-            ValueState::Complete {
+            ValueState::Value {
                 value: numerator / denominator.count as f64,
             }
         };
