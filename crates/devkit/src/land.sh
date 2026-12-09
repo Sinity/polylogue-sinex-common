@@ -2,6 +2,7 @@
 # cargo xtask land [--dry-run] [--now] <pr-number>
 # cargo xtask land --queue [--once] [--dry-run]
 # land.sh --mark success|failure  (inside the check workflow's staging run)
+# land.sh --staged                 (inside the check workflow's master push run)
 #
 # The landing script of every repository that uses devkit; `cargo xtask
 # land` runs it in the checkout's root. It reads the repository's own rules
@@ -32,7 +33,14 @@
 # passed, `failure` only on a pull request staged alone. A status belongs to
 # one commit, so a new head starts without it. It reads the members from the
 # staging commits the queue wrote, and needs only gh and the workflow's
-# environment. The default
+# environment.
+#
+# --staged is a master push run's question whether its tree already passed:
+# it prints `<run>/attempts/<n>` of the successful staging run whose commit
+# has exactly the pushed tree and whose last member is the pull request this
+# push merged, and prints nothing otherwise. A direct push, an intermediate
+# commit of a batch or a run it cannot find gets nothing, and the push runs
+# every check. The default
 # branch's protection requires its checks on each merged head, not an
 # up-to-date branch,
 # so no pull request head is rewritten.
@@ -55,7 +63,7 @@
 # and restart.
 set -euo pipefail
 
-usage() { echo "usage: cargo xtask land [--dry-run] [--now] <pr-number> | cargo xtask land --queue [--once] [--dry-run] | land.sh --mark success|failure" >&2; exit 2; }
+usage() { echo "usage: cargo xtask land [--dry-run] [--now] <pr-number> | cargo xtask land --queue [--once] [--dry-run] | land.sh --mark success|failure | land.sh --staged" >&2; exit 2; }
 
 # Marks the members of the staging commit $GITHUB_SHA with state $1.
 mark() {
@@ -85,7 +93,38 @@ mark() {
         echo "check $state on ${head:0:10}: $description"
     done
 }
+# The staging run that already checked the tree of the master push
+# $GITHUB_SHA, as `<run>/attempts/<n>`; nothing when there is none. GitHub's
+# status=success filter leaves out some successful runs, so the list is
+# unfiltered and each run's identity and conclusion are checked here, then
+# again on its attempt.
+staged() {
+    local repo=$GITHUB_REPOSITORY tree landed id attempt head identity staged_tree first_line
+    tree=$(gh api "repos/$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
+    landed=$(gh api "repos/$repo/commits/$GITHUB_SHA/pulls" --jq "[.[] | select(.merged_at != null and
+        .merge_commit_sha == \"$GITHUB_SHA\" and .base.ref == \"$GITHUB_REF_NAME\") | \"#\(.number)\"] | join(\" \")")
+    [ -n "$landed" ] || return 0
+    identity='select(.path == ".github/workflows/check.yml" and .event == "workflow_dispatch"
+        and .status == "completed" and .conclusion == "success"
+        and (.repository.full_name | ascii_downcase) == "'"${repo,,}"'"
+        and (.head_repository.full_name // "" | ascii_downcase) == "'"${repo,,}"'"
+        and (.head_branch // "" | startswith("land-queue-"))
+        and (.head_sha | test("^[0-9a-f]{40}$")) and .display_title == "Staging \(.head_sha)")
+        | [.id, .run_attempt, .head_sha] | @tsv'
+    while IFS=$'\t' read -r id attempt head; do
+        [ -n "$id" ] || continue
+        read -r staged_tree first_line < <(gh api "repos/$repo/git/commits/$head" \
+            --jq '[.tree.sha, (.message | split("\n")[0])] | join(" ")')
+        [ "$staged_tree" = "$tree" ] && [[ " $landed " == *" $first_line "* ]] || continue
+        [ "$(gh api "repos/$repo/actions/runs/$id/attempts/$attempt" --jq "$identity" 2>/dev/null)" = \
+            "$id"$'\t'"$attempt"$'\t'"$head" ] || continue
+        echo "$id/attempts/$attempt"
+        return 0
+    done < <(gh api --method GET "repos/$repo/actions/workflows/check.yml/runs" -f event=workflow_dispatch -F per_page=30 \
+        --jq ".workflow_runs[] | $identity" 2>/dev/null)
+}
 if [ "${1-}" = --mark ]; then [ $# -eq 2 ] || usage; mark "$2"; exit; fi
+if [ "${1-}" = --staged ]; then [ $# -eq 1 ] || usage; staged; exit; fi
 
 dry_run=false queue=false once=false now=false number=
 staging_prefix=land-queue-

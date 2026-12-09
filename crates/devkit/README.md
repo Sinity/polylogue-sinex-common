@@ -164,7 +164,9 @@ red it splits the batch in half. The staging run's last step, `land.sh --mark
 success|failure` at the revision the product's lock pins, posts the commit
 status `check` with the run's own token on each member's head, naming the
 merged tree and the run (a failure only on a pull request staged alone), so
-branch protection can require `check` from GitHub Actions. The
+branch protection can require `check` from GitHub Actions. `land.sh --staged`
+is a master push run's lookup of the successful staging run of its exact
+tree, so the push need not run the suite again. The
 rules (the required checks, and whether unresolved review conversations
 block a merge) come from the default branch's protection on GitHub, so the
 same script serves every repository. The script is `src/land.sh`; it needs
