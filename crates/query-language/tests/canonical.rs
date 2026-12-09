@@ -27,6 +27,8 @@ fn polylogue_corpus() -> Vec<String> {
         "origin:demo",
         "tag:old",
         "title:demo",
+        "title:Unknown",
+        "title:\"Unknown\"",
         "kind:*",
         "origin:(b|a|a)",
         "cost >= 2.90usd",
@@ -125,14 +127,12 @@ fn a_canonical_tree_is_its_canonical_text_parsed() {
     }
 }
 
-/// The tree without what only the spelling decides: where each node was
-/// written and whether a scalar was quoted.
+/// The tree without where each node was written.
 fn tree(query: &Query) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {
                 map.remove("span");
-                map.remove("quoted");
                 map.values_mut().for_each(strip);
             }
             serde_json::Value::Array(items) => items.iter_mut().for_each(strip),

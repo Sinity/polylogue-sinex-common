@@ -433,7 +433,11 @@ no text to correct.
 to, without printing it: the operands of each AND and OR ordered by their
 text, a repeated operand kept once (under AND only when it bears no order
 relation), a lone OR operand repeated, set values ordered and kept once,
-and an AND left with one operand replaced by it. The formatter prints a tree
+every value quoted as the text writes it (all but a bare literal inside an
+expression; a compared value is always quoted), and an AND left with one
+operand replaced by it. A product that reads `quoted` (an unquoted
+`unknown` read as a missing value, say) therefore reads the same tree
+whether it was parsed from the caller's text or from the canonical text. The formatter prints a tree
 in that same order, so a product that canonicalizes a parsed tree gets the
 tree of its canonical text without a print-and-parse round trip.
 

@@ -60,6 +60,46 @@
     "(((origin:\"demo\" AND title:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND title:\"demo\")"
   ],
   [
+    "origin:demo title:Unknown",
+    "(origin:\"demo\" AND title:\"Unknown\")"
+  ],
+  [
+    "origin:demo OR title:Unknown",
+    "(origin:\"demo\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT origin:demo title:Unknown",
+    "(NOT (origin:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR title:\"Unknown\") AND origin:\"demo\")"
+  ],
+  [
+    "title:Unknown (origin:demo title:Unknown OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND title:\"Unknown\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "origin:demo title:\"Unknown\"",
+    "(origin:\"demo\" AND title:\"Unknown\")"
+  ],
+  [
+    "origin:demo OR title:\"Unknown\"",
+    "(origin:\"demo\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT origin:demo title:\"Unknown\"",
+    "(NOT (origin:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR title:\"Unknown\") AND origin:\"demo\")"
+  ],
+  [
+    "title:\"Unknown\" (origin:demo title:\"Unknown\" OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND title:\"Unknown\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND title:\"Unknown\")"
+  ],
+  [
     "origin:demo kind:*",
     "(kind:* AND origin:\"demo\")"
   ],
@@ -238,6 +278,46 @@
   [
     "title:demo (tag:old title:demo OR NOT (tag:old OR tag:old))",
     "(((tag:\"old\" AND title:\"demo\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND title:\"demo\")"
+  ],
+  [
+    "tag:old title:Unknown",
+    "(tag:\"old\" AND title:\"Unknown\")"
+  ],
+  [
+    "tag:old OR title:Unknown",
+    "(tag:\"old\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT tag:old title:Unknown",
+    "(NOT (tag:\"old\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR tag:old) tag:old",
+    "((tag:\"old\" OR title:\"Unknown\") AND tag:\"old\")"
+  ],
+  [
+    "title:Unknown (tag:old title:Unknown OR NOT (tag:old OR tag:old))",
+    "(((tag:\"old\" AND title:\"Unknown\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "tag:old title:\"Unknown\"",
+    "(tag:\"old\" AND title:\"Unknown\")"
+  ],
+  [
+    "tag:old OR title:\"Unknown\"",
+    "(tag:\"old\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT tag:old title:\"Unknown\"",
+    "(NOT (tag:\"old\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR tag:old) tag:old",
+    "((tag:\"old\" OR title:\"Unknown\") AND tag:\"old\")"
+  ],
+  [
+    "title:\"Unknown\" (tag:old title:\"Unknown\" OR NOT (tag:old OR tag:old))",
+    "(((tag:\"old\" AND title:\"Unknown\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND title:\"Unknown\")"
   ],
   [
     "tag:old kind:*",
@@ -420,6 +500,46 @@
     "(((title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND title:\"demo\")"
   ],
   [
+    "title:demo title:Unknown",
+    "(title:\"Unknown\" AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR title:Unknown",
+    "(title:\"Unknown\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo title:Unknown",
+    "(NOT (title:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR title:demo) title:demo",
+    "((title:\"Unknown\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "title:Unknown (title:demo title:Unknown OR NOT (title:demo OR title:demo))",
+    "(((title:\"Unknown\" AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "title:demo title:\"Unknown\"",
+    "(title:\"Unknown\" AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR title:\"Unknown\"",
+    "(title:\"Unknown\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo title:\"Unknown\"",
+    "(NOT (title:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR title:demo) title:demo",
+    "((title:\"Unknown\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "title:\"Unknown\" (title:demo title:\"Unknown\" OR NOT (title:demo OR title:demo))",
+    "(((title:\"Unknown\" AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND title:\"Unknown\")"
+  ],
+  [
     "title:demo kind:*",
     "(kind:* AND title:\"demo\")"
   ],
@@ -540,6 +660,446 @@
     "(((refactor* AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND refactor*)"
   ],
   [
+    "title:Unknown origin:demo",
+    "(origin:\"demo\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR origin:demo",
+    "(origin:\"demo\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown origin:demo",
+    "(NOT (title:\"Unknown\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR title:Unknown) title:Unknown",
+    "((origin:\"demo\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:demo (title:Unknown origin:demo OR NOT (title:Unknown OR title:Unknown))",
+    "(((origin:\"demo\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND origin:\"demo\")"
+  ],
+  [
+    "title:Unknown tag:old",
+    "(tag:\"old\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR tag:old",
+    "(tag:\"old\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown tag:old",
+    "(NOT (title:\"Unknown\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR title:Unknown) title:Unknown",
+    "((tag:\"old\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "tag:old (title:Unknown tag:old OR NOT (title:Unknown OR title:Unknown))",
+    "(((tag:\"old\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND tag:\"old\")"
+  ],
+  [
+    "title:Unknown title:demo",
+    "(title:\"Unknown\" AND title:\"demo\")"
+  ],
+  [
+    "title:Unknown OR title:demo",
+    "(title:\"Unknown\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:Unknown title:demo",
+    "(NOT (title:\"Unknown\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR title:Unknown) title:Unknown",
+    "((title:\"Unknown\" OR title:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:demo (title:Unknown title:demo OR NOT (title:Unknown OR title:Unknown))",
+    "(((title:\"Unknown\" AND title:\"demo\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"demo\")"
+  ],
+  [
+    "title:Unknown title:Unknown",
+    "(title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR title:Unknown",
+    "(title:\"Unknown\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown title:Unknown",
+    "(NOT (title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR title:Unknown) title:Unknown",
+    "((title:\"Unknown\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown (title:Unknown title:Unknown OR NOT (title:Unknown OR title:Unknown))",
+    "(((title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown title:\"Unknown\"",
+    "(title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR title:\"Unknown\"",
+    "(title:\"Unknown\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown title:\"Unknown\"",
+    "(NOT (title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR title:Unknown) title:Unknown",
+    "((title:\"Unknown\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" (title:Unknown title:\"Unknown\" OR NOT (title:Unknown OR title:Unknown))",
+    "(((title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown kind:*",
+    "(kind:* AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR kind:*",
+    "(kind:* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown kind:*",
+    "(NOT (title:\"Unknown\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR title:Unknown) title:Unknown",
+    "((kind:* OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "kind:* (title:Unknown kind:* OR NOT (title:Unknown OR title:Unknown))",
+    "(((kind:* AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND kind:*)"
+  ],
+  [
+    "title:Unknown origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown origin:(b|a|a)",
+    "(NOT (title:\"Unknown\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR title:Unknown) title:Unknown",
+    "((origin:(\"a\"|\"b\") OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:(b|a|a) (title:Unknown origin:(b|a|a) OR NOT (title:Unknown OR title:Unknown))",
+    "(((origin:(\"a\"|\"b\") AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:Unknown cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown cost >= 2.90usd",
+    "(NOT (title:\"Unknown\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR title:Unknown) title:Unknown",
+    "((cost >= \"2.90usd\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "cost >= 2.90usd (title:Unknown cost >= 2.90usd OR NOT (title:Unknown OR title:Unknown))",
+    "(((cost >= \"2.90usd\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:Unknown exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown exists tool_calls(outcome:error)",
+    "(NOT (title:\"Unknown\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR title:Unknown) title:Unknown",
+    "((exists tool_calls(outcome:\"error\") OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (title:Unknown exists tool_calls(outcome:error) OR NOT (title:Unknown OR title:Unknown))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:Unknown count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown count(tool_calls where outcome:error) >= 3",
+    "(NOT (title:\"Unknown\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR title:Unknown) title:Unknown",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (title:Unknown count(tool_calls where outcome:error) >= 3 OR NOT (title:Unknown OR title:Unknown))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:Unknown refactor*",
+    "(refactor* AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown OR refactor*",
+    "(refactor* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:Unknown refactor*",
+    "(NOT (title:\"Unknown\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR title:Unknown) title:Unknown",
+    "((refactor* OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "refactor* (title:Unknown refactor* OR NOT (title:Unknown OR title:Unknown))",
+    "(((refactor* AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND refactor*)"
+  ],
+  [
+    "title:\"Unknown\" origin:demo",
+    "(origin:\"demo\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR origin:demo",
+    "(origin:\"demo\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" origin:demo",
+    "(NOT (title:\"Unknown\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR title:\"Unknown\") title:\"Unknown\"",
+    "((origin:\"demo\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:demo (title:\"Unknown\" origin:demo OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((origin:\"demo\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND origin:\"demo\")"
+  ],
+  [
+    "title:\"Unknown\" tag:old",
+    "(tag:\"old\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR tag:old",
+    "(tag:\"old\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" tag:old",
+    "(NOT (title:\"Unknown\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR title:\"Unknown\") title:\"Unknown\"",
+    "((tag:\"old\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "tag:old (title:\"Unknown\" tag:old OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((tag:\"old\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND tag:\"old\")"
+  ],
+  [
+    "title:\"Unknown\" title:demo",
+    "(title:\"Unknown\" AND title:\"demo\")"
+  ],
+  [
+    "title:\"Unknown\" OR title:demo",
+    "(title:\"Unknown\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:\"Unknown\" title:demo",
+    "(NOT (title:\"Unknown\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR title:\"Unknown\") title:\"Unknown\"",
+    "((title:\"Unknown\" OR title:\"demo\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:demo (title:\"Unknown\" title:demo OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((title:\"Unknown\" AND title:\"demo\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"demo\")"
+  ],
+  [
+    "title:\"Unknown\" title:Unknown",
+    "(title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR title:Unknown",
+    "(title:\"Unknown\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" title:Unknown",
+    "(NOT (title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR title:\"Unknown\") title:\"Unknown\"",
+    "((title:\"Unknown\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:Unknown (title:\"Unknown\" title:Unknown OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" title:\"Unknown\"",
+    "(title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR title:\"Unknown\"",
+    "(title:\"Unknown\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" title:\"Unknown\"",
+    "(NOT (title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR title:\"Unknown\") title:\"Unknown\"",
+    "((title:\"Unknown\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" (title:\"Unknown\" title:\"Unknown\" OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" kind:*",
+    "(kind:* AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR kind:*",
+    "(kind:* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" kind:*",
+    "(NOT (title:\"Unknown\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR title:\"Unknown\") title:\"Unknown\"",
+    "((kind:* OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "kind:* (title:\"Unknown\" kind:* OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((kind:* AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND kind:*)"
+  ],
+  [
+    "title:\"Unknown\" origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" origin:(b|a|a)",
+    "(NOT (title:\"Unknown\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR title:\"Unknown\") title:\"Unknown\"",
+    "((origin:(\"a\"|\"b\") OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:(b|a|a) (title:\"Unknown\" origin:(b|a|a) OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((origin:(\"a\"|\"b\") AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:\"Unknown\" cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" cost >= 2.90usd",
+    "(NOT (title:\"Unknown\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR title:\"Unknown\") title:\"Unknown\"",
+    "((cost >= \"2.90usd\" OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "cost >= 2.90usd (title:\"Unknown\" cost >= 2.90usd OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((cost >= \"2.90usd\" AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:\"Unknown\" exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" exists tool_calls(outcome:error)",
+    "(NOT (title:\"Unknown\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR title:\"Unknown\") title:\"Unknown\"",
+    "((exists tool_calls(outcome:\"error\") OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (title:\"Unknown\" exists tool_calls(outcome:error) OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:\"Unknown\" count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" count(tool_calls where outcome:error) >= 3",
+    "(NOT (title:\"Unknown\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR title:\"Unknown\") title:\"Unknown\"",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (title:\"Unknown\" count(tool_calls where outcome:error) >= 3 OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:\"Unknown\" refactor*",
+    "(refactor* AND title:\"Unknown\")"
+  ],
+  [
+    "title:\"Unknown\" OR refactor*",
+    "(refactor* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT title:\"Unknown\" refactor*",
+    "(NOT (title:\"Unknown\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR title:\"Unknown\") title:\"Unknown\"",
+    "((refactor* OR title:\"Unknown\") AND title:\"Unknown\")"
+  ],
+  [
+    "refactor* (title:\"Unknown\" refactor* OR NOT (title:\"Unknown\" OR title:\"Unknown\"))",
+    "(((refactor* AND title:\"Unknown\") OR NOT ((title:\"Unknown\" OR title:\"Unknown\"))) AND refactor*)"
+  ],
+  [
     "kind:* origin:demo",
     "(kind:* AND origin:\"demo\")"
   ],
@@ -598,6 +1158,46 @@
   [
     "title:demo (kind:* title:demo OR NOT (kind:* OR kind:*))",
     "(((kind:* AND title:\"demo\") OR NOT ((kind:* OR kind:*))) AND title:\"demo\")"
+  ],
+  [
+    "kind:* title:Unknown",
+    "(kind:* AND title:\"Unknown\")"
+  ],
+  [
+    "kind:* OR title:Unknown",
+    "(kind:* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT kind:* title:Unknown",
+    "(NOT (kind:*) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR kind:*) kind:*",
+    "((kind:* OR title:\"Unknown\") AND kind:*)"
+  ],
+  [
+    "title:Unknown (kind:* title:Unknown OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND title:\"Unknown\") OR NOT ((kind:* OR kind:*))) AND title:\"Unknown\")"
+  ],
+  [
+    "kind:* title:\"Unknown\"",
+    "(kind:* AND title:\"Unknown\")"
+  ],
+  [
+    "kind:* OR title:\"Unknown\"",
+    "(kind:* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT kind:* title:\"Unknown\"",
+    "(NOT (kind:*) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR kind:*) kind:*",
+    "((kind:* OR title:\"Unknown\") AND kind:*)"
+  ],
+  [
+    "title:\"Unknown\" (kind:* title:\"Unknown\" OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND title:\"Unknown\") OR NOT ((kind:* OR kind:*))) AND title:\"Unknown\")"
   ],
   [
     "kind:* kind:*",
@@ -780,6 +1380,46 @@
     "(((origin:(\"a\"|\"b\") AND title:\"demo\") OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND title:\"demo\")"
   ],
   [
+    "origin:(b|a|a) title:Unknown",
+    "(origin:(\"a\"|\"b\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:(b|a|a) OR title:Unknown",
+    "(origin:(\"a\"|\"b\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT origin:(b|a|a) title:Unknown",
+    "(NOT (origin:(\"a\"|\"b\")) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR title:\"Unknown\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:Unknown (origin:(b|a|a) title:Unknown OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\") AND title:\"Unknown\") OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND title:\"Unknown\")"
+  ],
+  [
+    "origin:(b|a|a) title:\"Unknown\"",
+    "(origin:(\"a\"|\"b\") AND title:\"Unknown\")"
+  ],
+  [
+    "origin:(b|a|a) OR title:\"Unknown\"",
+    "(origin:(\"a\"|\"b\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT origin:(b|a|a) title:\"Unknown\"",
+    "(NOT (origin:(\"a\"|\"b\")) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR title:\"Unknown\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:\"Unknown\" (origin:(b|a|a) title:\"Unknown\" OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\") AND title:\"Unknown\") OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND title:\"Unknown\")"
+  ],
+  [
     "origin:(b|a|a) kind:*",
     "(kind:* AND origin:(\"a\"|\"b\"))"
   ],
@@ -958,6 +1598,46 @@
   [
     "title:demo (cost >= 2.90usd title:demo OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
     "(((cost >= \"2.90usd\" AND title:\"demo\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND title:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd title:Unknown",
+    "(cost >= \"2.90usd\" AND title:\"Unknown\")"
+  ],
+  [
+    "cost >= 2.90usd OR title:Unknown",
+    "(cost >= \"2.90usd\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT cost >= 2.90usd title:Unknown",
+    "(NOT (cost >= \"2.90usd\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR title:\"Unknown\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:Unknown (cost >= 2.90usd title:Unknown OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND title:\"Unknown\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND title:\"Unknown\")"
+  ],
+  [
+    "cost >= 2.90usd title:\"Unknown\"",
+    "(cost >= \"2.90usd\" AND title:\"Unknown\")"
+  ],
+  [
+    "cost >= 2.90usd OR title:\"Unknown\"",
+    "(cost >= \"2.90usd\" OR title:\"Unknown\")"
+  ],
+  [
+    "NOT cost >= 2.90usd title:\"Unknown\"",
+    "(NOT (cost >= \"2.90usd\") AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR title:\"Unknown\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:\"Unknown\" (cost >= 2.90usd title:\"Unknown\" OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND title:\"Unknown\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND title:\"Unknown\")"
   ],
   [
     "cost >= 2.90usd kind:*",
@@ -1140,6 +1820,46 @@
     "(((exists tool_calls(outcome:\"error\") AND title:\"demo\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND title:\"demo\")"
   ],
   [
+    "exists tool_calls(outcome:error) title:Unknown",
+    "(exists tool_calls(outcome:\"error\") AND title:\"Unknown\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR title:Unknown",
+    "(exists tool_calls(outcome:\"error\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) title:Unknown",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR title:\"Unknown\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:Unknown (exists tool_calls(outcome:error) title:Unknown OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"Unknown\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND title:\"Unknown\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) title:\"Unknown\"",
+    "(exists tool_calls(outcome:\"error\") AND title:\"Unknown\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR title:\"Unknown\"",
+    "(exists tool_calls(outcome:\"error\") OR title:\"Unknown\")"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) title:\"Unknown\"",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR title:\"Unknown\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:\"Unknown\" (exists tool_calls(outcome:error) title:\"Unknown\" OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"Unknown\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND title:\"Unknown\")"
+  ],
+  [
     "exists tool_calls(outcome:error) kind:*",
     "(exists tool_calls(outcome:\"error\") AND kind:*)"
   ],
@@ -1320,6 +2040,46 @@
     "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"demo\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND title:\"demo\")"
   ],
   [
+    "count(tool_calls where outcome:error) >= 3 title:Unknown",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR title:Unknown",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\")"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 title:Unknown",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:Unknown (count(tool_calls where outcome:error) >= 3 title:Unknown OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND title:\"Unknown\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 title:\"Unknown\"",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR title:\"Unknown\"",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\")"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 title:\"Unknown\"",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"Unknown\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:\"Unknown\" (count(tool_calls where outcome:error) >= 3 title:\"Unknown\" OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"Unknown\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND title:\"Unknown\")"
+  ],
+  [
     "count(tool_calls where outcome:error) >= 3 kind:*",
     "(count(tool_calls where outcome:\"error\") >= 3 AND kind:*)"
   ],
@@ -1498,6 +2258,46 @@
   [
     "title:demo (refactor* title:demo OR NOT (refactor* OR refactor*))",
     "(((refactor* AND title:\"demo\") OR NOT ((refactor* OR refactor*))) AND title:\"demo\")"
+  ],
+  [
+    "refactor* title:Unknown",
+    "(refactor* AND title:\"Unknown\")"
+  ],
+  [
+    "refactor* OR title:Unknown",
+    "(refactor* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT refactor* title:Unknown",
+    "(NOT (refactor*) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:Unknown OR refactor*) refactor*",
+    "((refactor* OR title:\"Unknown\") AND refactor*)"
+  ],
+  [
+    "title:Unknown (refactor* title:Unknown OR NOT (refactor* OR refactor*))",
+    "(((refactor* AND title:\"Unknown\") OR NOT ((refactor* OR refactor*))) AND title:\"Unknown\")"
+  ],
+  [
+    "refactor* title:\"Unknown\"",
+    "(refactor* AND title:\"Unknown\")"
+  ],
+  [
+    "refactor* OR title:\"Unknown\"",
+    "(refactor* OR title:\"Unknown\")"
+  ],
+  [
+    "NOT refactor* title:\"Unknown\"",
+    "(NOT (refactor*) AND title:\"Unknown\")"
+  ],
+  [
+    "(title:\"Unknown\" OR refactor*) refactor*",
+    "((refactor* OR title:\"Unknown\") AND refactor*)"
+  ],
+  [
+    "title:\"Unknown\" (refactor* title:\"Unknown\" OR NOT (refactor* OR refactor*))",
+    "(((refactor* AND title:\"Unknown\") OR NOT ((refactor* OR refactor*))) AND title:\"Unknown\")"
   ],
   [
     "refactor* kind:*",

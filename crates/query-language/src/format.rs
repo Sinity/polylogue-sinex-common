@@ -36,8 +36,10 @@ fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
 /// Puts `query` in its canonical order, the one its formatted text parses
 /// to, without printing it: the operands of every AND and OR in the order
 /// of their text, a repeated operand once (under AND only when it bears no
-/// order relation), a lone OR operand twice, as `(a OR a)` reads, and the
-/// values of every set in the order of their text, each once. Formatting
+/// order relation), a lone OR operand twice, as `(a OR a)` reads, the
+/// values of every set in the order of their text, each once, and every
+/// value quoted as the text writes it (all but a bare literal inside an
+/// expression; a compared value is always quoted). Formatting
 /// prints the tree in that order, so this is the one rule both follow. An
 /// AND left with one operand is then that operand, as `(a)` reads.
 pub fn canonicalize(query: &mut Query, catalog: &Catalog) -> Result<(), Error> {
@@ -112,9 +114,19 @@ impl Canonical<'_> {
                             }
                         }
                     }
-                    TransformKind::Combine { query, .. }
-                    | TransformKind::Join { query, .. }
-                    | TransformKind::Diff { query } => self.query(query)?,
+                    TransformKind::Join { query, on } => {
+                        if let JoinOn::Order {
+                            within: Some(distance),
+                            ..
+                        } = on
+                        {
+                            within(distance)?;
+                        }
+                        self.query(query)?
+                    }
+                    TransformKind::Combine { query, .. } | TransformKind::Diff { query } => {
+                        self.query(query)?
+                    }
                     TransformKind::AsOf { value, .. } => set(value)?,
                     TransformKind::Extension { arguments, .. } => {
                         self.extension_arguments(arguments)?
@@ -165,6 +177,15 @@ impl Canonical<'_> {
 
     fn expression(&self, expression: &mut Expression) {
         crate::depth::deeper(|| match expression {
+            // An expression's value is written bare only when it is an
+            // unquoted literal (a number, a duration, an amount).
+            Expression::Value {
+                value: Value::Scalar { text, quoted },
+            } => {
+                if *quoted || !crate::parse::is_literal(text) {
+                    *quoted = true;
+                }
+            }
             Expression::Value { value } => {
                 let _ = set(value);
             }
@@ -196,7 +217,11 @@ impl Canonical<'_> {
                 | ConditionKind::Rank { value, .. } => set(value)?,
                 ConditionKind::Compare { left, right, .. } => {
                     self.expression(left);
-                    self.expression(right);
+                    // A compared value is written as a value, quoted.
+                    match right {
+                        Expression::Value { value } => set(value)?,
+                        other => self.expression(other),
+                    }
                 }
                 ConditionKind::Between { left, from, to } => {
                     self.expression(left);
@@ -218,12 +243,25 @@ impl Canonical<'_> {
                     }
                 }
                 ConditionKind::Saved { arguments, .. } => self.arguments(arguments),
-                ConditionKind::Sequence { steps, .. } => {
+                ConditionKind::Sequence { steps, gaps, .. } => {
                     for step in steps {
                         self.condition(step)?;
                     }
+                    for gap in gaps {
+                        if let Gap::Within { distance } = gap {
+                            within(distance)?;
+                        }
+                    }
                 }
-                ConditionKind::Order { query, pick, .. } => {
+                ConditionKind::Order {
+                    query,
+                    pick,
+                    within: distance,
+                    ..
+                } => {
+                    if let Some(distance) = distance {
+                        within(distance)?;
+                    }
                     self.query(query)?;
                     if let MatchChoice::FirstBy { keys } = pick {
                         for key in keys {
@@ -273,9 +311,25 @@ impl Canonical<'_> {
     }
 }
 
-/// The values of a set in the order of their text, each once.
+/// A distance as the text writes it: a time is a quoted value.
+fn within(distance: &mut Distance) -> Result<(), Error> {
+    match distance {
+        Distance::Time { duration } => set(duration),
+        Distance::Steps { .. } => Ok(()),
+    }
+}
+
+/// The values of a set in the order of their text, each once, and every
+/// value quoted as the canonical text writes it.
 fn set(value: &mut Value) -> Result<(), Error> {
+    // A value is written quoted, so the canonical text reads it as quoted.
+    if let Value::Scalar { quoted, .. } = value {
+        *quoted = true;
+    }
     if let Value::Set { values } = value {
+        for inner in values.iter_mut() {
+            set(inner)?;
+        }
         let mut keyed = std::mem::take(values)
             .into_iter()
             .map(|inner| Ok((self::value(&inner)?, inner)))
