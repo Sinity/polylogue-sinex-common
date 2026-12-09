@@ -104,7 +104,7 @@ fn declarations() -> Arc<OperationDeclarations> {
         )
         .unwrap();
     builder
-        .declare_argument_access("setting", "value", Access::Write)
+        .declare_argument_access("setting", "value", Access::Write, |value| !value.is_null())
         .unwrap();
     builder.set_tool_default("read", "rows").unwrap();
     builder.finish()
@@ -193,7 +193,19 @@ fn a_call_that_needs_more_names_the_tool_that_can_run_it() {
             .starts_with("example_write ")
     );
     // The write tier runs it, as the read tier's default row.
-    assert_eq!(parse("example_write", note).unwrap().operation, "rows");
+    let written = parse("example_write", note.clone()).unwrap();
+    assert_eq!(written.operation, "rows");
+    // The request's identity is its row's home tool's, so a retry on a
+    // larger tool, or over HTTP, repeats the same request.
+    assert_eq!(parse("example_act", note.clone()).unwrap(), written);
+    let mut http = note;
+    http["operation"] = json!("rows");
+    assert_eq!(
+        declarations
+            .parse_http_call(http, &Author::UnidentifiedAgent)
+            .unwrap(),
+        written
+    );
     let send = json!({"arguments": {"steps": [{"verb": "send", "text": "t"}]}});
     assert_eq!(
         parse("example_write", send.clone()).unwrap_err().message,
@@ -255,7 +267,7 @@ fn an_argument_that_needs_more_is_offered_and_checked_by_the_tools_that_may_give
         "setting with these arguments needs example_write"
     );
     assert!(parse("example_write", write).is_ok());
-    // A null value gives nothing.
+    // A null value is left out.
     let null = json!({"operation": "setting", "arguments": {"key": "theme", "value": null}});
     assert!(parse("example_read", null).is_ok());
 }

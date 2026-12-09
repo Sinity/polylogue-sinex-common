@@ -628,9 +628,9 @@ pub(crate) struct Forms {
     pub(crate) cli_globals: Vec<ArgumentSpec>,
     pub(crate) tool_defaults: BTreeMap<String, String>,
     pub(crate) steps: BTreeMap<(String, String), crate::StepDeclarations>,
-    /// `(operation, argument)`: the access a call giving that argument needs
-    /// beyond its row's own.
-    pub(crate) argument_access: BTreeMap<(String, String), Access>,
+    /// `(operation, argument)`: the access a call needs beyond its row's own
+    /// when that argument's value passes the test.
+    pub(crate) argument_access: BTreeMap<(String, String), (Access, fn(&Value) -> bool)>,
 }
 impl Forms {
     pub(crate) fn description(&self, name: &str) -> Option<&OperationDescription> {
@@ -1159,17 +1159,19 @@ impl DeclarationsBuilder {
             .insert(tool.to_owned(), operation.to_owned());
         Ok(())
     }
-    /// A call to `operation` that gives `argument` needs `access`, more than
-    /// the row's own: a setting's value writes where reading it does not.
-    /// Tools at or above the row's own tool offer the argument and refuse a
-    /// call giving it without the access; a tool below the row's own tool but
-    /// at or above its access offers the row without the arguments it may not
-    /// give.
+    /// A call to `operation` whose `argument` passes `needs` needs `access`,
+    /// more than the row's own: a setting's value writes where reading the
+    /// setting does not. The test sees the argument's value, null when the
+    /// call leaves it out. Tools at or above the row's own tool offer the
+    /// argument and refuse such a call without the access; a tool below the
+    /// row's own tool but at or above its access offers the row without the
+    /// arguments that may need more.
     pub fn declare_argument_access(
         &mut self,
         operation: &str,
         argument: &str,
         access: Access,
+        needs: fn(&Value) -> bool,
     ) -> Result<(), Failure> {
         let description = self
             .forms
@@ -1195,7 +1197,7 @@ impl DeclarationsBuilder {
         }
         Arc::make_mut(&mut self.declarations.forms)
             .argument_access
-            .insert((operation.to_owned(), argument.to_owned()), access);
+            .insert((operation.to_owned(), argument.to_owned()), (access, needs));
         Ok(())
     }
     /// Serve a request option on every row: tools offer it, and dispatch

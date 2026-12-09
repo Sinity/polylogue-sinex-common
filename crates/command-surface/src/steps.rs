@@ -301,7 +301,7 @@ impl OperationDeclarations {
 
     /// The access a call needs beyond its row's own: the highest of its
     /// steps' verbs and of the arguments it gives that declare more.
-    pub fn call_access(&self, operation: &str, arguments: &Value) -> Access {
+    pub(crate) fn call_access(&self, operation: &str, arguments: &Value) -> Access {
         self.forms().call_access(operation, arguments)
     }
 
@@ -366,13 +366,10 @@ impl crate::operation::Forms {
         let given = self
             .argument_access
             .iter()
-            .filter(|((row, argument), _)| {
-                row == operation
-                    && arguments
-                        .get(argument)
-                        .is_some_and(|value| !value.is_null())
+            .filter(|((row, argument), (_, needs))| {
+                row == operation && needs(arguments.get(argument).unwrap_or(&Value::Null))
             })
-            .map(|(_, access)| *access);
+            .map(|(_, (access, _))| *access);
         self.declared_steps(operation, arguments)
             .map(StepDeclaration::access)
             .chain(given)

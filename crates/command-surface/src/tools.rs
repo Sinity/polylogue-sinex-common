@@ -303,7 +303,7 @@ impl Forms {
             || self
                 .argument_access
                 .get(&(row.spec.name.clone(), argument.to_owned()))
-                .is_none_or(|access| *access <= tool.access)
+                .is_none_or(|(access, _)| *access <= tool.access)
     }
     /// The row a call to `tool` runs when it names none: the tool's own
     /// default, else that of the highest tool below it that declares one.
@@ -539,6 +539,11 @@ impl OperationDeclarations {
     pub fn cli_command(&self, request: &RunnableRequest) -> Result<String, Failure> {
         self.forms().cli_command(request)
     }
+    /// The access `request` needs: its row's, raised by its steps' and by
+    /// the arguments it gives. None for an undeclared row.
+    pub fn request_access(&self, request: &RunnableRequest) -> Option<Access> {
+        self.forms().request_access(request)
+    }
     /// Structured MCP `tools/call` parameters for the request's declared tool.
     pub fn mcp_call(&self, request: &RunnableRequest) -> Result<Value, Failure> {
         let (name, arguments) = self
@@ -708,7 +713,15 @@ impl OperationDeclarations {
                 }
             },
         };
-        let request = self.request_from_call(call, name, operation, author)?;
+        // A call's identity is its row's home tool's, as over HTTP, so a
+        // retry on a larger tool repeats the same request.
+        let home = self
+            .forms()
+            .description(&operation)
+            .and_then(|description| description.spec.tool())
+            .map(|home| self.forms().tool_name(home))
+            .expect("an offered row belongs to a tool");
+        let request = self.request_from_call(call, &home, operation, author)?;
         if let Some(verb) = self
             .forms()
             .person_only_step(&request.operation, &request.arguments)
