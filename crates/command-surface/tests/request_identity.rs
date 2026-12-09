@@ -16,9 +16,11 @@ fn declarations(default: bool) -> DeclarationsBuilder {
         builder
             .declare_tool(ToolFamily {
                 name: tool.into(),
+                access: command_surface::Access::Read,
                 description: format!("{tool} synthetic rows"),
                 open_world: false,
                 idempotent: true,
+                destructive: true,
             })
             .unwrap();
     }
@@ -149,9 +151,11 @@ fn authors_tools_operations_have_distinct_ids() {
     builder
         .declare_tool(ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "Read values".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     builder

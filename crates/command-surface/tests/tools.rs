@@ -172,9 +172,15 @@ const ECHO_ROWS: &[(&str, &str, Access)] = &[
 fn tool(name: &str) -> ToolFamily {
     ToolFamily {
         name: name.into(),
+        access: if matches!(name, "assert" | "act") {
+            Access::Write
+        } else {
+            Access::Read
+        },
         description: format!("The {name} tool"),
         open_world: name == "act",
         idempotent: name != "act",
+        destructive: true,
     }
 }
 
@@ -280,7 +286,9 @@ fn tools_generated() {
     assert_eq!(tools[3]["annotations"]["openWorldHint"], true);
     // Hints are what each family declares, not derived.
     assert_eq!(tools[2]["annotations"]["idempotentHint"], true);
-    assert_eq!(tools[3]["annotations"]["idempotentHint"], false);
+    // Hints a writing family leaves at the protocol's default are not sent.
+    assert!(tools[3]["annotations"].get("idempotentHint").is_none());
+    assert!(tools[3]["annotations"].get("destructiveHint").is_none());
     // No tool carries an output schema; the answer's is served once.
     for tool in &tools {
         assert!(tool.get("outputSchema").is_none());
@@ -558,7 +566,7 @@ fn tools_generated_refuses_an_empty_tool() {
 }
 
 #[test]
-fn one_tool_holds_one_access_level() {
+fn a_tool_holds_no_row_above_its_access() {
     let mut table = declarations();
     let refused = table
         .declare::<Text, Text>(row("forget", "query", Access::Write), echo_render_text)
@@ -733,7 +741,9 @@ proptest! {
         let tools = ["alpha", "beta", "gamma", "delta"];
         let used: std::collections::BTreeSet<usize> = plans.iter().filter(|p| p.kind == 0).map(|p| p.tool).collect();
         for &index in &used {
-            table.declare_tool(tool(tools[index])).unwrap();
+            let mut family = tool(tools[index]);
+            family.access = if writes[index] { Access::Write } else { Access::Read };
+            table.declare_tool(family).unwrap();
         }
         for (number, plan) in plans.iter().enumerate() {
             let name = format!("row{number}");
@@ -762,7 +772,10 @@ proptest! {
             .iter()
             .map(|t| t["inputSchema"]["properties"]["operation"]["enum"].as_array().map_or(0, Vec::len))
             .sum();
-        prop_assert_eq!(reachable, plans.iter().filter(|p| p.kind == 0).count());
+        // A row is offered by its tool and by each tool of higher access.
+        let higher = |index: usize| used.iter().filter(|&&other| writes[other] && !writes[index]).count();
+        let expected: usize = plans.iter().filter(|p| p.kind == 0).map(|p| 1 + higher(p.tool)).sum();
+        prop_assert_eq!(reachable, expected);
     }
 }
 

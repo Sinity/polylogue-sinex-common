@@ -211,7 +211,11 @@ Each verb validates its own fields, types and required arguments, even when
 the request type stores steps as JSON values. An unknown or misplaced field
 is refused with the verb's signature as a hint. CLI parsing, MCP parsing,
 HTTP parsing and operation dispatch all apply these declarations before
-execution. No line splitting or product-specific access policy lives here.
+execution. Each verb declares the access a request holding it needs
+(`declare::<A>(verb, access, arguments)`); dispatch requires the highest of
+a request's verbs beside its row's own policy, and MCP tools offer verbs by
+it. `person_only(verb)` keeps a verb off every tool. No line splitting lives
+here.
 
 `StepDeclaration::signature` renders `read(view?, show?)`; `help_for` includes
 these signatures below the steps argument. Tool schemas keep only an array
@@ -226,12 +230,17 @@ a family with several operations still has to name its operation.
 
 ### MCP tools
 
-MCP tools are grouped from the operation table: one tool per **tool family**
-of rows whose arguments share a shape and whose access, and so whose read or
-write hint, is the same for every row. The product declares each family
-with the description sent to the model and whether its rows reach beyond the
-product; registration refuses a row whose family is undeclared or whose
-access differs from the family's.
+MCP tools are grouped from the operation table by **access tier**: each
+declared tool (`ToolFamily`) has an access, holds the request rows that name
+it, and also offers every row of a tool with lower access and the step
+verbs at or below its own access; tools of equal access stay separate
+families. A product with read, write and act tools declares each operation
+and verb once, and each tool follows. Registration refuses a row whose tool
+is undeclared or whose access exceeds its tool's. A call whose row and steps
+need more than the tool grants is refused (`Refused`, "<operation> with these
+arguments needs <tool>") with a hint and the same request as a ready call on
+the smallest tool that can run it; a call without an operation runs the
+tool's default, else the default of the highest tool below it.
 
 Each tool's input schema is generated small, because a harness sends the
 whole tool list in every session: `operation` is an enum of the family's
@@ -253,12 +262,12 @@ mistyped value is refused there. Tools carry no `outputSchema`: results keep
 `structuredContent`, and a product serves the answer's schema
 (`OperationTable::answer_schema`) and each family's full row schemas
 (`OperationDeclarations::family_schemas`) once, from its explain or capabilities
-answer. Hints come from the
-family: read-only for read access, destructive for permanent, and
-idempotent (a retried `request_id` is applied once) and open-world as the
-family declares; a family whose rows start a new action on every call is
-not idempotent.
-Every request row is reachable from exactly one tool; stream and local rows
+answer. Hints: read-only follows from the read tier; open-world, idempotent (a
+retried `request_id` is applied once) and destructive (a call may delete or
+overwrite) are what the family declares. Idempotent and destructive are sent
+only for a tool that writes, and only where they differ from the protocol's
+defaults for an absent hint, so a client reads the same hints either way.
+Every request row is reachable from its tool and the tools above it; stream and local rows
 stay off MCP (an MCP call answers once, and local rows run on the caller's
 machine). Completion is the protocol's `completion/complete` method, not a
 tool. Each product lists its tools on its own interfaces page.

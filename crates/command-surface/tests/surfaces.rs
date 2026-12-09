@@ -127,9 +127,15 @@ fn declarations() -> DeclarationsBuilder {
         declarations
             .declare_tool(ToolFamily {
                 name: name.into(),
+                access: if name == "write" {
+                    command_surface::Access::Write
+                } else {
+                    command_surface::Access::Read
+                },
                 description: description.into(),
                 open_world: false,
                 idempotent: true,
+                destructive: true,
             })
             .unwrap();
     }
@@ -591,9 +597,11 @@ async fn arbitrary_typed_requests_are_reachable_and_string_flags_do_not_change_m
     declarations
         .declare_tool(ToolFamily {
             name: "echo".into(),
+            access: command_surface::Access::Read,
             description: "Echo".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations

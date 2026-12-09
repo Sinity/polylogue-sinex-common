@@ -205,9 +205,11 @@ fn make_table(store: &Arc<Store>, gate: Option<Arc<Gate>>) -> OperationTable {
     declarations
         .declare_tool(ToolFamily {
             name: "write".into(),
+            access: crate::Access::Write,
             description: "Write".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations
@@ -582,9 +584,11 @@ async fn mixed_rows_authorize_the_typed_request_before_any_write() {
     declarations
         .declare_tool(crate::ToolFamily {
             name: "settings".into(),
+            access: crate::Access::Write,
             description: "settings".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations
@@ -638,9 +642,11 @@ fn extending_declarations_preserves_existing_forms_snapshots() {
     builder
         .declare_tool(ToolFamily {
             name: "read".into(),
+            access: crate::Access::Read,
             description: "Read synthetic values".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     builder

@@ -1,9 +1,10 @@
 //! MCP tools grouped from the operation table, and the text an agent reads.
 //!
-//! Each declared tool family holds the request rows that name it. Its input
-//! schema is generated small: `operation` names the row, `arguments` is the
-//! rows' fields merged into one flat object, and the request options follow.
-//! Its hints come from its rows' access, which registration keeps uniform.
+//! Each declared tool is an access tier: it offers the request rows that name
+//! it and every row of a tool with lower access, and the step verbs at or
+//! below its access. Its input schema is generated small: `operation` names
+//! the row, `arguments` is the rows' fields merged into one flat object, and
+//! the request options follow. Its hints come from its access.
 //! Tools carry no output schema; `answer_schema` serves the answer's once.
 //! Stream and local rows are not tools.
 use crate::RequestOption;
@@ -18,9 +19,9 @@ pub struct RenderedAnswer {
 }
 use crate::operation::{Forms, terminal_text};
 use crate::{
-    Access, Answer, Caller, CancellationToken, Deadline, Failure, Format, LeftOut,
-    OperationDeclarations, OperationTable, Outcome, RunnableRequest, Suggestion, TextStyle, Via,
-    bad_request,
+    Access, Answer, Caller, CancellationToken, Deadline, Failure, FailureKind, Format, LeftOut,
+    OperationDeclarations, OperationDescription, OperationTable, Outcome, RunnableRequest,
+    Suggestion, TextStyle, ToolFamily, Via, bad_request,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -97,12 +98,8 @@ struct MergedField {
 /// the row (required for several rows without a declared default); and the request options. A field two rows type differently
 /// is a choice of its types, described by the rows that use each. Each row
 /// checks its own arguments at dispatch.
-pub(crate) fn tool_input(forms: &Forms, tool: &str) -> Value {
-    let rows: Vec<_> = forms
-        .descriptions
-        .iter()
-        .filter(|d| d.spec.tool() == Some(tool))
-        .collect();
+pub(crate) fn tool_input(forms: &Forms, tool: &ToolFamily) -> Value {
+    let rows = forms.offered_rows(tool);
     let mut fields: Vec<MergedField> = vec![];
     for row in &rows {
         let definitions = row.input_schema["$defs"]
@@ -126,7 +123,7 @@ pub(crate) fn tool_input(forms: &Forms, tool: &str) -> Value {
                 .get(&(row.spec.name.clone(), name.clone()))
                 .map_or_else(
                     || shallow(property, &definitions),
-                    crate::StepDeclarations::input_schema,
+                    |steps| steps.input_schema(tool.access),
                 );
             let index = match fields.iter().position(|field| field.name == *name) {
                 Some(index) => index,
@@ -171,7 +168,7 @@ pub(crate) fn tool_input(forms: &Forms, tool: &str) -> Value {
         "operation".into(),
         json!({ "enum": rows.iter().map(|r| r.spec.name.clone()).collect::<Vec<_>>() }),
     );
-    if rows.len() > 1 && !forms.tool_defaults.contains_key(tool) {
+    if rows.len() > 1 && forms.default_operation(tool).is_none() {
         required.insert(0, json!("operation"));
     }
     properties.insert(
@@ -202,6 +199,25 @@ pub(crate) fn tool_input(forms: &Forms, tool: &str) -> Value {
     })
 }
 
+/// A tool's hints. Read-only follows from the read tier and open-world is
+/// always stated. Idempotent and destructive mean something only for a tool
+/// that writes, and are stated only where they differ from the protocol's
+/// defaults for an absent hint (not idempotent, destructive).
+fn annotations(tool: &ToolFamily) -> Value {
+    let mut hints = Map::new();
+    hints.insert("readOnlyHint".into(), (tool.access == Access::Read).into());
+    if tool.access != Access::Read {
+        if !tool.destructive {
+            hints.insert("destructiveHint".into(), false.into());
+        }
+        if tool.idempotent {
+            hints.insert("idempotentHint".into(), true.into());
+        }
+    }
+    hints.insert("openWorldHint".into(), tool.open_world.into());
+    Value::Object(hints)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ToolCall {
@@ -226,16 +242,77 @@ impl Forms {
     fn tool_name(&self, tool: &str) -> String {
         format!("{}_{tool}", self.product)
     }
-    /// The call that runs `request` on the tool its row belongs to.
-    fn tool_call(&self, request: &RunnableRequest) -> Option<(String, Value)> {
-        let description = self.description(&request.operation)?;
-        let tool = description.spec.tool()?;
-        let several = self
-            .descriptions
+    fn tool(&self, name: &str) -> Option<&ToolFamily> {
+        self.tools.iter().find(|tool| tool.name == name)
+    }
+    /// The tool an MCP call names, by its full name.
+    fn tool_called(&self, name: &str) -> Option<&ToolFamily> {
+        self.tools
             .iter()
-            .filter(|d| d.spec.tool() == Some(tool))
-            .count()
-            > 1;
+            .find(|tool| self.tool_name(&tool.name) == name)
+    }
+    /// The access a row's home tool grants; none for a row without a tool.
+    fn home_access(&self, description: &OperationDescription) -> Option<Access> {
+        description
+            .spec
+            .tool()
+            .and_then(|name| self.tool(name))
+            .map(|tool| tool.access)
+    }
+    /// The rows `tool` offers: its own and those of every tool with lower
+    /// access, in declaration order. Tools of equal access stay separate
+    /// families.
+    pub(crate) fn offered_rows(&self, tool: &ToolFamily) -> Vec<&OperationDescription> {
+        self.descriptions
+            .iter()
+            .filter(|d| {
+                d.spec.tool() == Some(tool.name.as_str())
+                    || self
+                        .home_access(d)
+                        .is_some_and(|access| access < tool.access)
+            })
+            .collect()
+    }
+    /// The row a call to `tool` runs when it names none: the tool's own
+    /// default, else that of the highest tool below it that declares one.
+    pub(crate) fn default_operation(&self, tool: &ToolFamily) -> Option<&str> {
+        if let Some(own) = self.tool_defaults.get(&tool.name) {
+            return Some(own);
+        }
+        let mut below: Vec<&ToolFamily> = self
+            .tools
+            .iter()
+            .filter(|other| other.access < tool.access)
+            .collect();
+        below.sort_by_key(|other| std::cmp::Reverse(other.access));
+        below
+            .into_iter()
+            .find_map(|other| self.tool_defaults.get(&other.name).map(String::as_str))
+    }
+    /// The access `request` needs: its row's, raised by its steps'.
+    fn request_access(&self, request: &RunnableRequest) -> Option<Access> {
+        let description = self.description(&request.operation)?;
+        let steps = self.steps_access(&request.operation, &request.arguments);
+        Some(description.spec.access.max(steps))
+    }
+    /// The smallest tool that offers `request`'s row and has the access the
+    /// request needs.
+    fn tool_for(&self, request: &RunnableRequest) -> Option<&ToolFamily> {
+        let needed = self.request_access(request)?;
+        self.tools
+            .iter()
+            .filter(|tool| tool.access >= needed)
+            .filter(|tool| {
+                self.offered_rows(tool)
+                    .iter()
+                    .any(|row| row.spec.name == request.operation)
+            })
+            .min_by_key(|tool| tool.access)
+    }
+    /// The call that runs `request` on the smallest tool that can.
+    fn tool_call(&self, request: &RunnableRequest) -> Option<(String, Value)> {
+        let tool = &self.tool_for(request)?.clone();
+        let several = self.offered_rows(tool).len() > 1;
         let mut call = Map::new();
         call.insert("arguments".into(), request.arguments.clone());
         if several {
@@ -269,7 +346,7 @@ impl Forms {
         if request.format == Format::Json {
             call.insert("format".into(), "json".into());
         }
-        Some((self.tool_name(tool), Value::Object(call)))
+        Some((self.tool_name(&tool.name), Value::Object(call)))
     }
     /// A surface-ready call; absence never falls back to a different surface.
     pub(crate) fn follow_up(&self, via: Via, request: &RunnableRequest) -> Result<String, Failure> {
@@ -441,29 +518,18 @@ impl OperationDeclarations {
     pub fn follow_up(&self, via: Via, request: &RunnableRequest) -> Result<String, Failure> {
         self.forms().follow_up(via, request)
     }
-    /// The MCP `tools/list` entries: one per declared tool that holds a row.
+    /// The MCP `tools/list` entries: one per declared tool that offers a row.
     pub fn mcp_tools(&self) -> Vec<Value> {
         self.tools()
             .iter()
-            .filter_map(|tool| {
-                let access = self
-                    .descriptions()
-                    .iter()
-                    .find(|d| d.spec.tool() == Some(tool.name.as_str()))?
-                    .spec
-                    .access;
-                let input = tool_input(self.forms(), &tool.name);
-                Some(json!({
+            .filter(|tool| !self.forms().offered_rows(tool).is_empty())
+            .map(|tool| {
+                json!({
                     "name": self.forms().tool_name(&tool.name),
                     "description": tool.description,
-                    "inputSchema": input,
-                    "annotations": {
-                        "readOnlyHint": access == Access::Read,
-                        "destructiveHint": access == Access::Permanent,
-                        "idempotentHint": tool.idempotent,
-                        "openWorldHint": tool.open_world,
-                    }
-                }))
+                    "inputSchema": tool_input(self.forms(), tool),
+                    "annotations": annotations(tool),
+                })
             })
             .collect()
     }
@@ -487,11 +553,7 @@ impl OperationTable {
             Some("tools/list") => Ok(json!({ "tools": self.mcp_tools() })),
             Some("tools/call") => {
                 let name = message["params"]["name"].as_str().unwrap_or_default();
-                match self
-                    .tools()
-                    .iter()
-                    .find(|tool| self.forms().tool_name(&tool.name) == name)
-                {
+                match self.forms().tool_called(name) {
                     Some(_) => {
                         let metadata = message["params"].get("_meta").cloned();
                         let caller = caller.for_mcp_call(metadata.as_ref());
@@ -583,14 +645,13 @@ impl OperationDeclarations {
         author: &crate::Author,
     ) -> Result<RunnableRequest, Failure> {
         let tool = self
-            .tools()
-            .iter()
-            .find(|tool| self.forms().tool_name(&tool.name) == name)
+            .forms()
+            .tool_called(name)
             .ok_or_else(|| bad_request(format!("unknown MCP tool {name}")))?;
         let rows: Vec<&str> = self
-            .descriptions()
-            .iter()
-            .filter(|description| description.spec.tool() == Some(tool.name.as_str()))
+            .forms()
+            .offered_rows(tool)
+            .into_iter()
             .map(|description| description.spec.name.as_str())
             .collect();
         let call: ToolCall =
@@ -604,17 +665,44 @@ impl OperationDeclarations {
                 )));
             }
             (None, [only]) => (*only).to_owned(),
-            (None, _) if self.forms().tool_defaults.contains_key(&tool.name) => {
-                self.forms().tool_defaults[&tool.name].clone()
-            }
-            (None, _) => {
-                return Err(bad_request(format!(
-                    "name the operation: one of {}",
-                    rows.join(", ")
-                )));
-            }
+            (None, _) => match self.forms().default_operation(tool) {
+                Some(operation) => operation.to_owned(),
+                None => {
+                    return Err(bad_request(format!(
+                        "name the operation: one of {}",
+                        rows.join(", ")
+                    )));
+                }
+            },
         };
-        self.request_from_call(call, name, operation, author)
+        let request = self.request_from_call(call, name, operation, author)?;
+        if let Some(verb) = self
+            .forms()
+            .person_only_step(&request.operation, &request.arguments)
+        {
+            return Err(Failure::new(
+                FailureKind::Refused,
+                format!("{verb} is run by a person, not through a tool"),
+            ));
+        }
+        let needed = self
+            .forms()
+            .request_access(&request)
+            .expect("parsed request names a declared row");
+        if needed > tool.access {
+            let next = self
+                .forms()
+                .tool_for(&request)
+                .map(|next| self.forms().tool_name(&next.name))
+                .unwrap_or_default();
+            return Err(Failure::new(
+                FailureKind::Refused,
+                format!("{} with these arguments needs {next}", request.operation),
+            )
+            .with_hint(format!("call {next} with the same request"))
+            .with_suggestion(Suggestion::Request(request)));
+        }
+        Ok(request)
     }
     fn request_from_call(
         &self,

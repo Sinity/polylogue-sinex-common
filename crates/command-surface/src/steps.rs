@@ -3,7 +3,7 @@
 //! and options, its JSON validation, and its help signature.
 use crate::arguments::{ArgumentScope, check_arguments, parse_arguments, schema_has_type};
 use crate::{
-    ArgumentForm, ArgumentSpec, DeclarationsBuilder, Failure, OperationDeclarations,
+    Access, ArgumentForm, ArgumentSpec, DeclarationsBuilder, Failure, OperationDeclarations,
     OperationDescription, OperationKind, OperationSpec, bad_request,
 };
 use schemars::{JsonSchema, schema_for};
@@ -11,11 +11,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// One verb's fields, typed schema and argument forms.
+/// One verb's fields, typed schema and argument forms, the access a request
+/// holding it needs, and whether an agent's tool offers it.
 #[derive(Clone)]
 pub struct StepDeclaration {
     pub(crate) description: OperationDescription,
     pub(crate) validate: fn(Value) -> Result<(), Failure>,
+    pub(crate) access: Access,
+    pub(crate) agents: bool,
 }
 
 /// The verbs accepted by one operation's steps argument.
@@ -37,6 +40,15 @@ impl StepDeclaration {
     /// The full typed schema, excluding the step's `verb` field.
     pub fn input_schema(&self) -> &Value {
         &self.description.input_schema
+    }
+    /// The access a request holding this verb needs.
+    pub fn access(&self) -> Access {
+        self.access
+    }
+    /// Whether an MCP tool offers this verb; a verb only a person runs is
+    /// offered by none.
+    pub fn offered_to_agents(&self) -> bool {
+        self.agents
     }
 }
 
@@ -76,11 +88,13 @@ impl StepDeclaration {
 }
 
 impl StepDeclarations {
-    /// Declare one verb's typed fields. Positional fields each take one word;
-    /// flags use hyphens on the CLI and field names use underscores in JSON.
+    /// Declare one verb's typed fields and the access a request holding it
+    /// needs. Positional fields each take one word; flags use hyphens on the
+    /// CLI and field names use underscores in JSON.
     pub fn declare<A: DeserializeOwned + JsonSchema>(
         &mut self,
         verb: impl Into<String>,
+        access: Access,
         arguments: Vec<ArgumentSpec>,
     ) -> Result<(), Failure> {
         let verb = verb.into();
@@ -128,7 +142,21 @@ impl StepDeclarations {
                     .map(|_| ())
                     .map_err(|error| bad_request(error.to_string()))
             },
+            access,
+            agents: true,
         });
+        Ok(())
+    }
+
+    /// Mark a declared verb as one only a person runs: no MCP tool offers
+    /// it, and a tool call holding it is refused.
+    pub fn person_only(&mut self, verb: &str) -> Result<(), Failure> {
+        let entry = self
+            .verbs
+            .iter_mut()
+            .find(|entry| entry.verb() == verb)
+            .ok_or_else(|| bad_request(format!("unknown step {verb:?}")))?;
+        entry.agents = false;
         Ok(())
     }
 
@@ -193,9 +221,16 @@ impl StepDeclarations {
         })
     }
 
-    /// Small tool-list schema: verbs are closed; each verb validates its fields.
-    pub fn input_schema(&self) -> Value {
-        json!({"type": "array", "items": {"type": "object", "properties": {"verb": {"enum": self.verbs.iter().map(StepDeclaration::verb).collect::<Vec<_>>() }}, "required": ["verb"]}})
+    /// Small tool-list schema for a tool of `access`: the verbs offered to
+    /// agents at or below it are closed; each verb validates its fields.
+    pub fn input_schema(&self, access: Access) -> Value {
+        let verbs: Vec<&str> = self
+            .verbs
+            .iter()
+            .filter(|entry| entry.agents && entry.access <= access)
+            .map(StepDeclaration::verb)
+            .collect();
+        json!({"type": "array", "items": {"type": "object", "properties": {"verb": {"enum": verbs }}, "required": ["verb"]}})
     }
 }
 
@@ -264,6 +299,11 @@ impl OperationDeclarations {
             .get(&(operation.to_owned(), argument.to_owned()))
     }
 
+    /// The access the steps of a request need: the highest of their verbs'.
+    pub fn steps_access(&self, operation: &str, arguments: &Value) -> Access {
+        self.forms().steps_access(operation, arguments)
+    }
+
     pub(crate) fn validate_steps(&self, operation: &str, arguments: &Value) -> Result<(), Failure> {
         for ((row, argument), steps) in &self.forms().steps {
             if row != operation {
@@ -296,5 +336,46 @@ impl OperationDeclarations {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::operation::Forms {
+    /// The declared steps of `operation` in `arguments`. Unknown verbs are
+    /// skipped; validation refuses them.
+    fn declared_steps<'a>(
+        &'a self,
+        operation: &'a str,
+        arguments: &'a Value,
+    ) -> impl Iterator<Item = &'a StepDeclaration> + 'a {
+        self.steps
+            .iter()
+            .filter(move |((row, _), _)| row == operation)
+            .flat_map(move |((_, argument), steps)| {
+                arguments
+                    .get(argument)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|step| step.get("verb").and_then(Value::as_str))
+                    .filter_map(|verb| steps.verbs.iter().find(|entry| entry.verb() == verb))
+            })
+    }
+
+    pub(crate) fn steps_access(&self, operation: &str, arguments: &Value) -> Access {
+        self.declared_steps(operation, arguments)
+            .map(StepDeclaration::access)
+            .max()
+            .unwrap_or(Access::Read)
+    }
+
+    /// The first step of a request that no agent's tool offers.
+    pub(crate) fn person_only_step<'a>(
+        &'a self,
+        operation: &'a str,
+        arguments: &'a Value,
+    ) -> Option<&'a str> {
+        self.declared_steps(operation, arguments)
+            .find(|entry| !entry.agents)
+            .map(StepDeclaration::verb)
     }
 }

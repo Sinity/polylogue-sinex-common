@@ -25,9 +25,11 @@ fn builder(form: ArgumentForm) -> DeclarationsBuilder {
     declarations
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Read values".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations

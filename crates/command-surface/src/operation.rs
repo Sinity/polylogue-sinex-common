@@ -227,13 +227,17 @@ impl OperationSpec {
     }
 }
 
-/// One MCP tool: a family of request rows whose arguments share a shape and
-/// whose access is the same.
+/// One MCP tool: an access tier. It holds its own request rows, offers
+/// every row of a tool with lower access as well, and offers the step verbs
+/// at or below its access; a call that needs more is refused with the tool
+/// that can run it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ToolFamily {
     /// `query`; the tool is `<product>_query`.
     pub name: String,
+    /// The most a call to this tool may do. Its own rows need no more.
+    pub access: Access,
     /// Sent to the model verbatim.
     pub description: String,
     /// Its rows reach beyond the product (another session, a web chat).
@@ -242,6 +246,9 @@ pub struct ToolFamily {
     /// A retried call with the same `request_id` is applied once. A family
     /// whose rows start a new action on every call says no.
     pub idempotent: bool,
+    /// A call may delete or overwrite what is there. Additive acts, even
+    /// ones that cannot be taken back, are not destructive.
+    pub destructive: bool,
 }
 
 /// One request row. Its response type supplies every surface, including
@@ -1339,28 +1346,22 @@ impl DeclarationsBuilder {
             }
         }
         if let OperationKind::Request { tool: Some(tool) } = &spec.kind {
-            if !self
+            let Some(family) = self
                 .declarations
                 .forms
                 .tools
                 .iter()
-                .any(|t| &t.name == tool)
-            {
+                .find(|t| &t.name == tool)
+            else {
                 return Err(bad_request(format!(
                     "operation {} names undeclared tool {tool}",
                     spec.name
                 )));
-            }
-            if let Some(other) = self
-                .forms
-                .descriptions
-                .iter()
-                .find(|d| d.spec.tool() == Some(tool) && d.spec.access != spec.access)
-            {
+            };
+            if spec.access > family.access {
                 return Err(bad_request(format!(
-                    "tool {tool} would hold {} with {} access and {} with {}",
-                    other.spec.name,
-                    other.spec.access.name(),
+                    "tool {tool} has {} access and cannot hold {}, which needs {}",
+                    family.access.name(),
                     spec.name,
                     spec.access.name()
                 )));
@@ -1714,7 +1715,7 @@ impl OperationTable {
             RequestArguments::Wire(&request.arguments),
             RequestArguments::Decoded,
         );
-        let PreparedAnswer { policy, run } = match operation.prepare_answer(
+        let prepared = match operation.prepare_answer(
             arguments,
             description.spec.access,
             self.deadlines.get(description.spec.latency),
@@ -1723,6 +1724,10 @@ impl OperationTable {
             Ok(prepared) => prepared,
             Err(failure) => return Answer::error(failure),
         };
+        let PreparedAnswer { mut policy, run } = prepared;
+        policy.access = policy
+            .access
+            .max(self.steps_access(&request.operation, &request.arguments));
         if policy.access > caller.access() {
             return Answer::error(access_failure(&description.spec, policy.access));
         }
@@ -1764,7 +1769,7 @@ impl OperationTable {
                 request.operation
             ))
         };
-        let (policy, transfer) = match row {
+        let (mut policy, transfer) = match row {
             Row::Stream(_) => (
                 Policy {
                     access: description.spec.access,
@@ -1787,6 +1792,9 @@ impl OperationTable {
             }
             Row::Local => return Err(no_event_delivery()),
         };
+        policy.access = policy
+            .access
+            .max(self.steps_access(&request.operation, &request.arguments));
         if policy.access > caller.access() {
             return Err(access_failure(&description.spec, policy.access));
         }

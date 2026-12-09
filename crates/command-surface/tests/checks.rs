@@ -6,72 +6,70 @@ use command_surface::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// `tools-generated`: `tools/list` is the grouping of the table. Every
-/// request row naming a tool is reachable from exactly that tool; request
-/// rows without MCP exposure, streams and local rows are absent from tools; each tool's hints hold for every row it
-/// holds; and every declared tool holds a row.
+/// `tools-generated`: `tools/list` is the grouping of the table by access
+/// tier. Every request row naming a tool is offered by exactly that tool and
+/// every tool of higher access; request rows without MCP exposure, streams
+/// and local rows are absent from tools; each tool is read-only exactly when
+/// its tier is read; and every declared tool holds a row of its own.
 pub fn tools_generated(table: &OperationDeclarations) -> Result<(), String> {
-    let tools = table.mcp_tools();
+    let full = |tool: &str| format!("{}_{tool}", table.product());
     let mut reached: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for tool in &tools {
+    for tool in table.mcp_tools() {
         let name = tool["name"]
             .as_str()
             .ok_or("a tool has no name")?
             .to_owned();
-        let input = &tool["inputSchema"];
-        let rows: Vec<String> = input["properties"]["operation"]["enum"]
-            .as_array()
-            .ok_or_else(|| format!("{name} names no operations"))?
+        let family = table
+            .tools()
             .iter()
-            .map(|row| {
-                row.as_str()
-                    .map(str::to_owned)
-                    .ok_or("a row name is not text")
-            })
-            .collect::<Result<_, _>>()?;
-        if rows.is_empty() {
-            return Err(format!("{name} holds no row"));
+            .find(|family| full(&family.name) == name)
+            .ok_or_else(|| format!("{name} is not a declared tool"))?;
+        if (tool["annotations"]["readOnlyHint"] == Value::Bool(true))
+            != (family.access == command_surface::Access::Read)
+        {
+            return Err(format!("{name}'s read-only hint does not match its tier"));
         }
+        let rows = tool["inputSchema"]["properties"]["operation"]["enum"]
+            .as_array()
+            .ok_or_else(|| format!("{name} names no operations"))?;
         for row in rows {
-            let spec = table
-                .spec_named(&row)
+            let row = row.as_str().ok_or("a row name is not text")?;
+            table
+                .spec_named(row)
                 .ok_or_else(|| format!("{name} offers {row}, which the table does not have"))?;
-            let OperationKind::Request { tool: Some(own) } = &spec.kind else {
-                return Err(format!("{name} offers {row}, which is not a request row"));
-            };
-            if name != format!("{}_{own}", table.product()) {
-                return Err(format!("{name} offers {row}, which belongs to {own}"));
-            }
-            let read_only = tool["annotations"]["readOnlyHint"] == Value::Bool(true);
-            let destructive = tool["annotations"]["destructiveHint"] == Value::Bool(true);
-            if read_only != (spec.access == command_surface::Access::Read)
-                || destructive != (spec.access == command_surface::Access::Permanent)
-            {
-                return Err(format!("{name}'s hints do not hold for {row}"));
-            }
-            reached.entry(row).or_default().push(name.clone());
+            reached
+                .entry(row.to_owned())
+                .or_default()
+                .push(name.clone());
         }
     }
     for description in table.descriptions() {
         let spec = &description.spec;
-        let tools = reached.get(&spec.name).map_or(0, Vec::len);
-        match (&spec.kind, tools) {
-            (OperationKind::Request { tool: Some(_) }, 1)
-            | (
-                OperationKind::Request { tool: None }
-                | OperationKind::Stream
-                | OperationKind::Local,
-                0,
-            ) => {}
-            (OperationKind::Request { .. }, count) => {
-                return Err(format!("{} is reachable from {count} tools", spec.name));
+        let mut expected: Vec<String> = match &spec.kind {
+            OperationKind::Request { tool: Some(home) } => {
+                let home_access = table
+                    .tools()
+                    .iter()
+                    .find(|family| &family.name == home)
+                    .ok_or_else(|| format!("{} names undeclared tool {home}", spec.name))?
+                    .access;
+                table
+                    .tools()
+                    .iter()
+                    .filter(|family| &family.name == home || family.access > home_access)
+                    .map(|family| full(&family.name))
+                    .collect()
             }
-            (_, _) => {
-                return Err(format!(
-                    "{} is not a request row, yet a tool offers it",
-                    spec.name
-                ));
-            }
+            _ => vec![],
+        };
+        let mut offered = reached.remove(&spec.name).unwrap_or_default();
+        expected.sort();
+        offered.sort();
+        if offered != expected {
+            return Err(format!(
+                "{} is offered by {offered:?}, not by {expected:?}",
+                spec.name
+            ));
         }
     }
     for declared in table.tools() {

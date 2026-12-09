@@ -318,9 +318,11 @@ fn page_and_palette_cli_derive_from_registered_request() {
     declarations
         .declare_tool(command_surface::ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "Read rows".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations

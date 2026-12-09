@@ -26,9 +26,11 @@ struct Options {
 fn tool() -> ToolFamily {
     ToolFamily {
         name: "query".into(),
+        access: command_surface::Access::Read,
         description: "Read synthetic values".into(),
         open_world: false,
         idempotent: true,
+        destructive: true,
     }
 }
 fn options() -> DeclarationsBuilder {
