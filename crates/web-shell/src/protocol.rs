@@ -111,7 +111,11 @@ impl Action {
         let cli = table
             .cli_command(request)
             .map_err(|error| error.to_string())?;
-        Self::from_operation(spec, availability, request, cli, key)
+        let mut action = Self::from_operation(spec, availability, request, cli, key)?;
+        // The request's arguments may need more than its row (a setting's
+        // value writes), which only the table knows.
+        action.write = table.request_access(request) != Some(command_surface::Access::Read);
+        Ok(action)
     }
     pub fn from_operation(
         spec: &command_surface::OperationSpec,
