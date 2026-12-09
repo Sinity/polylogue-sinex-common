@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # cargo xtask land [--dry-run] [--now] <pr-number>
 # cargo xtask land --queue [--once] [--dry-run]
+# land.sh --mark success|failure  (inside the check workflow's staging run)
 #
 # The landing script of every repository that uses devkit; `cargo xtask
 # land` runs it in the checkout's root. It reads the repository's own rules
@@ -15,18 +16,23 @@
 # staging commit on master's tip with each as a squash commit, without a
 # working tree, pushes it to its own staging branch and dispatches the check
 # workflow on exactly that commit. When the run is green and master has not
-# moved since, it posts the commit status `check` on each member's head,
-# naming the tested tree, the staging commit and the run, squash-merges the
-# members in order and compares master's tree with the staging commit's. A
-# status is attached to one head, so a new head starts without it. When the
-# run is red it splits the unchanged ready members in half, oldest half
-# first. A pull request red alone has its failed jobs run once more, and is
-# merged if they pass, or gets a failed `check` status and a comment sending
-# it back if they fail again. The queue dispatches
+# moved since, it squash-merges the members in order and compares master's
+# tree with the staging commit's. When the run is red it splits the
+# unchanged ready members in half, oldest half first. A pull request red
+# alone has its failed jobs run once more, and is merged if they pass or
+# sent back with a comment if they fail again. The queue dispatches
 # the `check` workflow (.github/workflows/check.yml) on its staging branch
 # with the input `rev`, and the workflow titles that run `Staging <rev>`.
 # --once runs one cycle; --dry-run prints
-# the batch and the staging commit without pushing or merging. The default
+# the batch and the staging commit without pushing or merging.
+#
+# --mark is the staging run's own last step. With the run's token it posts
+# the commit status `check` on each member's head, naming the merged tree,
+# the staging commit and the run: `success` on every member when the run
+# passed, `failure` only on a pull request staged alone. A status belongs to
+# one commit, so a new head starts without it. It reads the members from the
+# staging commits the queue wrote, and needs only gh and the workflow's
+# environment. The default
 # branch's protection requires its checks on each merged head, not an
 # up-to-date branch,
 # so no pull request head is rewritten.
@@ -49,7 +55,38 @@
 # and restart.
 set -euo pipefail
 
-usage() { echo "usage: cargo xtask land [--dry-run] [--now] <pr-number> | cargo xtask land --queue [--once] [--dry-run]" >&2; exit 2; }
+usage() { echo "usage: cargo xtask land [--dry-run] [--now] <pr-number> | cargo xtask land --queue [--once] [--dry-run] | land.sh --mark success|failure" >&2; exit 2; }
+
+# Marks the members of the staging commit $GITHUB_SHA with state $1.
+mark() {
+    local state=$1 commit=$GITHUB_SHA tree heads=() reply message description head
+    case $state in success|failure) ;; *) usage ;; esac
+    tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$commit" --jq .tree.sha)
+    while true; do
+        reply=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$commit" \
+            --jq '[.author.email, .parents[0].sha, .message] | @json')
+        [ "$(jq -r '.[0]' <<<"$reply")" = landing-queue@users.noreply.github.com ] || break
+        message=$(jq -r '.[2]' <<<"$reply")
+        heads+=("$(sed -n 's/^Source head: \([0-9a-f]\{40\}\)$/\1/p' <<<"$message")")
+        commit=$(jq -r '.[1]' <<<"$reply")
+    done
+    [ ${#heads[@]} -gt 0 ] || { echo "land --mark: $GITHUB_SHA is not a staging commit" >&2; exit 1; }
+    if [ "$state" = failure ] && [ ${#heads[@]} -gt 1 ]; then
+        echo "land --mark: a batch of ${#heads[@]} failed; the queue's split finds which member fails"
+        return 0
+    fi
+    local outcome=passed
+    [ "$state" = success ] || outcome=failed
+    description="full check $outcome on merged tree ${tree:0:12} (staging ${GITHUB_SHA:0:10})"
+    for head in "${heads[@]}"; do
+        gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head" -f state="$state" -f context=check \
+            -f description="$description" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >/dev/null
+        echo "check $state on ${head:0:10}: $description"
+    done
+}
+if [ "${1-}" = --mark ]; then [ $# -eq 2 ] || usage; mark "$2"; exit; fi
+
 dry_run=false queue=false once=false now=false number=
 staging_prefix=land-queue-
 for arg in "$@"; do
@@ -584,25 +621,6 @@ merge_members() {
     fi
 }
 
-# Posts the commit status `check` with state $1 on the heads of the pull
-# requests after it, naming the run and the tree the staging commit holds.
-post_check() {
-    local state=$1 n tree description
-    shift
-    tree=$(git rev-parse "$staging^{tree}")
-    case $state in
-        success) description="full check passed on merged tree ${tree:0:12} (staging ${staging:0:10})" ;;
-        *) description="full check failed on merged tree ${tree:0:12} (staging ${staging:0:10})" ;;
-    esac
-    for n in "$@"; do
-        parse_row "${row_of[$n]}"
-        gh api --method POST "repos/$owner/$name/statuses/$head" -f state="$state" -f context=check \
-            -f description="$description" \
-            -f target_url="https://github.com/$owner/$name/actions/runs/$run/attempts/$run_attempt" >/dev/null ||
-            note "posting the check status on #$n failed"
-    done
-}
-
 # Sends pull request $1 back: it passes on its own head but fails combined
 # with master. The marker names the head; a new head requeues it.
 send_back() {
@@ -684,7 +702,6 @@ land_batch() {
                 note "failed once, passed on rerun (#${included[0]}): $(paste -sd' ' <<<"${tests:-unnamed}")"
             else
                 jobs=$(failed_jobs)
-                post_check failure "${included[0]}"
                 send_back "${included[0]}" "$jobs" "$(paste -sd',' <<<"$tests" | sed 's/,/, /g')" "$base"
                 return 0
             fi
@@ -705,7 +722,6 @@ land_batch() {
             note "$default_branch moved to ${moved:0:10} while the batch was tested; testing again"
             continue
         fi
-        post_check success "${members[@]}"
         merge_members "$base" "${members[@]}"
         return 0
     done

@@ -158,11 +158,13 @@ packages the pull request changes, and if not it merges the base branch into
 the pull request's branch and waits again. `cargo xtask land --queue` is the landing
 queue: each cycle it puts the ready pull requests, oldest first, as squash
 commits on one staging commit on the default branch's tip, dispatches the
-`check` workflow on it (input `rev`, run titled `Staging <rev>`), and when
-that run is green on an unmoved default branch posts the commit status
-`check` on each member's head, naming the tested tree and the run, and merges
-the batch in order; when red it splits the batch in half. A pull request red
-alone gets a failed `check` status and a comment. The
+`check` workflow on it (input `rev`, run titled `Staging <rev>`), and merges
+the batch in order when that run is green on an unmoved default branch; when
+red it splits the batch in half. The staging run's last step, `land.sh --mark
+success|failure` at the revision the product's lock pins, posts the commit
+status `check` with the run's own token on each member's head, naming the
+merged tree and the run (a failure only on a pull request staged alone), so
+branch protection can require `check` from GitHub Actions. The
 rules (the required checks, and whether unresolved review conversations
 block a merge) come from the default branch's protection on GitHub, so the
 same script serves every repository. The script is `src/land.sh`; it needs
