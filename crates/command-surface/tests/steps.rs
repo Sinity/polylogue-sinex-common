@@ -42,6 +42,7 @@ fn verbs() -> StepDeclarations {
     steps
         .declare::<Read>(
             "read",
+            command_surface::Access::Read,
             vec![
                 ArgumentSpec::new("view", ArgumentForm::Named, "Reading view"),
                 ArgumentSpec::new("show", ArgumentForm::Repeated, "Message parts").delimiter(','),
@@ -52,6 +53,7 @@ fn verbs() -> StepDeclarations {
     steps
         .declare::<Note>(
             "note",
+            command_surface::Access::Read,
             vec![
                 ArgumentSpec::new("text", ArgumentForm::Positional, "Note text"),
                 ArgumentSpec::new("as", ArgumentForm::Named, "Note kind"),
@@ -61,6 +63,7 @@ fn verbs() -> StepDeclarations {
     steps
         .declare::<Resume>(
             "resume",
+            command_surface::Access::Read,
             vec![
                 ArgumentSpec::new("in", ArgumentForm::Named, "Harness"),
                 ArgumentSpec::new("stop_source", ArgumentForm::Flag, "Stop source"),
@@ -70,6 +73,7 @@ fn verbs() -> StepDeclarations {
     steps
         .declare::<Number>(
             "number",
+            command_surface::Access::Read,
             vec![ArgumentSpec::new(
                 "value",
                 ArgumentForm::Positional,
@@ -94,9 +98,11 @@ fn builder() -> DeclarationsBuilder {
     builder
         .declare_tool(ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "Read synthetic rows".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     builder
@@ -455,7 +461,11 @@ fn step_declarations_refuse_ambiguous_words() {
     for form in [ArgumentForm::Words, ArgumentForm::Rest] {
         assert_eq!(
             steps
-                .declare::<Note>("note", vec![ArgumentSpec::new("text", form, "text")])
+                .declare::<Note>(
+                    "note",
+                    command_surface::Access::Read,
+                    vec![ArgumentSpec::new("text", form, "text")]
+                )
                 .unwrap_err()
                 .message,
             "step positionals take one word; options belong to the step"
@@ -466,22 +476,29 @@ fn step_declarations_refuse_ambiguous_words() {
         verb: String,
     }
     assert_eq!(
-        steps.declare::<Bad>("bad", vec![]).unwrap_err().message,
+        steps
+            .declare::<Bad>("bad", command_surface::Access::Read, vec![])
+            .unwrap_err()
+            .message,
         "step fields use underscore names and reserve verb"
     );
     steps
         .declare::<Note>(
             "note",
+            command_surface::Access::Read,
             vec![ArgumentSpec::new("text", ArgumentForm::Positional, "text")],
         )
         .unwrap();
     assert_eq!(
-        steps.declare::<Note>("note", vec![]).unwrap_err().message,
+        steps
+            .declare::<Note>("note", command_surface::Access::Read, vec![])
+            .unwrap_err()
+            .message,
         "step verb \"note\" is not a free name"
     );
     assert_eq!(
         steps
-            .declare::<Note>("bad_name", vec![])
+            .declare::<Note>("bad_name", command_surface::Access::Read, vec![])
             .unwrap_err()
             .message,
         "step verb \"bad_name\" is not a free name"
@@ -695,6 +712,7 @@ fn null_limit_steps() -> StepDeclarations {
     steps
         .declare::<DeclaredNullLimit>(
             "read",
+            command_surface::Access::Read,
             vec![
                 ArgumentSpec::new("limit", ArgumentForm::Named, "A count or none"),
                 ArgumentSpec::new("cursor", ArgumentForm::Named, "The next page"),
@@ -704,6 +722,7 @@ fn null_limit_steps() -> StepDeclarations {
     steps
         .declare::<PlainNullLimit>(
             "plain",
+            command_surface::Access::Read,
             vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A count")],
         )
         .unwrap();
@@ -844,6 +863,7 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
     steps
         .declare::<Referenced>(
             "typed",
+            command_surface::Access::Read,
             vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A limit")],
         )
         .unwrap();
@@ -862,6 +882,7 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
         steps
             .declare::<Invalid>(
                 "invalid",
+                command_surface::Access::Read,
                 vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A count")]
             )
             .unwrap_err()
@@ -883,6 +904,7 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
     steps
         .declare::<FieldSpelling>(
             "field",
+            command_surface::Access::Read,
             vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A scalar")],
         )
         .unwrap();
@@ -907,6 +929,7 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
         steps
             .declare::<ConflictingLiteral>(
                 "conflicting",
+                command_surface::Access::Read,
                 vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A scalar")]
             )
             .is_err()
@@ -920,6 +943,7 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
         steps
             .declare::<InvalidWord>(
                 "invalid-word",
+                command_surface::Access::Read,
                 vec![ArgumentSpec::new("limit", ArgumentForm::Named, "A count")]
             )
             .is_err()

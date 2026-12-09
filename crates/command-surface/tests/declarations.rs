@@ -17,9 +17,11 @@ fn declarations() -> Arc<OperationDeclarations> {
     declarations
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Read synthetic text".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations
@@ -184,9 +186,11 @@ fn rejected_rows_leave_existing_schemas_cli_tools_and_renderers_unchanged() {
     builder
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Read synthetic values".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     let spec = || {

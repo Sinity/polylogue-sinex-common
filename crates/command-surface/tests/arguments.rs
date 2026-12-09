@@ -71,9 +71,11 @@ fn table() -> DeclarationsBuilder {
         table
             .declare_tool(ToolFamily {
                 name: name.into(),
+                access: command_surface::Access::Read,
                 description: format!("{name} things"),
                 open_world: false,
                 idempotent: true,
+                destructive: true,
             })
             .unwrap();
     }
@@ -247,9 +249,11 @@ fn declarations_the_request_cannot_hold_are_refused() {
         table
             .declare_tool(ToolFamily {
                 name: "read".into(),
+                access: command_surface::Access::Read,
                 description: "read".into(),
                 open_world: false,
                 idempotent: true,
+                destructive: true,
             })
             .unwrap();
         let error = table
@@ -425,9 +429,11 @@ fn request_fields_cannot_take_a_flag_of_every_row() {
     table
         .declare_tool(ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "read".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     let error = table
@@ -458,9 +464,11 @@ fn a_positional_field_may_share_a_flags_name() {
     table
         .declare_tool(ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "read".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     table

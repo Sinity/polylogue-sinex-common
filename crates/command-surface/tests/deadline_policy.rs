@@ -92,9 +92,11 @@ fn fixture(ordinary_stream: bool) -> Fixture {
     declarations
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Read values".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     let name = if ordinary_stream { "follow" } else { "read" };

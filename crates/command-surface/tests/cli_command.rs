@@ -13,9 +13,11 @@ fn table() -> std::sync::Arc<OperationDeclarations> {
     declarations
         .declare_tool(ToolFamily {
             name: "notes".into(),
+            access: command_surface::Access::Read,
             description: "Notes".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     for (name, command) in [("read", &["read"][..]), ("sink_add", &["sink", "add"][..])] {

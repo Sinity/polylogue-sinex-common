@@ -127,9 +127,11 @@ fn table_with<O: Operation<Request = Find>>(
     declarations
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Search rows".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations

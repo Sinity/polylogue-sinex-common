@@ -32,9 +32,11 @@ fn builder() -> DeclarationsBuilder {
     declarations
         .declare_tool(ToolFamily {
             name: "query".into(),
+            access: command_surface::Access::Read,
             description: "Read".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations
@@ -445,8 +447,21 @@ impl Operation for CallerAccess {
 async fn typed_access_policy_reads_authenticated_caller_before_execution() {
     let effects = Arc::new(AtomicUsize::new(0));
     let mut declarations = builder();
+    declarations
+        .declare_tool(ToolFamily {
+            name: "write".into(),
+            access: Access::Write,
+            description: "Write".into(),
+            open_world: false,
+            idempotent: true,
+            destructive: true,
+        })
+        .unwrap();
     let mut declaration = spec("context");
     declaration.access = Access::Write;
+    declaration.kind = command_surface::OperationKind::Request {
+        tool: Some("write".into()),
+    };
     declarations
         .declare::<Input, bool>(declaration, |value, _style| value.to_string())
         .unwrap();

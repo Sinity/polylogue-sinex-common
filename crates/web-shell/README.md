@@ -345,7 +345,8 @@ A replacement replaces the target element's **contents**; keep its stable ID
 on the containing element, outside the view function. Captured text enters
 maud as text, never `PreEscaped`.
 
-`Action::from_table` derives the registered operation metadata and CLI command
+`Action::from_table` derives the registered operation metadata, CLI command
+and whether the request writes (its row's access raised by its arguments')
 from the table and exact request. `Action::from_operation` accepts an already
 resolved command-surface `OperationSpec`, its
 `Availability`, and the exact `RunnableRequest`. It rejects mismatched

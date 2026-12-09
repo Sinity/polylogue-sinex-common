@@ -27,18 +27,21 @@ fn declarations() -> StepDeclarations {
     declarations
         .declare::<Note>(
             "note",
+            crate::Access::Read,
             vec![ArgumentSpec::new("text", ArgumentForm::Positional, "text")],
         )
         .unwrap();
     declarations
         .declare::<Save>(
             "save",
+            crate::Access::Read,
             vec![ArgumentSpec::new("name", ArgumentForm::Positional, "name")],
         )
         .unwrap();
     declarations
         .declare::<Read>(
             "read",
+            crate::Access::Read,
             vec![
                 ArgumentSpec::new("view", ArgumentForm::Named, "view"),
                 ArgumentSpec::new("follow", ArgumentForm::Flag, "follow"),

@@ -318,9 +318,11 @@ fn page_and_palette_cli_derive_from_registered_request() {
     declarations
         .declare_tool(command_surface::ToolFamily {
             name: "read".into(),
+            access: command_surface::Access::Read,
             description: "Read rows".into(),
             open_world: false,
             idempotent: true,
+            destructive: true,
         })
         .unwrap();
     declarations
@@ -364,4 +366,43 @@ fn url_components_keep_only_unreserved_characters() {
         web_shell::encode_url_component("a-b_c.d~e/f g?h#i%j@λ"),
         "a-b_c.d~e%2Ff%20g%3Fh%23i%25j%40%CE%BB"
     );
+}
+
+#[test]
+fn an_action_writes_when_its_arguments_need_write_access() {
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[allow(dead_code)]
+    struct Setting {
+        key: Option<String>,
+        value: Option<String>,
+    }
+    let mut declarations = command_surface::OperationDeclarations::builder(
+        "app",
+        command_surface::Deadlines::default(),
+    );
+    declarations
+        .declare_tool(command_surface::ToolFamily {
+            name: "write".into(),
+            access: Access::Write,
+            description: "Write settings".into(),
+            open_world: false,
+            idempotent: true,
+            destructive: true,
+        })
+        .unwrap();
+    let mut spec = OperationSpec::request("set", &["set"], "write", "Setting", "settings");
+    spec.http_route = Some("/api/set".into());
+    declarations
+        .declare::<Setting, serde_json::Value>(spec, |value, _style| value.to_string())
+        .unwrap();
+    declarations
+        .declare_argument_access("set", "value", Access::Write, |value| !value.is_null())
+        .unwrap();
+    let table = declarations.finish();
+    let action = |arguments| {
+        let request = Request::new("set", arguments, "r-1");
+        Action::from_table(&table, &Availability::Enabled, &request, None).unwrap()
+    };
+    assert!(!action(json!({"key":"theme"})).write);
+    assert!(action(json!({"key":"theme","value":"dark"})).write);
 }

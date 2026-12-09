@@ -17,4 +17,5 @@ mod request_identity;
 mod runtime;
 mod steps;
 mod surfaces;
+mod tiers;
 mod tools;

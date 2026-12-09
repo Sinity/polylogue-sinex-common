@@ -92,7 +92,9 @@ impl FailureKind {
             Self::Conflict => (4, Some(409)),
             Self::Io | Self::Internal => (4, Some(500)),
             Self::StoppedEarly => (5, Some(500)),
-            Self::NotRunning => (6, None),
+            // A server answers it when the part a request needs is stopped;
+            // a client that cannot reach the server reports it itself.
+            Self::NotRunning => (6, Some(503)),
             Self::Timeout => (7, Some(504)),
             Self::Cancelled => (7, None),
         }

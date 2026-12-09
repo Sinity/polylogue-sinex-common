@@ -227,13 +227,17 @@ impl OperationSpec {
     }
 }
 
-/// One MCP tool: a family of request rows whose arguments share a shape and
-/// whose access is the same.
+/// One MCP tool: an access tier. It holds its own request rows, offers
+/// every row of a tool with lower access as well, and offers the step verbs
+/// at or below its access; a call that needs more is refused with the tool
+/// that can run it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ToolFamily {
     /// `query`; the tool is `<product>_query`.
     pub name: String,
+    /// The most a call to this tool may do. Its own rows need no more.
+    pub access: Access,
     /// Sent to the model verbatim.
     pub description: String,
     /// Its rows reach beyond the product (another session, a web chat).
@@ -242,6 +246,9 @@ pub struct ToolFamily {
     /// A retried call with the same `request_id` is applied once. A family
     /// whose rows start a new action on every call says no.
     pub idempotent: bool,
+    /// A call may delete or overwrite what is there. Additive acts, even
+    /// ones that cannot be taken back, are not destructive.
+    pub destructive: bool,
 }
 
 /// One request row. Its response type supplies every surface, including
@@ -621,6 +628,17 @@ pub(crate) struct Forms {
     pub(crate) cli_globals: Vec<ArgumentSpec>,
     pub(crate) tool_defaults: BTreeMap<String, String>,
     pub(crate) steps: BTreeMap<(String, String), crate::StepDeclarations>,
+    /// `(operation, argument)`: the access a call needs beyond its row's own
+    /// when that argument's value passes the test.
+    pub(crate) argument_access: BTreeMap<(String, String), ArgumentAccess>,
+}
+
+/// The access an argument may need, and the test of its value that says
+/// when it does.
+#[derive(Clone, Copy)]
+pub(crate) struct ArgumentAccess {
+    pub(crate) access: Access,
+    pub(crate) needs: fn(&Value) -> bool,
 }
 impl Forms {
     pub(crate) fn description(&self, name: &str) -> Option<&OperationDescription> {
@@ -912,6 +930,7 @@ impl OperationDeclarations {
                     cli_globals: vec![],
                     tool_defaults: BTreeMap::new(),
                     steps: BTreeMap::new(),
+                    argument_access: BTreeMap::new(),
                 }),
                 renderers: vec![],
                 deadlines,
@@ -1148,6 +1167,50 @@ impl DeclarationsBuilder {
             .insert(tool.to_owned(), operation.to_owned());
         Ok(())
     }
+    /// A call to `operation` whose `argument` passes `needs` needs `access`,
+    /// more than the row's own: a setting's value writes where reading the
+    /// setting does not. The test sees the argument's value, null when the
+    /// call leaves it out. Tools at or above the row's own tool offer the
+    /// argument and refuse such a call without the access; a tool below the
+    /// row's own tool but at or above its access offers the row without the
+    /// arguments that may need more.
+    pub fn declare_argument_access(
+        &mut self,
+        operation: &str,
+        argument: &str,
+        access: Access,
+        needs: fn(&Value) -> bool,
+    ) -> Result<(), Failure> {
+        let description = self
+            .forms
+            .description(operation)
+            .ok_or_else(|| bad_request(format!("unknown operation {operation}")))?;
+        let spec = &description.spec;
+        if spec.tool().is_none() {
+            return Err(bad_request(format!("{operation} is not offered by a tool")));
+        }
+        if description.input_schema["properties"]
+            .get(argument)
+            .is_none()
+        {
+            return Err(bad_request(format!(
+                "{operation} has no argument {argument}"
+            )));
+        }
+        if access <= spec.access {
+            return Err(bad_request(format!(
+                "{operation} already needs {} access",
+                spec.access.name()
+            )));
+        }
+        Arc::make_mut(&mut self.declarations.forms)
+            .argument_access
+            .insert(
+                (operation.to_owned(), argument.to_owned()),
+                ArgumentAccess { access, needs },
+            );
+        Ok(())
+    }
     /// Serve a request option on every row: tools offer it, and dispatch
     /// takes it. A table serves only `request_id` and `deadline` until it
     /// names more.
@@ -1339,28 +1402,22 @@ impl DeclarationsBuilder {
             }
         }
         if let OperationKind::Request { tool: Some(tool) } = &spec.kind {
-            if !self
+            let Some(family) = self
                 .declarations
                 .forms
                 .tools
                 .iter()
-                .any(|t| &t.name == tool)
-            {
+                .find(|t| &t.name == tool)
+            else {
                 return Err(bad_request(format!(
                     "operation {} names undeclared tool {tool}",
                     spec.name
                 )));
-            }
-            if let Some(other) = self
-                .forms
-                .descriptions
-                .iter()
-                .find(|d| d.spec.tool() == Some(tool) && d.spec.access != spec.access)
-            {
+            };
+            if spec.access > family.access {
                 return Err(bad_request(format!(
-                    "tool {tool} would hold {} with {} access and {} with {}",
-                    other.spec.name,
-                    other.spec.access.name(),
+                    "tool {tool} has {} access and cannot hold {}, which needs {}",
+                    family.access.name(),
                     spec.name,
                     spec.access.name()
                 )));
@@ -1714,7 +1771,7 @@ impl OperationTable {
             RequestArguments::Wire(&request.arguments),
             RequestArguments::Decoded,
         );
-        let PreparedAnswer { policy, run } = match operation.prepare_answer(
+        let prepared = match operation.prepare_answer(
             arguments,
             description.spec.access,
             self.deadlines.get(description.spec.latency),
@@ -1723,6 +1780,10 @@ impl OperationTable {
             Ok(prepared) => prepared,
             Err(failure) => return Answer::error(failure),
         };
+        let PreparedAnswer { mut policy, run } = prepared;
+        policy.access = policy
+            .access
+            .max(self.call_access(&request.operation, &request.arguments));
         if policy.access > caller.access() {
             return Answer::error(access_failure(&description.spec, policy.access));
         }
@@ -1764,7 +1825,7 @@ impl OperationTable {
                 request.operation
             ))
         };
-        let (policy, transfer) = match row {
+        let (mut policy, transfer) = match row {
             Row::Stream(_) => (
                 Policy {
                     access: description.spec.access,
@@ -1787,6 +1848,9 @@ impl OperationTable {
             }
             Row::Local => return Err(no_event_delivery()),
         };
+        policy.access = policy
+            .access
+            .max(self.call_access(&request.operation, &request.arguments));
         if policy.access > caller.access() {
             return Err(access_failure(&description.spec, policy.access));
         }
