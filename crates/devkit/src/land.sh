@@ -225,6 +225,14 @@ check_state() {
 
 tip_of() { git ls-remote origin "refs/heads/$1" | cut -f1; }
 
+# The required contexts missing on the head that its own runs must give:
+# all of them but the one a staging run posts. A head without them is not
+# ready, however green what it carries.
+unreported() { missing_contexts | tr , '\n' | grep -vx "$staged_context" | paste -sd, || true; }
+
+# The status a green staging run posts on its members' heads (--mark).
+staged_context=check
+
 # The contexts the default branch requires that the head in `checks` does
 # not carry, comma-separated; empty when it carries them all.
 missing_contexts() {
@@ -325,7 +333,7 @@ land_one() {
         [ "$(blocking_threads)" = 0 ] || die "$threads review threads are unresolved; answer and resolve them, then run cargo xtask land again"
         tip=$(tip_of "$base_branch")
         check_state
-        if [ "$head" = "$previous" ] || [ $check = none ]; then
+        if [ "$head" = "$previous" ] || [ $check = none ] || { [ $check = passed ] && [ -n "$(unreported)" ]; }; then
             # The update has not reached the head yet, or the required check
             # has not reported: poll once a minute (every agent shares one
             # hourly API limit).
@@ -431,6 +439,7 @@ classify() {
                 entry "no check" "nothing has run on its head yet"
             fi
         elif [ $check != passed ]; then entry waiting "check queued or running on its head"
+        elif [ -n "$(unreported)" ]; then entry waiting "$(unreported) not reported on its head yet"
         elif [ "$sent_back" = "$head" ]; then
             entry "sent back" "fails combined with $default_branch; a new head or a branch update requeues it"; problems=true
         else ready+=("$number"); row_of[$number]=$line
@@ -449,6 +458,7 @@ build_staging() {
     local base=$1 n tree commit_time
     shift
     staging=$base included=() left_out=()
+    declare -gA left_out_why=()
     commit_time=$(git show -s --format=%ct "$base")
     for n in "$@"; do
         parse_row "${row_of[$n]}"
@@ -457,6 +467,11 @@ build_staging() {
             included+=("$n")
         else
             left_out+=("$n")
+            if [ ${#included[@]} -eq 0 ]; then
+                left_out_why[$n]="conflicts with $default_branch"
+            else
+                left_out_why[$n]="conflicts with an earlier pull request in the batch"
+            fi
         fi
     done
 }
@@ -697,6 +712,7 @@ refresh_members() {
         if [ "$state" = OPEN ] && [ "$base_branch" = "$default_branch" ] &&
             [ "$draft" = false ] && [[ ",$labels," != *,hold,* ]] && [ "$fork" = false ] &&
             [ "$mergeable" != CONFLICTING ] && [ "$(blocking_threads)" = 0 ] && [ "$check" = passed ] &&
+            [ -z "$(unreported)" ] &&
             [ "$sent_back" != "$head" ] && [ "$(cut -f6 <<<"${row_of[$number]}")" = "$head" ]; then
             remaining+=("$number")
         else
@@ -716,7 +732,7 @@ land_batch() {
         build_staging "$base" "${members[@]}"
         for n in "${left_out[@]}"; do
             parse_row "${row_of[$n]}"
-            note "left out #$n $title: conflicts with an earlier pull request in the batch"
+            note "left out #$n $title: ${left_out_why[$n]}"
         done
         [ ${#included[@]} -gt 0 ] || return 0
         note "batch $(printf '#%s ' "${included[@]}")as staging proposal ${staging:0:10} on $default_branch ${base:0:10}"
