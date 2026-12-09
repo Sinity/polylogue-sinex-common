@@ -8,7 +8,9 @@ use crate::{Error, ErrorKind};
 /// A round trip through this catalog must preserve the canonical query. This
 /// also refuses manually constructed trees the language cannot express.
 pub fn format_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
-    let text = render_query(query, catalog)?;
+    let mut canonical = query.clone();
+    Canonical::new(catalog, Step::Order).query(&mut canonical)?;
+    let text = render_query(&canonical, catalog)?;
     let parsed = crate::parse::parse(&text, catalog)
         .map_err(|error| invalid(format!("syntax tree cannot be rendered: {}", error.message)))?;
     use crate::depth::json;
@@ -26,8 +28,263 @@ pub fn format_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     }
     Ok(text)
 }
-pub(crate) fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
+/// The text of a canonical tree, in the tree's order.
+fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     Renderer { catalog }.query(query)
+}
+
+/// Puts `query` in its canonical order, the one its formatted text parses
+/// to, without printing it: the operands of every AND and OR in the order
+/// of their text, a repeated operand once (under AND only when it bears no
+/// order relation), a lone OR operand twice, as `(a OR a)` reads, and the
+/// values of every set in the order of their text, each once. Formatting
+/// prints the tree in that order, so this is the one rule both follow. An
+/// AND left with one operand is then that operand, as `(a)` reads.
+pub fn canonicalize(query: &mut Query, catalog: &Catalog) -> Result<(), Error> {
+    Canonical::new(catalog, Step::Order).query(query)?;
+    Canonical::new(catalog, Step::Unwrap).query(query)
+}
+
+/// The two passes of `canonicalize`. Ordering compares operands by their
+/// text with every group still parenthesized, as the formatter prints it,
+/// so groups are unwrapped only after every operand is in place.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Order,
+    Unwrap,
+}
+
+struct Canonical<'a> {
+    renderer: Renderer<'a>,
+    step: Step,
+}
+
+impl<'a> Canonical<'a> {
+    fn new(catalog: &'a Catalog, step: Step) -> Self {
+        Self {
+            renderer: Renderer { catalog },
+            step,
+        }
+    }
+}
+
+impl Canonical<'_> {
+    fn query(&self, query: &mut Query) -> Result<(), Error> {
+        crate::depth::deeper(|| {
+            match &mut query.source {
+                Source::Unit { condition, .. } | Source::Result { condition, .. } => {
+                    self.optional(condition)?
+                }
+                Source::Saved {
+                    arguments,
+                    condition,
+                    ..
+                } => {
+                    self.arguments(arguments);
+                    self.optional(condition)?;
+                }
+            }
+            for attachment in &mut query.attach {
+                for window in &mut attachment.windows {
+                    if let Window::Where(condition) = window {
+                        self.condition(condition)?;
+                    }
+                }
+            }
+            for transform in &mut query.transforms {
+                match &mut transform.kind {
+                    TransformKind::Where { condition } => self.condition(condition)?,
+                    TransformKind::Scope { condition, .. } => self.optional(condition)?,
+                    TransformKind::Sort { keys } => {
+                        for key in keys {
+                            self.expression(&mut key.expression);
+                        }
+                    }
+                    TransformKind::Group { keys } | TransformKind::Fields { columns: keys } => {
+                        for key in keys {
+                            self.expression(&mut key.expression);
+                        }
+                    }
+                    TransformKind::Aggregate { aggregates } => {
+                        for aggregate in aggregates {
+                            for argument in &mut aggregate.arguments {
+                                self.expression(argument);
+                            }
+                        }
+                    }
+                    TransformKind::Combine { query, .. }
+                    | TransformKind::Join { query, .. }
+                    | TransformKind::Diff { query } => self.query(query)?,
+                    TransformKind::AsOf { value, .. } => set(value)?,
+                    TransformKind::Extension { arguments, .. } => {
+                        self.extension_arguments(arguments)?
+                    }
+                    TransformKind::Limit { .. }
+                    | TransformKind::Offset { .. }
+                    | TransformKind::First { .. }
+                    | TransformKind::Distinct
+                    | TransformKind::Matches
+                    | TransformKind::Fill => {}
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn optional(&self, condition: &mut Option<Condition>) -> Result<(), Error> {
+        match condition {
+            Some(condition) => self.condition(condition),
+            None => Ok(()),
+        }
+    }
+
+    fn arguments(&self, arguments: &mut [Argument]) {
+        for argument in arguments {
+            let _ = set(&mut argument.value);
+        }
+    }
+
+    fn extension_arguments(&self, arguments: &mut [ExtensionArgument]) -> Result<(), Error> {
+        for argument in arguments {
+            match argument {
+                ExtensionArgument::Value(value) => set(value)?,
+                ExtensionArgument::Condition(condition) => self.condition(condition)?,
+                ExtensionArgument::Query(query) => self.query(query)?,
+                ExtensionArgument::Expression(expression) => self.expression(expression),
+                ExtensionArgument::Optional(inner) | ExtensionArgument::List(inner) => {
+                    self.extension_arguments(inner)?
+                }
+                ExtensionArgument::Name(_)
+                | ExtensionArgument::Field(_)
+                | ExtensionArgument::Unit(_)
+                | ExtensionArgument::Keyword(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn expression(&self, expression: &mut Expression) {
+        crate::depth::deeper(|| match expression {
+            Expression::Value { value } => {
+                let _ = set(value);
+            }
+            Expression::Function { arguments, .. } => {
+                for argument in arguments {
+                    self.expression(argument);
+                }
+            }
+            Expression::Arithmetic { left, right, .. } => {
+                self.expression(left);
+                self.expression(right);
+            }
+            Expression::Field { .. } => {}
+        })
+    }
+
+    fn condition(&self, condition: &mut Condition) -> Result<(), Error> {
+        crate::depth::deeper(|| {
+            match &mut condition.kind {
+                ConditionKind::And { conditions } | ConditionKind::Or { conditions } => {
+                    for part in conditions.iter_mut() {
+                        self.condition(part)?;
+                    }
+                }
+                ConditionKind::Not { condition: inner } => self.condition(inner)?,
+                ConditionKind::Match { value, .. }
+                | ConditionKind::Since { value, .. }
+                | ConditionKind::Until { value, .. }
+                | ConditionKind::Rank { value, .. } => set(value)?,
+                ConditionKind::Compare { left, right, .. } => {
+                    self.expression(left);
+                    self.expression(right);
+                }
+                ConditionKind::Between { left, from, to } => {
+                    self.expression(left);
+                    set(from)?;
+                    set(to)?;
+                }
+                ConditionKind::TimeRange { left, value } => {
+                    self.expression(left);
+                    set(value)?;
+                }
+                ConditionKind::In { left, query } => {
+                    self.expression(left);
+                    self.query(query)?;
+                }
+                ConditionKind::Exists { condition, .. }
+                | ConditionKind::Count { condition, .. } => {
+                    if let Some(inner) = condition {
+                        self.condition(inner)?;
+                    }
+                }
+                ConditionKind::Saved { arguments, .. } => self.arguments(arguments),
+                ConditionKind::Sequence { steps, .. } => {
+                    for step in steps {
+                        self.condition(step)?;
+                    }
+                }
+                ConditionKind::Order { query, pick, .. } => {
+                    self.query(query)?;
+                    if let MatchChoice::FirstBy { keys } = pick {
+                        for key in keys {
+                            self.expression(&mut key.expression);
+                        }
+                    }
+                }
+                ConditionKind::Extension { arguments, .. } => {
+                    self.extension_arguments(arguments)?
+                }
+                ConditionKind::Text { .. } | ConditionKind::Reference { .. } => {}
+            }
+            match self.step {
+                Step::Order => self.reorder(condition),
+                Step::Unwrap => {
+                    if let ConditionKind::And { conditions } = &mut condition.kind
+                        && conditions.len() == 1
+                    {
+                        *condition = conditions.pop().expect("one operand");
+                    }
+                    Ok(())
+                }
+            }
+        })
+    }
+
+    /// The operands of `condition`, already canonical, in their canonical
+    /// order.
+    fn reorder(&self, condition: &mut Condition) -> Result<(), Error> {
+        let and = matches!(condition.kind, ConditionKind::And { .. });
+        match &mut condition.kind {
+            ConditionKind::And { conditions } | ConditionKind::Or { conditions } => {
+                let mut keyed = std::mem::take(conditions)
+                    .into_iter()
+                    .map(|part| Ok((self.renderer.condition(&part)?, part)))
+                    .collect::<Result<Vec<_>, Error>>()?;
+                keyed.sort_by(|a, b| a.0.cmp(&b.0));
+                keyed.dedup_by(|a, b| a.0 == b.0 && (!and || !order_bearing(&a.1)));
+                if !and && keyed.len() == 1 {
+                    keyed.push(keyed[0].clone());
+                }
+                *conditions = keyed.into_iter().map(|(_, part)| part).collect();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The values of a set in the order of their text, each once.
+fn set(value: &mut Value) -> Result<(), Error> {
+    if let Value::Set { values } = value {
+        let mut keyed = std::mem::take(values)
+            .into_iter()
+            .map(|inner| Ok((self::value(&inner)?, inner)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        keyed.sort_by(|a, b| a.0.cmp(&b.0));
+        keyed.dedup_by(|a, b| a.0 == b.0);
+        *values = keyed.into_iter().map(|(_, inner)| inner).collect();
+    }
+    Ok(())
 }
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidQuery, message, 0)
@@ -163,27 +420,15 @@ impl Renderer<'_> {
                     } else {
                         " OR "
                     };
-                    let mut terms = conditions
+                    // The operands as `canonicalize` ordered them. OR keeps
+                    // fields below the default-binding boundary and
+                    // suppresses match exposure, so its sole repeated term
+                    // stays repeated.
+                    let terms = conditions
                         .iter()
-                        .map(|condition| Ok((self.condition(condition)?, order_bearing(condition))))
+                        .map(|condition| self.condition(condition))
                         .collect::<Result<Vec<_>, Error>>()?;
-                    terms.sort_by(|a, b| a.0.cmp(&b.0));
-                    terms.dedup_by(|a, b| {
-                        a.0 == b.0 && (!matches!(condition.kind, ConditionKind::And { .. }) || !a.1)
-                    });
-                    // OR keeps fields below the default-binding boundary and
-                    // suppresses match exposure. Binary syntax repeats its sole term.
-                    if matches!(condition.kind, ConditionKind::Or { .. }) && terms.len() == 1 {
-                        terms.push(terms[0].clone());
-                    }
-                    format!(
-                        "({})",
-                        terms
-                            .iter()
-                            .map(|(text, _)| text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(join)
-                    )
+                    format!("({})", terms.join(join))
                 }
                 ConditionKind::Not { condition } => format!("NOT ({})", self.condition(condition)?),
                 ConditionKind::Match {
@@ -686,12 +931,10 @@ fn value(value: &Value) -> Result<String, Error> {
                 if values.is_empty() {
                     return Err(invalid("a set needs at least one value"));
                 }
-                let mut values = values
+                let values = values
                     .iter()
                     .map(self::value)
                     .collect::<Result<Vec<_>, _>>()?;
-                values.sort();
-                values.dedup();
                 format!("({})", values.join("|"))
             }
             Value::Any => "*".into(),

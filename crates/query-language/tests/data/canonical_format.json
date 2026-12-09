@@ -1,0 +1,2146 @@
+[
+  [
+    "origin:demo origin:demo",
+    "(origin:\"demo\")"
+  ],
+  [
+    "origin:demo OR origin:demo",
+    "(origin:\"demo\" OR origin:\"demo\")"
+  ],
+  [
+    "NOT origin:demo origin:demo",
+    "(NOT (origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo (origin:demo origin:demo OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo tag:old",
+    "(origin:\"demo\" AND tag:\"old\")"
+  ],
+  [
+    "origin:demo OR tag:old",
+    "(origin:\"demo\" OR tag:\"old\")"
+  ],
+  [
+    "NOT origin:demo tag:old",
+    "(NOT (origin:\"demo\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR tag:\"old\") AND origin:\"demo\")"
+  ],
+  [
+    "tag:old (origin:demo tag:old OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND tag:\"old\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND tag:\"old\")"
+  ],
+  [
+    "origin:demo title:demo",
+    "(origin:\"demo\" AND title:\"demo\")"
+  ],
+  [
+    "origin:demo OR title:demo",
+    "(origin:\"demo\" OR title:\"demo\")"
+  ],
+  [
+    "NOT origin:demo title:demo",
+    "(NOT (origin:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR title:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "title:demo (origin:demo title:demo OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND title:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND title:\"demo\")"
+  ],
+  [
+    "origin:demo kind:*",
+    "(kind:* AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo OR kind:*",
+    "(kind:* OR origin:\"demo\")"
+  ],
+  [
+    "NOT origin:demo kind:*",
+    "(NOT (origin:\"demo\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR origin:demo) origin:demo",
+    "((kind:* OR origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "kind:* (origin:demo kind:* OR NOT (origin:demo OR origin:demo))",
+    "(((kind:* AND origin:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND kind:*)"
+  ],
+  [
+    "origin:demo origin:(b|a|a)",
+    "(origin:\"demo\" AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:demo OR origin:(b|a|a)",
+    "(origin:\"demo\" OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:demo origin:(b|a|a)",
+    "(NOT (origin:\"demo\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR origin:(\"a\"|\"b\")) AND origin:\"demo\")"
+  ],
+  [
+    "origin:(b|a|a) (origin:demo origin:(b|a|a) OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND origin:(\"a\"|\"b\")) OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:demo cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR origin:\"demo\")"
+  ],
+  [
+    "NOT origin:demo cost >= 2.90usd",
+    "(NOT (origin:\"demo\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR origin:demo) origin:demo",
+    "((cost >= \"2.90usd\" OR origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd (origin:demo cost >= 2.90usd OR NOT (origin:demo OR origin:demo))",
+    "(((cost >= \"2.90usd\" AND origin:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "origin:demo exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR origin:\"demo\")"
+  ],
+  [
+    "NOT origin:demo exists tool_calls(outcome:error)",
+    "(NOT (origin:\"demo\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR origin:demo) origin:demo",
+    "((exists tool_calls(outcome:\"error\") OR origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (origin:demo exists tool_calls(outcome:error) OR NOT (origin:demo OR origin:demo))",
+    "(((exists tool_calls(outcome:\"error\") AND origin:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "origin:demo count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND origin:\"demo\")"
+  ],
+  [
+    "origin:demo OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR origin:\"demo\")"
+  ],
+  [
+    "NOT origin:demo count(tool_calls where outcome:error) >= 3",
+    "(NOT (origin:\"demo\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR origin:demo) origin:demo",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR origin:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (origin:demo count(tool_calls where outcome:error) >= 3 OR NOT (origin:demo OR origin:demo))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND origin:\"demo\") OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "origin:demo refactor*",
+    "(origin:\"demo\" AND refactor*)"
+  ],
+  [
+    "origin:demo OR refactor*",
+    "(origin:\"demo\" OR refactor*)"
+  ],
+  [
+    "NOT origin:demo refactor*",
+    "(NOT (origin:\"demo\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR origin:demo) origin:demo",
+    "((origin:\"demo\" OR refactor*) AND origin:\"demo\")"
+  ],
+  [
+    "refactor* (origin:demo refactor* OR NOT (origin:demo OR origin:demo))",
+    "(((origin:\"demo\" AND refactor*) OR NOT ((origin:\"demo\" OR origin:\"demo\"))) AND refactor*)"
+  ],
+  [
+    "tag:old origin:demo",
+    "(origin:\"demo\" AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR origin:demo",
+    "(origin:\"demo\" OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old origin:demo",
+    "(NOT (tag:\"old\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR tag:old) tag:old",
+    "((origin:\"demo\" OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "origin:demo (tag:old origin:demo OR NOT (tag:old OR tag:old))",
+    "(((origin:\"demo\" AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND origin:\"demo\")"
+  ],
+  [
+    "tag:old tag:old",
+    "(tag:\"old\")"
+  ],
+  [
+    "tag:old OR tag:old",
+    "(tag:\"old\" OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old tag:old",
+    "(NOT (tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR tag:old) tag:old",
+    "((tag:\"old\" OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "tag:old (tag:old tag:old OR NOT (tag:old OR tag:old))",
+    "(((tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND tag:\"old\")"
+  ],
+  [
+    "tag:old title:demo",
+    "(tag:\"old\" AND title:\"demo\")"
+  ],
+  [
+    "tag:old OR title:demo",
+    "(tag:\"old\" OR title:\"demo\")"
+  ],
+  [
+    "NOT tag:old title:demo",
+    "(NOT (tag:\"old\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR tag:old) tag:old",
+    "((tag:\"old\" OR title:\"demo\") AND tag:\"old\")"
+  ],
+  [
+    "title:demo (tag:old title:demo OR NOT (tag:old OR tag:old))",
+    "(((tag:\"old\" AND title:\"demo\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND title:\"demo\")"
+  ],
+  [
+    "tag:old kind:*",
+    "(kind:* AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR kind:*",
+    "(kind:* OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old kind:*",
+    "(NOT (tag:\"old\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR tag:old) tag:old",
+    "((kind:* OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "kind:* (tag:old kind:* OR NOT (tag:old OR tag:old))",
+    "(((kind:* AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND kind:*)"
+  ],
+  [
+    "tag:old origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old origin:(b|a|a)",
+    "(NOT (tag:\"old\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR tag:old) tag:old",
+    "((origin:(\"a\"|\"b\") OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "origin:(b|a|a) (tag:old origin:(b|a|a) OR NOT (tag:old OR tag:old))",
+    "(((origin:(\"a\"|\"b\") AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "tag:old cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old cost >= 2.90usd",
+    "(NOT (tag:\"old\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR tag:old) tag:old",
+    "((cost >= \"2.90usd\" OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "cost >= 2.90usd (tag:old cost >= 2.90usd OR NOT (tag:old OR tag:old))",
+    "(((cost >= \"2.90usd\" AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "tag:old exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old exists tool_calls(outcome:error)",
+    "(NOT (tag:\"old\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR tag:old) tag:old",
+    "((exists tool_calls(outcome:\"error\") OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (tag:old exists tool_calls(outcome:error) OR NOT (tag:old OR tag:old))",
+    "(((exists tool_calls(outcome:\"error\") AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "tag:old count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old count(tool_calls where outcome:error) >= 3",
+    "(NOT (tag:\"old\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR tag:old) tag:old",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (tag:old count(tool_calls where outcome:error) >= 3 OR NOT (tag:old OR tag:old))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "tag:old refactor*",
+    "(refactor* AND tag:\"old\")"
+  ],
+  [
+    "tag:old OR refactor*",
+    "(refactor* OR tag:\"old\")"
+  ],
+  [
+    "NOT tag:old refactor*",
+    "(NOT (tag:\"old\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR tag:old) tag:old",
+    "((refactor* OR tag:\"old\") AND tag:\"old\")"
+  ],
+  [
+    "refactor* (tag:old refactor* OR NOT (tag:old OR tag:old))",
+    "(((refactor* AND tag:\"old\") OR NOT ((tag:\"old\" OR tag:\"old\"))) AND refactor*)"
+  ],
+  [
+    "title:demo origin:demo",
+    "(origin:\"demo\" AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR origin:demo",
+    "(origin:\"demo\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo origin:demo",
+    "(NOT (title:\"demo\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR title:demo) title:demo",
+    "((origin:\"demo\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "origin:demo (title:demo origin:demo OR NOT (title:demo OR title:demo))",
+    "(((origin:\"demo\" AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND origin:\"demo\")"
+  ],
+  [
+    "title:demo tag:old",
+    "(tag:\"old\" AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR tag:old",
+    "(tag:\"old\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo tag:old",
+    "(NOT (title:\"demo\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR title:demo) title:demo",
+    "((tag:\"old\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "tag:old (title:demo tag:old OR NOT (title:demo OR title:demo))",
+    "(((tag:\"old\" AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND tag:\"old\")"
+  ],
+  [
+    "title:demo title:demo",
+    "(title:\"demo\")"
+  ],
+  [
+    "title:demo OR title:demo",
+    "(title:\"demo\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo title:demo",
+    "(NOT (title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR title:demo) title:demo",
+    "((title:\"demo\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "title:demo (title:demo title:demo OR NOT (title:demo OR title:demo))",
+    "(((title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND title:\"demo\")"
+  ],
+  [
+    "title:demo kind:*",
+    "(kind:* AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR kind:*",
+    "(kind:* OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo kind:*",
+    "(NOT (title:\"demo\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR title:demo) title:demo",
+    "((kind:* OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "kind:* (title:demo kind:* OR NOT (title:demo OR title:demo))",
+    "(((kind:* AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND kind:*)"
+  ],
+  [
+    "title:demo origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo origin:(b|a|a)",
+    "(NOT (title:\"demo\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR title:demo) title:demo",
+    "((origin:(\"a\"|\"b\") OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "origin:(b|a|a) (title:demo origin:(b|a|a) OR NOT (title:demo OR title:demo))",
+    "(((origin:(\"a\"|\"b\") AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:demo cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo cost >= 2.90usd",
+    "(NOT (title:\"demo\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR title:demo) title:demo",
+    "((cost >= \"2.90usd\" OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd (title:demo cost >= 2.90usd OR NOT (title:demo OR title:demo))",
+    "(((cost >= \"2.90usd\" AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:demo exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo exists tool_calls(outcome:error)",
+    "(NOT (title:\"demo\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR title:demo) title:demo",
+    "((exists tool_calls(outcome:\"error\") OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (title:demo exists tool_calls(outcome:error) OR NOT (title:demo OR title:demo))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:demo count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo count(tool_calls where outcome:error) >= 3",
+    "(NOT (title:\"demo\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR title:demo) title:demo",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (title:demo count(tool_calls where outcome:error) >= 3 OR NOT (title:demo OR title:demo))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:demo refactor*",
+    "(refactor* AND title:\"demo\")"
+  ],
+  [
+    "title:demo OR refactor*",
+    "(refactor* OR title:\"demo\")"
+  ],
+  [
+    "NOT title:demo refactor*",
+    "(NOT (title:\"demo\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR title:demo) title:demo",
+    "((refactor* OR title:\"demo\") AND title:\"demo\")"
+  ],
+  [
+    "refactor* (title:demo refactor* OR NOT (title:demo OR title:demo))",
+    "(((refactor* AND title:\"demo\") OR NOT ((title:\"demo\" OR title:\"demo\"))) AND refactor*)"
+  ],
+  [
+    "kind:* origin:demo",
+    "(kind:* AND origin:\"demo\")"
+  ],
+  [
+    "kind:* OR origin:demo",
+    "(kind:* OR origin:\"demo\")"
+  ],
+  [
+    "NOT kind:* origin:demo",
+    "(NOT (kind:*) AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR kind:*) kind:*",
+    "((kind:* OR origin:\"demo\") AND kind:*)"
+  ],
+  [
+    "origin:demo (kind:* origin:demo OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND origin:\"demo\") OR NOT ((kind:* OR kind:*))) AND origin:\"demo\")"
+  ],
+  [
+    "kind:* tag:old",
+    "(kind:* AND tag:\"old\")"
+  ],
+  [
+    "kind:* OR tag:old",
+    "(kind:* OR tag:\"old\")"
+  ],
+  [
+    "NOT kind:* tag:old",
+    "(NOT (kind:*) AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR kind:*) kind:*",
+    "((kind:* OR tag:\"old\") AND kind:*)"
+  ],
+  [
+    "tag:old (kind:* tag:old OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND tag:\"old\") OR NOT ((kind:* OR kind:*))) AND tag:\"old\")"
+  ],
+  [
+    "kind:* title:demo",
+    "(kind:* AND title:\"demo\")"
+  ],
+  [
+    "kind:* OR title:demo",
+    "(kind:* OR title:\"demo\")"
+  ],
+  [
+    "NOT kind:* title:demo",
+    "(NOT (kind:*) AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR kind:*) kind:*",
+    "((kind:* OR title:\"demo\") AND kind:*)"
+  ],
+  [
+    "title:demo (kind:* title:demo OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND title:\"demo\") OR NOT ((kind:* OR kind:*))) AND title:\"demo\")"
+  ],
+  [
+    "kind:* kind:*",
+    "(kind:*)"
+  ],
+  [
+    "kind:* OR kind:*",
+    "(kind:* OR kind:*)"
+  ],
+  [
+    "NOT kind:* kind:*",
+    "(NOT (kind:*) AND kind:*)"
+  ],
+  [
+    "(kind:* OR kind:*) kind:*",
+    "((kind:* OR kind:*) AND kind:*)"
+  ],
+  [
+    "kind:* (kind:* kind:* OR NOT (kind:* OR kind:*))",
+    "(((kind:*) OR NOT ((kind:* OR kind:*))) AND kind:*)"
+  ],
+  [
+    "kind:* origin:(b|a|a)",
+    "(kind:* AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "kind:* OR origin:(b|a|a)",
+    "(kind:* OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT kind:* origin:(b|a|a)",
+    "(NOT (kind:*) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR kind:*) kind:*",
+    "((kind:* OR origin:(\"a\"|\"b\")) AND kind:*)"
+  ],
+  [
+    "origin:(b|a|a) (kind:* origin:(b|a|a) OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND origin:(\"a\"|\"b\")) OR NOT ((kind:* OR kind:*))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "kind:* cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND kind:*)"
+  ],
+  [
+    "kind:* OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR kind:*)"
+  ],
+  [
+    "NOT kind:* cost >= 2.90usd",
+    "(NOT (kind:*) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR kind:*) kind:*",
+    "((cost >= \"2.90usd\" OR kind:*) AND kind:*)"
+  ],
+  [
+    "cost >= 2.90usd (kind:* cost >= 2.90usd OR NOT (kind:* OR kind:*))",
+    "(((cost >= \"2.90usd\" AND kind:*) OR NOT ((kind:* OR kind:*))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "kind:* exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND kind:*)"
+  ],
+  [
+    "kind:* OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR kind:*)"
+  ],
+  [
+    "NOT kind:* exists tool_calls(outcome:error)",
+    "(NOT (kind:*) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR kind:*) kind:*",
+    "((exists tool_calls(outcome:\"error\") OR kind:*) AND kind:*)"
+  ],
+  [
+    "exists tool_calls(outcome:error) (kind:* exists tool_calls(outcome:error) OR NOT (kind:* OR kind:*))",
+    "(((exists tool_calls(outcome:\"error\") AND kind:*) OR NOT ((kind:* OR kind:*))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "kind:* count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND kind:*)"
+  ],
+  [
+    "kind:* OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR kind:*)"
+  ],
+  [
+    "NOT kind:* count(tool_calls where outcome:error) >= 3",
+    "(NOT (kind:*) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR kind:*) kind:*",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR kind:*) AND kind:*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (kind:* count(tool_calls where outcome:error) >= 3 OR NOT (kind:* OR kind:*))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND kind:*) OR NOT ((kind:* OR kind:*))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "kind:* refactor*",
+    "(kind:* AND refactor*)"
+  ],
+  [
+    "kind:* OR refactor*",
+    "(kind:* OR refactor*)"
+  ],
+  [
+    "NOT kind:* refactor*",
+    "(NOT (kind:*) AND refactor*)"
+  ],
+  [
+    "(refactor* OR kind:*) kind:*",
+    "((kind:* OR refactor*) AND kind:*)"
+  ],
+  [
+    "refactor* (kind:* refactor* OR NOT (kind:* OR kind:*))",
+    "(((kind:* AND refactor*) OR NOT ((kind:* OR kind:*))) AND refactor*)"
+  ],
+  [
+    "origin:(b|a|a) origin:demo",
+    "(origin:\"demo\" AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR origin:demo",
+    "(origin:\"demo\" OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) origin:demo",
+    "(NOT (origin:(\"a\"|\"b\")) AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:\"demo\" OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:demo (origin:(b|a|a) origin:demo OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:\"demo\" AND origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND origin:\"demo\")"
+  ],
+  [
+    "origin:(b|a|a) tag:old",
+    "(origin:(\"a\"|\"b\") AND tag:\"old\")"
+  ],
+  [
+    "origin:(b|a|a) OR tag:old",
+    "(origin:(\"a\"|\"b\") OR tag:\"old\")"
+  ],
+  [
+    "NOT origin:(b|a|a) tag:old",
+    "(NOT (origin:(\"a\"|\"b\")) AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR tag:\"old\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "tag:old (origin:(b|a|a) tag:old OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\") AND tag:\"old\") OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND tag:\"old\")"
+  ],
+  [
+    "origin:(b|a|a) title:demo",
+    "(origin:(\"a\"|\"b\") AND title:\"demo\")"
+  ],
+  [
+    "origin:(b|a|a) OR title:demo",
+    "(origin:(\"a\"|\"b\") OR title:\"demo\")"
+  ],
+  [
+    "NOT origin:(b|a|a) title:demo",
+    "(NOT (origin:(\"a\"|\"b\")) AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR title:\"demo\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "title:demo (origin:(b|a|a) title:demo OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\") AND title:\"demo\") OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND title:\"demo\")"
+  ],
+  [
+    "origin:(b|a|a) kind:*",
+    "(kind:* AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR kind:*",
+    "(kind:* OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) kind:*",
+    "(NOT (origin:(\"a\"|\"b\")) AND kind:*)"
+  ],
+  [
+    "(kind:* OR origin:(b|a|a)) origin:(b|a|a)",
+    "((kind:* OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "kind:* (origin:(b|a|a) kind:* OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((kind:* AND origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND kind:*)"
+  ],
+  [
+    "origin:(b|a|a) origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) origin:(b|a|a)",
+    "(NOT (origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) (origin:(b|a|a) origin:(b|a|a) OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) cost >= 2.90usd",
+    "(NOT (origin:(\"a\"|\"b\")) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR origin:(b|a|a)) origin:(b|a|a)",
+    "((cost >= \"2.90usd\" OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "cost >= 2.90usd (origin:(b|a|a) cost >= 2.90usd OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((cost >= \"2.90usd\" AND origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "origin:(b|a|a) exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) exists tool_calls(outcome:error)",
+    "(NOT (origin:(\"a\"|\"b\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR origin:(b|a|a)) origin:(b|a|a)",
+    "((exists tool_calls(outcome:\"error\") OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) (origin:(b|a|a) exists tool_calls(outcome:error) OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((exists tool_calls(outcome:\"error\") AND origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "origin:(b|a|a) count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "origin:(b|a|a) OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT origin:(b|a|a) count(tool_calls where outcome:error) >= 3",
+    "(NOT (origin:(\"a\"|\"b\")) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR origin:(b|a|a)) origin:(b|a|a)",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR origin:(\"a\"|\"b\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (origin:(b|a|a) count(tool_calls where outcome:error) >= 3 OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND origin:(\"a\"|\"b\")) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "origin:(b|a|a) refactor*",
+    "(origin:(\"a\"|\"b\") AND refactor*)"
+  ],
+  [
+    "origin:(b|a|a) OR refactor*",
+    "(origin:(\"a\"|\"b\") OR refactor*)"
+  ],
+  [
+    "NOT origin:(b|a|a) refactor*",
+    "(NOT (origin:(\"a\"|\"b\")) AND refactor*)"
+  ],
+  [
+    "(refactor* OR origin:(b|a|a)) origin:(b|a|a)",
+    "((origin:(\"a\"|\"b\") OR refactor*) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "refactor* (origin:(b|a|a) refactor* OR NOT (origin:(b|a|a) OR origin:(b|a|a)))",
+    "(((origin:(\"a\"|\"b\") AND refactor*) OR NOT ((origin:(\"a\"|\"b\") OR origin:(\"a\"|\"b\")))) AND refactor*)"
+  ],
+  [
+    "cost >= 2.90usd origin:demo",
+    "(cost >= \"2.90usd\" AND origin:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd OR origin:demo",
+    "(cost >= \"2.90usd\" OR origin:\"demo\")"
+  ],
+  [
+    "NOT cost >= 2.90usd origin:demo",
+    "(NOT (cost >= \"2.90usd\") AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR origin:\"demo\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "origin:demo (cost >= 2.90usd origin:demo OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND origin:\"demo\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND origin:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd tag:old",
+    "(cost >= \"2.90usd\" AND tag:\"old\")"
+  ],
+  [
+    "cost >= 2.90usd OR tag:old",
+    "(cost >= \"2.90usd\" OR tag:\"old\")"
+  ],
+  [
+    "NOT cost >= 2.90usd tag:old",
+    "(NOT (cost >= \"2.90usd\") AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR tag:\"old\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "tag:old (cost >= 2.90usd tag:old OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND tag:\"old\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND tag:\"old\")"
+  ],
+  [
+    "cost >= 2.90usd title:demo",
+    "(cost >= \"2.90usd\" AND title:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd OR title:demo",
+    "(cost >= \"2.90usd\" OR title:\"demo\")"
+  ],
+  [
+    "NOT cost >= 2.90usd title:demo",
+    "(NOT (cost >= \"2.90usd\") AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR title:\"demo\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "title:demo (cost >= 2.90usd title:demo OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND title:\"demo\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND title:\"demo\")"
+  ],
+  [
+    "cost >= 2.90usd kind:*",
+    "(cost >= \"2.90usd\" AND kind:*)"
+  ],
+  [
+    "cost >= 2.90usd OR kind:*",
+    "(cost >= \"2.90usd\" OR kind:*)"
+  ],
+  [
+    "NOT cost >= 2.90usd kind:*",
+    "(NOT (cost >= \"2.90usd\") AND kind:*)"
+  ],
+  [
+    "(kind:* OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR kind:*) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "kind:* (cost >= 2.90usd kind:* OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND kind:*) OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND kind:*)"
+  ],
+  [
+    "cost >= 2.90usd origin:(b|a|a)",
+    "(cost >= \"2.90usd\" AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "cost >= 2.90usd OR origin:(b|a|a)",
+    "(cost >= \"2.90usd\" OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT cost >= 2.90usd origin:(b|a|a)",
+    "(NOT (cost >= \"2.90usd\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR origin:(\"a\"|\"b\")) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "origin:(b|a|a) (cost >= 2.90usd origin:(b|a|a) OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND origin:(\"a\"|\"b\")) OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "cost >= 2.90usd cost >= 2.90usd",
+    "(cost >= \"2.90usd\")"
+  ],
+  [
+    "cost >= 2.90usd OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR cost >= \"2.90usd\")"
+  ],
+  [
+    "NOT cost >= 2.90usd cost >= 2.90usd",
+    "(NOT (cost >= \"2.90usd\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR cost >= \"2.90usd\") AND cost >= \"2.90usd\")"
+  ],
+  [
+    "cost >= 2.90usd (cost >= 2.90usd cost >= 2.90usd OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\") OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "cost >= 2.90usd exists tool_calls(outcome:error)",
+    "(cost >= \"2.90usd\" AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "cost >= 2.90usd OR exists tool_calls(outcome:error)",
+    "(cost >= \"2.90usd\" OR exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "NOT cost >= 2.90usd exists tool_calls(outcome:error)",
+    "(NOT (cost >= \"2.90usd\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR exists tool_calls(outcome:\"error\")) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) (cost >= 2.90usd exists tool_calls(outcome:error) OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND exists tool_calls(outcome:\"error\")) OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "cost >= 2.90usd count(tool_calls where outcome:error) >= 3",
+    "(cost >= \"2.90usd\" AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "cost >= 2.90usd OR count(tool_calls where outcome:error) >= 3",
+    "(cost >= \"2.90usd\" OR count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "NOT cost >= 2.90usd count(tool_calls where outcome:error) >= 3",
+    "(NOT (cost >= \"2.90usd\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR count(tool_calls where outcome:\"error\") >= 3) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (cost >= 2.90usd count(tool_calls where outcome:error) >= 3 OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND count(tool_calls where outcome:\"error\") >= 3) OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "cost >= 2.90usd refactor*",
+    "(cost >= \"2.90usd\" AND refactor*)"
+  ],
+  [
+    "cost >= 2.90usd OR refactor*",
+    "(cost >= \"2.90usd\" OR refactor*)"
+  ],
+  [
+    "NOT cost >= 2.90usd refactor*",
+    "(NOT (cost >= \"2.90usd\") AND refactor*)"
+  ],
+  [
+    "(refactor* OR cost >= 2.90usd) cost >= 2.90usd",
+    "((cost >= \"2.90usd\" OR refactor*) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "refactor* (cost >= 2.90usd refactor* OR NOT (cost >= 2.90usd OR cost >= 2.90usd))",
+    "(((cost >= \"2.90usd\" AND refactor*) OR NOT ((cost >= \"2.90usd\" OR cost >= \"2.90usd\"))) AND refactor*)"
+  ],
+  [
+    "exists tool_calls(outcome:error) origin:demo",
+    "(exists tool_calls(outcome:\"error\") AND origin:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR origin:demo",
+    "(exists tool_calls(outcome:\"error\") OR origin:\"demo\")"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) origin:demo",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR origin:\"demo\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "origin:demo (exists tool_calls(outcome:error) origin:demo OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND origin:\"demo\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND origin:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) tag:old",
+    "(exists tool_calls(outcome:\"error\") AND tag:\"old\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR tag:old",
+    "(exists tool_calls(outcome:\"error\") OR tag:\"old\")"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) tag:old",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR tag:\"old\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "tag:old (exists tool_calls(outcome:error) tag:old OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND tag:\"old\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND tag:\"old\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) title:demo",
+    "(exists tool_calls(outcome:\"error\") AND title:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR title:demo",
+    "(exists tool_calls(outcome:\"error\") OR title:\"demo\")"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) title:demo",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR title:\"demo\") AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "title:demo (exists tool_calls(outcome:error) title:demo OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND title:\"demo\") OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND title:\"demo\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) kind:*",
+    "(exists tool_calls(outcome:\"error\") AND kind:*)"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR kind:*",
+    "(exists tool_calls(outcome:\"error\") OR kind:*)"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) kind:*",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND kind:*)"
+  ],
+  [
+    "(kind:* OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR kind:*) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "kind:* (exists tool_calls(outcome:error) kind:* OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND kind:*) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND kind:*)"
+  ],
+  [
+    "exists tool_calls(outcome:error) origin:(b|a|a)",
+    "(exists tool_calls(outcome:\"error\") AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR origin:(b|a|a)",
+    "(exists tool_calls(outcome:\"error\") OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) origin:(b|a|a)",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR origin:(\"a\"|\"b\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "origin:(b|a|a) (exists tool_calls(outcome:error) origin:(b|a|a) OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND origin:(\"a\"|\"b\")) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) cost >= 2.90usd",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((cost >= \"2.90usd\" OR exists tool_calls(outcome:\"error\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "cost >= 2.90usd (exists tool_calls(outcome:error) cost >= 2.90usd OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((cost >= \"2.90usd\" AND exists tool_calls(outcome:\"error\")) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "exists tool_calls(outcome:error) exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) exists tool_calls(outcome:error)",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) (exists tool_calls(outcome:error) exists tool_calls(outcome:error) OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\")) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) count(tool_calls where outcome:error) >= 3",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR exists tool_calls(outcome:\"error\")) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (exists tool_calls(outcome:error) count(tool_calls where outcome:error) >= 3 OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND exists tool_calls(outcome:\"error\")) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "exists tool_calls(outcome:error) refactor*",
+    "(exists tool_calls(outcome:\"error\") AND refactor*)"
+  ],
+  [
+    "exists tool_calls(outcome:error) OR refactor*",
+    "(exists tool_calls(outcome:\"error\") OR refactor*)"
+  ],
+  [
+    "NOT exists tool_calls(outcome:error) refactor*",
+    "(NOT (exists tool_calls(outcome:\"error\")) AND refactor*)"
+  ],
+  [
+    "(refactor* OR exists tool_calls(outcome:error)) exists tool_calls(outcome:error)",
+    "((exists tool_calls(outcome:\"error\") OR refactor*) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "refactor* (exists tool_calls(outcome:error) refactor* OR NOT (exists tool_calls(outcome:error) OR exists tool_calls(outcome:error)))",
+    "(((exists tool_calls(outcome:\"error\") AND refactor*) OR NOT ((exists tool_calls(outcome:\"error\") OR exists tool_calls(outcome:\"error\")))) AND refactor*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 origin:demo",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND origin:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR origin:demo",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR origin:\"demo\")"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 origin:demo",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR origin:\"demo\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "origin:demo (count(tool_calls where outcome:error) >= 3 origin:demo OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND origin:\"demo\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND origin:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 tag:old",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND tag:\"old\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR tag:old",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR tag:\"old\")"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 tag:old",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR tag:\"old\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "tag:old (count(tool_calls where outcome:error) >= 3 tag:old OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND tag:\"old\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND tag:\"old\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 title:demo",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND title:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR title:demo",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR title:\"demo\")"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 title:demo",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR title:\"demo\") AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "title:demo (count(tool_calls where outcome:error) >= 3 title:demo OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND title:\"demo\") OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND title:\"demo\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 kind:*",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND kind:*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR kind:*",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR kind:*)"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 kind:*",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND kind:*)"
+  ],
+  [
+    "(kind:* OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR kind:*) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "kind:* (count(tool_calls where outcome:error) >= 3 kind:* OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND kind:*) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND kind:*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 origin:(b|a|a)",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR origin:(b|a|a)",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 origin:(b|a|a)",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR origin:(\"a\"|\"b\")) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "origin:(b|a|a) (count(tool_calls where outcome:error) >= 3 origin:(b|a|a) OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND origin:(\"a\"|\"b\")) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 cost >= 2.90usd",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((cost >= \"2.90usd\" OR count(tool_calls where outcome:\"error\") >= 3) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "cost >= 2.90usd (count(tool_calls where outcome:error) >= 3 cost >= 2.90usd OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((cost >= \"2.90usd\" AND count(tool_calls where outcome:\"error\") >= 3) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 exists tool_calls(outcome:error)",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR exists tool_calls(outcome:error)",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 exists tool_calls(outcome:error)",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR exists tool_calls(outcome:\"error\")) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "exists tool_calls(outcome:error) (count(tool_calls where outcome:error) >= 3 exists tool_calls(outcome:error) OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND exists tool_calls(outcome:\"error\")) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND exists tool_calls(outcome:\"error\"))"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 count(tool_calls where outcome:error) >= 3",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (count(tool_calls where outcome:error) >= 3 count(tool_calls where outcome:error) >= 3 OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 refactor*",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND refactor*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 OR refactor*",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR refactor*)"
+  ],
+  [
+    "NOT count(tool_calls where outcome:error) >= 3 refactor*",
+    "(NOT (count(tool_calls where outcome:\"error\") >= 3) AND refactor*)"
+  ],
+  [
+    "(refactor* OR count(tool_calls where outcome:error) >= 3) count(tool_calls where outcome:error) >= 3",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR refactor*) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "refactor* (count(tool_calls where outcome:error) >= 3 refactor* OR NOT (count(tool_calls where outcome:error) >= 3 OR count(tool_calls where outcome:error) >= 3))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND refactor*) OR NOT ((count(tool_calls where outcome:\"error\") >= 3 OR count(tool_calls where outcome:\"error\") >= 3))) AND refactor*)"
+  ],
+  [
+    "refactor* origin:demo",
+    "(origin:\"demo\" AND refactor*)"
+  ],
+  [
+    "refactor* OR origin:demo",
+    "(origin:\"demo\" OR refactor*)"
+  ],
+  [
+    "NOT refactor* origin:demo",
+    "(NOT (refactor*) AND origin:\"demo\")"
+  ],
+  [
+    "(origin:demo OR refactor*) refactor*",
+    "((origin:\"demo\" OR refactor*) AND refactor*)"
+  ],
+  [
+    "origin:demo (refactor* origin:demo OR NOT (refactor* OR refactor*))",
+    "(((origin:\"demo\" AND refactor*) OR NOT ((refactor* OR refactor*))) AND origin:\"demo\")"
+  ],
+  [
+    "refactor* tag:old",
+    "(refactor* AND tag:\"old\")"
+  ],
+  [
+    "refactor* OR tag:old",
+    "(refactor* OR tag:\"old\")"
+  ],
+  [
+    "NOT refactor* tag:old",
+    "(NOT (refactor*) AND tag:\"old\")"
+  ],
+  [
+    "(tag:old OR refactor*) refactor*",
+    "((refactor* OR tag:\"old\") AND refactor*)"
+  ],
+  [
+    "tag:old (refactor* tag:old OR NOT (refactor* OR refactor*))",
+    "(((refactor* AND tag:\"old\") OR NOT ((refactor* OR refactor*))) AND tag:\"old\")"
+  ],
+  [
+    "refactor* title:demo",
+    "(refactor* AND title:\"demo\")"
+  ],
+  [
+    "refactor* OR title:demo",
+    "(refactor* OR title:\"demo\")"
+  ],
+  [
+    "NOT refactor* title:demo",
+    "(NOT (refactor*) AND title:\"demo\")"
+  ],
+  [
+    "(title:demo OR refactor*) refactor*",
+    "((refactor* OR title:\"demo\") AND refactor*)"
+  ],
+  [
+    "title:demo (refactor* title:demo OR NOT (refactor* OR refactor*))",
+    "(((refactor* AND title:\"demo\") OR NOT ((refactor* OR refactor*))) AND title:\"demo\")"
+  ],
+  [
+    "refactor* kind:*",
+    "(kind:* AND refactor*)"
+  ],
+  [
+    "refactor* OR kind:*",
+    "(kind:* OR refactor*)"
+  ],
+  [
+    "NOT refactor* kind:*",
+    "(NOT (refactor*) AND kind:*)"
+  ],
+  [
+    "(kind:* OR refactor*) refactor*",
+    "((kind:* OR refactor*) AND refactor*)"
+  ],
+  [
+    "kind:* (refactor* kind:* OR NOT (refactor* OR refactor*))",
+    "(((kind:* AND refactor*) OR NOT ((refactor* OR refactor*))) AND kind:*)"
+  ],
+  [
+    "refactor* origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") AND refactor*)"
+  ],
+  [
+    "refactor* OR origin:(b|a|a)",
+    "(origin:(\"a\"|\"b\") OR refactor*)"
+  ],
+  [
+    "NOT refactor* origin:(b|a|a)",
+    "(NOT (refactor*) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "(origin:(b|a|a) OR refactor*) refactor*",
+    "((origin:(\"a\"|\"b\") OR refactor*) AND refactor*)"
+  ],
+  [
+    "origin:(b|a|a) (refactor* origin:(b|a|a) OR NOT (refactor* OR refactor*))",
+    "(((origin:(\"a\"|\"b\") AND refactor*) OR NOT ((refactor* OR refactor*))) AND origin:(\"a\"|\"b\"))"
+  ],
+  [
+    "refactor* cost >= 2.90usd",
+    "(cost >= \"2.90usd\" AND refactor*)"
+  ],
+  [
+    "refactor* OR cost >= 2.90usd",
+    "(cost >= \"2.90usd\" OR refactor*)"
+  ],
+  [
+    "NOT refactor* cost >= 2.90usd",
+    "(NOT (refactor*) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "(cost >= 2.90usd OR refactor*) refactor*",
+    "((cost >= \"2.90usd\" OR refactor*) AND refactor*)"
+  ],
+  [
+    "cost >= 2.90usd (refactor* cost >= 2.90usd OR NOT (refactor* OR refactor*))",
+    "(((cost >= \"2.90usd\" AND refactor*) OR NOT ((refactor* OR refactor*))) AND cost >= \"2.90usd\")"
+  ],
+  [
+    "refactor* OR exists tool_calls(outcome:error)",
+    "(exists tool_calls(outcome:\"error\") OR refactor*)"
+  ],
+  [
+    "(exists tool_calls(outcome:error) OR refactor*) refactor*",
+    "((exists tool_calls(outcome:\"error\") OR refactor*) AND refactor*)"
+  ],
+  [
+    "refactor* count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 AND refactor*)"
+  ],
+  [
+    "refactor* OR count(tool_calls where outcome:error) >= 3",
+    "(count(tool_calls where outcome:\"error\") >= 3 OR refactor*)"
+  ],
+  [
+    "NOT refactor* count(tool_calls where outcome:error) >= 3",
+    "(NOT (refactor*) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "(count(tool_calls where outcome:error) >= 3 OR refactor*) refactor*",
+    "((count(tool_calls where outcome:\"error\") >= 3 OR refactor*) AND refactor*)"
+  ],
+  [
+    "count(tool_calls where outcome:error) >= 3 (refactor* count(tool_calls where outcome:error) >= 3 OR NOT (refactor* OR refactor*))",
+    "(((count(tool_calls where outcome:\"error\") >= 3 AND refactor*) OR NOT ((refactor* OR refactor*))) AND count(tool_calls where outcome:\"error\") >= 3)"
+  ],
+  [
+    "refactor* refactor*",
+    "(refactor*)"
+  ],
+  [
+    "refactor* OR refactor*",
+    "(refactor* OR refactor*)"
+  ],
+  [
+    "NOT refactor* refactor*",
+    "(NOT (refactor*) AND refactor*)"
+  ],
+  [
+    "(refactor* OR refactor*) refactor*",
+    "((refactor* OR refactor*) AND refactor*)"
+  ],
+  [
+    "refactor* (refactor* refactor* OR NOT (refactor* OR refactor*))",
+    "(((refactor*) OR NOT ((refactor* OR refactor*))) AND refactor*)"
+  ],
+  [
+    "tool_calls where outcome:(error|ok|error) | where tool:(Edit|Bash)",
+    "tool_calls where outcome:(\"error\"|\"ok\") | where tool:(\"Bash\"|\"Edit\")"
+  ],
+  [
+    "sessions | union (title:b origin:a) | except (origin:c OR origin:b)",
+    "sessions | union ((origin:\"a\" AND title:\"b\")) | except ((origin:\"b\" OR origin:\"c\"))"
+  ],
+  [
+    "messages where role:user | join near (tool_calls where tool:b tool:a) within 2 steps",
+    "messages where role:\"user\" | join near (tool_calls where (tool:\"a\" AND tool:\"b\")) within 2 steps"
+  ],
+  [
+    "id in (messages where role:(user|assistant) role:user | group by session)",
+    "id in (messages where (role:\"user\" AND role:(\"assistant\"|\"user\")) | group by session)"
+  ],
+  [
+    "seq(tool:Edit tool:Bash -> [next] outcome:error) | matches",
+    "seq((tool:\"Bash\" AND tool:\"Edit\") -> [next] outcome:\"error\") | matches"
+  ],
+  [
+    "origin:demo with messages(id,role)[role:assistant origin:x,last:2]",
+    "origin:\"demo\" with messages(id, role)[(origin:\"x\" AND role:\"assistant\"), last:2]"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) event_type:(command.imported|command.executed|command.imported)",
+    "(event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)",
+    "(event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT event_type:(command.imported|command.executed|command.imported) event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (event_type:(\"command.executed\"|\"command.imported\")) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "(event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)) event_type:(command.imported|command.executed|command.imported)",
+    "((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) (event_type:(command.imported|command.executed|command.imported) event_type:(command.imported|command.executed|command.imported) OR NOT (event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)))",
+    "(((event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")))) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) NOT material:known",
+    "(NOT (material:known) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) OR NOT material:known",
+    "(NOT (material:known) OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT event_type:(command.imported|command.executed|command.imported) NOT material:known",
+    "(NOT (event_type:(\"command.executed\"|\"command.imported\")) AND NOT (material:known))"
+  ],
+  [
+    "(NOT material:known OR event_type:(command.imported|command.executed|command.imported)) event_type:(command.imported|command.executed|command.imported)",
+    "((NOT (material:known) OR event_type:(\"command.executed\"|\"command.imported\")) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT material:known (event_type:(command.imported|command.executed|command.imported) NOT material:known OR NOT (event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)))",
+    "(((NOT (material:known) AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")))) AND NOT (material:known))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) hour(when) >= 1",
+    "(event_type:(\"command.executed\"|\"command.imported\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) OR hour(when) >= 1",
+    "(event_type:(\"command.executed\"|\"command.imported\") OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT event_type:(command.imported|command.executed|command.imported) hour(when) >= 1",
+    "(NOT (event_type:(\"command.executed\"|\"command.imported\")) AND hour(when) >= \"1\")"
+  ],
+  [
+    "(hour(when) >= 1 OR event_type:(command.imported|command.executed|command.imported)) event_type:(command.imported|command.executed|command.imported)",
+    "((event_type:(\"command.executed\"|\"command.imported\") OR hour(when) >= \"1\") AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "hour(when) >= 1 (event_type:(command.imported|command.executed|command.imported) hour(when) >= 1 OR NOT (event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)))",
+    "(((event_type:(\"command.executed\"|\"command.imported\") AND hour(when) >= \"1\") OR NOT ((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")))) AND hour(when) >= \"1\")"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) before(commands) within 1m",
+    "(before(commands) within \"1m\" AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) OR before(commands) within 1m",
+    "(before(commands) within \"1m\" OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT event_type:(command.imported|command.executed|command.imported) before(commands) within 1m",
+    "(NOT (event_type:(\"command.executed\"|\"command.imported\")) AND before(commands) within \"1m\")"
+  ],
+  [
+    "(before(commands) within 1m OR event_type:(command.imported|command.executed|command.imported)) event_type:(command.imported|command.executed|command.imported)",
+    "((before(commands) within \"1m\" OR event_type:(\"command.executed\"|\"command.imported\")) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "before(commands) within 1m (event_type:(command.imported|command.executed|command.imported) before(commands) within 1m OR NOT (event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)))",
+    "(((before(commands) within \"1m\" AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")))) AND before(commands) within \"1m\")"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) during(intervals)",
+    "(during(intervals) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) OR during(intervals)",
+    "(during(intervals) OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT event_type:(command.imported|command.executed|command.imported) during(intervals)",
+    "(NOT (event_type:(\"command.executed\"|\"command.imported\")) AND during(intervals))"
+  ],
+  [
+    "(during(intervals) OR event_type:(command.imported|command.executed|command.imported)) event_type:(command.imported|command.executed|command.imported)",
+    "((during(intervals) OR event_type:(\"command.executed\"|\"command.imported\")) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "during(intervals) (event_type:(command.imported|command.executed|command.imported) during(intervals) OR NOT (event_type:(command.imported|command.executed|command.imported) OR event_type:(command.imported|command.executed|command.imported)))",
+    "(((during(intervals) AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((event_type:(\"command.executed\"|\"command.imported\") OR event_type:(\"command.executed\"|\"command.imported\")))) AND during(intervals))"
+  ],
+  [
+    "NOT material:known event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (material:known) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT material:known OR event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (material:known) OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT NOT material:known event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (NOT (material:known)) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "(event_type:(command.imported|command.executed|command.imported) OR NOT material:known) NOT material:known",
+    "((NOT (material:known) OR event_type:(\"command.executed\"|\"command.imported\")) AND NOT (material:known))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) (NOT material:known event_type:(command.imported|command.executed|command.imported) OR NOT (NOT material:known OR NOT material:known))",
+    "(((NOT (material:known) AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((NOT (material:known) OR NOT (material:known)))) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT material:known NOT material:known",
+    "(NOT (material:known))"
+  ],
+  [
+    "NOT material:known OR NOT material:known",
+    "(NOT (material:known) OR NOT (material:known))"
+  ],
+  [
+    "NOT NOT material:known NOT material:known",
+    "(NOT (NOT (material:known)) AND NOT (material:known))"
+  ],
+  [
+    "(NOT material:known OR NOT material:known) NOT material:known",
+    "((NOT (material:known) OR NOT (material:known)) AND NOT (material:known))"
+  ],
+  [
+    "NOT material:known (NOT material:known NOT material:known OR NOT (NOT material:known OR NOT material:known))",
+    "(((NOT (material:known)) OR NOT ((NOT (material:known) OR NOT (material:known)))) AND NOT (material:known))"
+  ],
+  [
+    "NOT material:known hour(when) >= 1",
+    "(NOT (material:known) AND hour(when) >= \"1\")"
+  ],
+  [
+    "NOT material:known OR hour(when) >= 1",
+    "(NOT (material:known) OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT NOT material:known hour(when) >= 1",
+    "(NOT (NOT (material:known)) AND hour(when) >= \"1\")"
+  ],
+  [
+    "(hour(when) >= 1 OR NOT material:known) NOT material:known",
+    "((NOT (material:known) OR hour(when) >= \"1\") AND NOT (material:known))"
+  ],
+  [
+    "hour(when) >= 1 (NOT material:known hour(when) >= 1 OR NOT (NOT material:known OR NOT material:known))",
+    "(((NOT (material:known) AND hour(when) >= \"1\") OR NOT ((NOT (material:known) OR NOT (material:known)))) AND hour(when) >= \"1\")"
+  ],
+  [
+    "NOT material:known before(commands) within 1m",
+    "(NOT (material:known) AND before(commands) within \"1m\")"
+  ],
+  [
+    "NOT material:known OR before(commands) within 1m",
+    "(NOT (material:known) OR before(commands) within \"1m\")"
+  ],
+  [
+    "NOT NOT material:known before(commands) within 1m",
+    "(NOT (NOT (material:known)) AND before(commands) within \"1m\")"
+  ],
+  [
+    "(before(commands) within 1m OR NOT material:known) NOT material:known",
+    "((NOT (material:known) OR before(commands) within \"1m\") AND NOT (material:known))"
+  ],
+  [
+    "before(commands) within 1m (NOT material:known before(commands) within 1m OR NOT (NOT material:known OR NOT material:known))",
+    "(((NOT (material:known) AND before(commands) within \"1m\") OR NOT ((NOT (material:known) OR NOT (material:known)))) AND before(commands) within \"1m\")"
+  ],
+  [
+    "NOT material:known during(intervals)",
+    "(NOT (material:known) AND during(intervals))"
+  ],
+  [
+    "NOT material:known OR during(intervals)",
+    "(NOT (material:known) OR during(intervals))"
+  ],
+  [
+    "NOT NOT material:known during(intervals)",
+    "(NOT (NOT (material:known)) AND during(intervals))"
+  ],
+  [
+    "(during(intervals) OR NOT material:known) NOT material:known",
+    "((NOT (material:known) OR during(intervals)) AND NOT (material:known))"
+  ],
+  [
+    "during(intervals) (NOT material:known during(intervals) OR NOT (NOT material:known OR NOT material:known))",
+    "(((NOT (material:known) AND during(intervals)) OR NOT ((NOT (material:known) OR NOT (material:known)))) AND during(intervals))"
+  ],
+  [
+    "hour(when) >= 1 event_type:(command.imported|command.executed|command.imported)",
+    "(event_type:(\"command.executed\"|\"command.imported\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 OR event_type:(command.imported|command.executed|command.imported)",
+    "(event_type:(\"command.executed\"|\"command.imported\") OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT hour(when) >= 1 event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (hour(when) >= \"1\") AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "(event_type:(command.imported|command.executed|command.imported) OR hour(when) >= 1) hour(when) >= 1",
+    "((event_type:(\"command.executed\"|\"command.imported\") OR hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) (hour(when) >= 1 event_type:(command.imported|command.executed|command.imported) OR NOT (hour(when) >= 1 OR hour(when) >= 1))",
+    "(((event_type:(\"command.executed\"|\"command.imported\") AND hour(when) >= \"1\") OR NOT ((hour(when) >= \"1\" OR hour(when) >= \"1\"))) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "hour(when) >= 1 NOT material:known",
+    "(NOT (material:known) AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 OR NOT material:known",
+    "(NOT (material:known) OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT hour(when) >= 1 NOT material:known",
+    "(NOT (hour(when) >= \"1\") AND NOT (material:known))"
+  ],
+  [
+    "(NOT material:known OR hour(when) >= 1) hour(when) >= 1",
+    "((NOT (material:known) OR hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "NOT material:known (hour(when) >= 1 NOT material:known OR NOT (hour(when) >= 1 OR hour(when) >= 1))",
+    "(((NOT (material:known) AND hour(when) >= \"1\") OR NOT ((hour(when) >= \"1\" OR hour(when) >= \"1\"))) AND NOT (material:known))"
+  ],
+  [
+    "hour(when) >= 1 hour(when) >= 1",
+    "(hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 OR hour(when) >= 1",
+    "(hour(when) >= \"1\" OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT hour(when) >= 1 hour(when) >= 1",
+    "(NOT (hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "(hour(when) >= 1 OR hour(when) >= 1) hour(when) >= 1",
+    "((hour(when) >= \"1\" OR hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 (hour(when) >= 1 hour(when) >= 1 OR NOT (hour(when) >= 1 OR hour(when) >= 1))",
+    "(((hour(when) >= \"1\") OR NOT ((hour(when) >= \"1\" OR hour(when) >= \"1\"))) AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 before(commands) within 1m",
+    "(before(commands) within \"1m\" AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 OR before(commands) within 1m",
+    "(before(commands) within \"1m\" OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT hour(when) >= 1 before(commands) within 1m",
+    "(NOT (hour(when) >= \"1\") AND before(commands) within \"1m\")"
+  ],
+  [
+    "(before(commands) within 1m OR hour(when) >= 1) hour(when) >= 1",
+    "((before(commands) within \"1m\" OR hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "before(commands) within 1m (hour(when) >= 1 before(commands) within 1m OR NOT (hour(when) >= 1 OR hour(when) >= 1))",
+    "(((before(commands) within \"1m\" AND hour(when) >= \"1\") OR NOT ((hour(when) >= \"1\" OR hour(when) >= \"1\"))) AND before(commands) within \"1m\")"
+  ],
+  [
+    "hour(when) >= 1 during(intervals)",
+    "(during(intervals) AND hour(when) >= \"1\")"
+  ],
+  [
+    "hour(when) >= 1 OR during(intervals)",
+    "(during(intervals) OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT hour(when) >= 1 during(intervals)",
+    "(NOT (hour(when) >= \"1\") AND during(intervals))"
+  ],
+  [
+    "(during(intervals) OR hour(when) >= 1) hour(when) >= 1",
+    "((during(intervals) OR hour(when) >= \"1\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "during(intervals) (hour(when) >= 1 during(intervals) OR NOT (hour(when) >= 1 OR hour(when) >= 1))",
+    "(((during(intervals) AND hour(when) >= \"1\") OR NOT ((hour(when) >= \"1\" OR hour(when) >= \"1\"))) AND during(intervals))"
+  ],
+  [
+    "before(commands) within 1m event_type:(command.imported|command.executed|command.imported)",
+    "(before(commands) within \"1m\" AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "before(commands) within 1m OR event_type:(command.imported|command.executed|command.imported)",
+    "(before(commands) within \"1m\" OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT before(commands) within 1m event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (before(commands) within \"1m\") AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "(event_type:(command.imported|command.executed|command.imported) OR before(commands) within 1m) before(commands) within 1m",
+    "((before(commands) within \"1m\" OR event_type:(\"command.executed\"|\"command.imported\")) AND before(commands) within \"1m\")"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) (before(commands) within 1m event_type:(command.imported|command.executed|command.imported) OR NOT (before(commands) within 1m OR before(commands) within 1m))",
+    "(((before(commands) within \"1m\" AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((before(commands) within \"1m\" OR before(commands) within \"1m\"))) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "before(commands) within 1m NOT material:known",
+    "(NOT (material:known) AND before(commands) within \"1m\")"
+  ],
+  [
+    "before(commands) within 1m OR NOT material:known",
+    "(NOT (material:known) OR before(commands) within \"1m\")"
+  ],
+  [
+    "NOT before(commands) within 1m NOT material:known",
+    "(NOT (before(commands) within \"1m\") AND NOT (material:known))"
+  ],
+  [
+    "(NOT material:known OR before(commands) within 1m) before(commands) within 1m",
+    "((NOT (material:known) OR before(commands) within \"1m\") AND before(commands) within \"1m\")"
+  ],
+  [
+    "NOT material:known (before(commands) within 1m NOT material:known OR NOT (before(commands) within 1m OR before(commands) within 1m))",
+    "(((NOT (material:known) AND before(commands) within \"1m\") OR NOT ((before(commands) within \"1m\" OR before(commands) within \"1m\"))) AND NOT (material:known))"
+  ],
+  [
+    "before(commands) within 1m hour(when) >= 1",
+    "(before(commands) within \"1m\" AND hour(when) >= \"1\")"
+  ],
+  [
+    "before(commands) within 1m OR hour(when) >= 1",
+    "(before(commands) within \"1m\" OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT before(commands) within 1m hour(when) >= 1",
+    "(NOT (before(commands) within \"1m\") AND hour(when) >= \"1\")"
+  ],
+  [
+    "(hour(when) >= 1 OR before(commands) within 1m) before(commands) within 1m",
+    "((before(commands) within \"1m\" OR hour(when) >= \"1\") AND before(commands) within \"1m\")"
+  ],
+  [
+    "hour(when) >= 1 (before(commands) within 1m hour(when) >= 1 OR NOT (before(commands) within 1m OR before(commands) within 1m))",
+    "(((before(commands) within \"1m\" AND hour(when) >= \"1\") OR NOT ((before(commands) within \"1m\" OR before(commands) within \"1m\"))) AND hour(when) >= \"1\")"
+  ],
+  [
+    "before(commands) within 1m before(commands) within 1m",
+    "(before(commands) within \"1m\" AND before(commands) within \"1m\")"
+  ],
+  [
+    "before(commands) within 1m OR before(commands) within 1m",
+    "(before(commands) within \"1m\" OR before(commands) within \"1m\")"
+  ],
+  [
+    "NOT before(commands) within 1m before(commands) within 1m",
+    "(NOT (before(commands) within \"1m\") AND before(commands) within \"1m\")"
+  ],
+  [
+    "(before(commands) within 1m OR before(commands) within 1m) before(commands) within 1m",
+    "((before(commands) within \"1m\" OR before(commands) within \"1m\") AND before(commands) within \"1m\")"
+  ],
+  [
+    "before(commands) within 1m (before(commands) within 1m before(commands) within 1m OR NOT (before(commands) within 1m OR before(commands) within 1m))",
+    "(((before(commands) within \"1m\" AND before(commands) within \"1m\") OR NOT ((before(commands) within \"1m\" OR before(commands) within \"1m\"))) AND before(commands) within \"1m\")"
+  ],
+  [
+    "before(commands) within 1m during(intervals)",
+    "(before(commands) within \"1m\" AND during(intervals))"
+  ],
+  [
+    "before(commands) within 1m OR during(intervals)",
+    "(before(commands) within \"1m\" OR during(intervals))"
+  ],
+  [
+    "NOT before(commands) within 1m during(intervals)",
+    "(NOT (before(commands) within \"1m\") AND during(intervals))"
+  ],
+  [
+    "(during(intervals) OR before(commands) within 1m) before(commands) within 1m",
+    "((before(commands) within \"1m\" OR during(intervals)) AND before(commands) within \"1m\")"
+  ],
+  [
+    "during(intervals) (before(commands) within 1m during(intervals) OR NOT (before(commands) within 1m OR before(commands) within 1m))",
+    "(((before(commands) within \"1m\" AND during(intervals)) OR NOT ((before(commands) within \"1m\" OR before(commands) within \"1m\"))) AND during(intervals))"
+  ],
+  [
+    "during(intervals) event_type:(command.imported|command.executed|command.imported)",
+    "(during(intervals) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "during(intervals) OR event_type:(command.imported|command.executed|command.imported)",
+    "(during(intervals) OR event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "NOT during(intervals) event_type:(command.imported|command.executed|command.imported)",
+    "(NOT (during(intervals)) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "(event_type:(command.imported|command.executed|command.imported) OR during(intervals)) during(intervals)",
+    "((during(intervals) OR event_type:(\"command.executed\"|\"command.imported\")) AND during(intervals))"
+  ],
+  [
+    "event_type:(command.imported|command.executed|command.imported) (during(intervals) event_type:(command.imported|command.executed|command.imported) OR NOT (during(intervals) OR during(intervals)))",
+    "(((during(intervals) AND event_type:(\"command.executed\"|\"command.imported\")) OR NOT ((during(intervals) OR during(intervals)))) AND event_type:(\"command.executed\"|\"command.imported\"))"
+  ],
+  [
+    "during(intervals) NOT material:known",
+    "(NOT (material:known) AND during(intervals))"
+  ],
+  [
+    "during(intervals) OR NOT material:known",
+    "(NOT (material:known) OR during(intervals))"
+  ],
+  [
+    "NOT during(intervals) NOT material:known",
+    "(NOT (during(intervals)) AND NOT (material:known))"
+  ],
+  [
+    "(NOT material:known OR during(intervals)) during(intervals)",
+    "((NOT (material:known) OR during(intervals)) AND during(intervals))"
+  ],
+  [
+    "NOT material:known (during(intervals) NOT material:known OR NOT (during(intervals) OR during(intervals)))",
+    "(((NOT (material:known) AND during(intervals)) OR NOT ((during(intervals) OR during(intervals)))) AND NOT (material:known))"
+  ],
+  [
+    "during(intervals) hour(when) >= 1",
+    "(during(intervals) AND hour(when) >= \"1\")"
+  ],
+  [
+    "during(intervals) OR hour(when) >= 1",
+    "(during(intervals) OR hour(when) >= \"1\")"
+  ],
+  [
+    "NOT during(intervals) hour(when) >= 1",
+    "(NOT (during(intervals)) AND hour(when) >= \"1\")"
+  ],
+  [
+    "(hour(when) >= 1 OR during(intervals)) during(intervals)",
+    "((during(intervals) OR hour(when) >= \"1\") AND during(intervals))"
+  ],
+  [
+    "hour(when) >= 1 (during(intervals) hour(when) >= 1 OR NOT (during(intervals) OR during(intervals)))",
+    "(((during(intervals) AND hour(when) >= \"1\") OR NOT ((during(intervals) OR during(intervals)))) AND hour(when) >= \"1\")"
+  ],
+  [
+    "during(intervals) before(commands) within 1m",
+    "(before(commands) within \"1m\" AND during(intervals))"
+  ],
+  [
+    "during(intervals) OR before(commands) within 1m",
+    "(before(commands) within \"1m\" OR during(intervals))"
+  ],
+  [
+    "NOT during(intervals) before(commands) within 1m",
+    "(NOT (during(intervals)) AND before(commands) within \"1m\")"
+  ],
+  [
+    "(before(commands) within 1m OR during(intervals)) during(intervals)",
+    "((before(commands) within \"1m\" OR during(intervals)) AND during(intervals))"
+  ],
+  [
+    "before(commands) within 1m (during(intervals) before(commands) within 1m OR NOT (during(intervals) OR during(intervals)))",
+    "(((before(commands) within \"1m\" AND during(intervals)) OR NOT ((during(intervals) OR during(intervals)))) AND before(commands) within \"1m\")"
+  ],
+  [
+    "during(intervals) during(intervals)",
+    "(during(intervals) AND during(intervals))"
+  ],
+  [
+    "during(intervals) OR during(intervals)",
+    "(during(intervals) OR during(intervals))"
+  ],
+  [
+    "NOT during(intervals) during(intervals)",
+    "(NOT (during(intervals)) AND during(intervals))"
+  ],
+  [
+    "(during(intervals) OR during(intervals)) during(intervals)",
+    "((during(intervals) OR during(intervals)) AND during(intervals))"
+  ],
+  [
+    "during(intervals) (during(intervals) during(intervals) OR NOT (during(intervals) OR during(intervals)))",
+    "(((during(intervals) AND during(intervals)) OR NOT ((during(intervals) OR during(intervals)))) AND during(intervals))"
+  ],
+  [
+    "commands where exit_code != 0 cwd ^ /src/b cwd ^ /src/a | sort by when desc",
+    "commands where (cwd ^ \"/src/a\" AND cwd ^ \"/src/b\" AND exit_code != \"0\") | sort by when desc"
+  ],
+  [
+    "events | join near (commands where exit_code != 0 exit_code != 1) within 5m at end",
+    "events | join near (commands where (exit_code != \"0\" AND exit_code != \"1\")) within \"5m\" at end"
+  ],
+  [
+    "events where source:(b|a) | group by day(when),source | count | where count > 0",
+    "events where source:(\"a\"|\"b\") | group by day(when), source | agg count | where count > \"0\""
+  ]
+]

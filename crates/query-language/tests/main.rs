@@ -2,6 +2,7 @@
 
 mod support;
 
+mod canonical;
 mod caret;
 mod completion;
 #[cfg(feature = "conformance")]

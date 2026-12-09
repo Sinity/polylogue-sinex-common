@@ -427,7 +427,17 @@ spelling, a time bound names the main time and a sequence steps through the
 scope's sequence unit. Its spans stay those of the text it was parsed from;
 a refusal from binding is placed at the start of the condition, transform or
 attachment that holds it, and carries no corrected query, since a tree has
-no text to correct. Binding, formatting,
+no text to correct.
+
+`format::canonicalize` puts a tree in the order its formatted text parses
+to, without printing it: the operands of each AND and OR ordered by their
+text, a repeated operand kept once (under AND only when it bears no order
+relation), a lone OR operand repeated, set values ordered and kept once,
+and an AND left with one operand replaced by it. The formatter prints a tree
+in that same order, so a product that canonicalizes a parsed tree gets the
+tree of its canonical text without a print-and-parse round trip.
+
+Binding, formatting,
 identity and completion all read one catalog snapshot, and no provider call
 or I/O runs inside parsing, binding or deserialisation.
 
