@@ -30,7 +30,9 @@
 # --mark is the staging run's own last step. With the run's token it posts
 # the commit status `check` on each member's head, naming the merged tree,
 # the staging commit and the run: `success` on every member when the run
-# passed, `failure` only on a pull request staged alone. A status belongs to
+# passed, `failure` only on a pull request staged alone whose failed jobs
+# also failed when run again (the queue's one rerun is attempt 2; a first
+# attempt's failure posts nothing, so the rerun still happens). A status belongs to
 # one commit, so a new head starts without it. It reads the members from the
 # staging commits the queue wrote, and needs only gh and the workflow's
 # environment.
@@ -81,6 +83,10 @@ mark() {
     [ ${#heads[@]} -gt 0 ] || { echo "land --mark: $GITHUB_SHA is not a staging commit" >&2; exit 1; }
     if [ "$state" = failure ] && [ ${#heads[@]} -gt 1 ]; then
         echo "land --mark: a batch of ${#heads[@]} failed; the queue's split finds which member fails"
+        return 0
+    fi
+    if [ "$state" = failure ] && [ "${GITHUB_RUN_ATTEMPT:-1}" -lt 2 ]; then
+        echo "land --mark: the first attempt failed; the queue runs the failed jobs once more"
         return 0
     fi
     local outcome=passed
@@ -750,8 +756,12 @@ land_batch() {
                 gh run rerun "$run" -R "$owner/$name" --failed >/dev/null 2>&1 || return 0
                 await_run 2
                 if staging_unavailable rerun; then return 0; fi
-                refresh_members members "${included[@]}" || return 0
-                [ ${#members[@]} -eq ${#included[@]} ] || continue
+                # A red rerun has marked the head failed itself: send it back
+                # now, before a refresh would read that as a change.
+                if [ "$conclusion" = success ]; then
+                    refresh_members members "${included[@]}" || return 0
+                    [ ${#members[@]} -eq ${#included[@]} ] || continue
+                fi
             fi
             if [ "$conclusion" = success ]; then
                 note "failed once, passed on rerun (#${included[0]}): $(paste -sd' ' <<<"${tests:-unnamed}")"

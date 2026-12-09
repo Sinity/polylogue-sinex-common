@@ -59,6 +59,11 @@ impl Github {
     /// Runs the script with `arguments` as the workflow run `sha` would;
     /// its standard output and the posts it made.
     fn run(&self, sha: &str, arguments: &[&str]) -> (String, Vec<String>) {
+        self.run_attempt(sha, "2", arguments)
+    }
+
+    /// As [`Self::run`], as attempt `attempt` of the workflow run.
+    fn run_attempt(&self, sha: &str, attempt: &str, arguments: &[&str]) -> (String, Vec<String>) {
         let bin: PathBuf = self.dir.path().join("bin");
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
         let output = Command::new("bash")
@@ -71,7 +76,7 @@ impl Github {
             .env("GITHUB_REF_NAME", "master")
             .env("GITHUB_SERVER_URL", "https://github.com")
             .env("GITHUB_RUN_ID", "36")
-            .env("GITHUB_RUN_ATTEMPT", "2")
+            .env("GITHUB_RUN_ATTEMPT", attempt)
             .output()
             .unwrap();
         assert!(
@@ -209,10 +214,15 @@ fn a_green_staging_run_marks_every_member_head_with_the_tree_it_checked() {
 }
 
 #[test]
-fn a_red_staging_run_marks_only_a_pull_request_staged_alone() {
+fn a_red_staging_run_marks_only_a_pull_request_staged_alone_after_its_rerun() {
     let github = staged_batch();
     assert_eq!(
         github.run(&sha('2'), &["--mark", "failure"]).1,
+        Vec::<String>::new()
+    );
+    // The first attempt posts nothing: the queue runs the failed jobs again.
+    assert_eq!(
+        github.run_attempt(&sha('1'), "1", &["--mark", "failure"]).1,
         Vec::<String>::new()
     );
     let (_, posts) = github.run(&sha('1'), &["--mark", "failure"]);
