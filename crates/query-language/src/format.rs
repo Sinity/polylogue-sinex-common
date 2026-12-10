@@ -8,9 +8,7 @@ use crate::{Error, ErrorKind};
 /// A round trip through this catalog must preserve the canonical query. This
 /// also refuses manually constructed trees the language cannot express.
 pub fn format_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
-    let mut canonical = query.clone();
-    Canonical::new(catalog, Step::Order).query(&mut canonical)?;
-    let text = render_query(&canonical, catalog)?;
+    let text = render_canonical(query, catalog)?;
     let parsed = crate::parse::parse(&text, catalog)
         .map_err(|error| invalid(format!("syntax tree cannot be rendered: {}", error.message)))?;
     use crate::depth::json;
@@ -28,6 +26,22 @@ pub fn format_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     }
     Ok(text)
 }
+
+/// Display a bound query in canonical order. Validation already happened on
+/// the typed tree, and displaying it does not construct a new execution tree.
+pub fn render_bound_query(
+    query: &crate::bind::BoundQuery,
+    catalog: &Catalog,
+) -> Result<String, Error> {
+    render_canonical(query.query(), catalog)
+}
+
+fn render_canonical(query: &Query, catalog: &Catalog) -> Result<String, Error> {
+    let mut canonical = query.clone();
+    Canonical::new(catalog, Step::Order).query(&mut canonical)?;
+    render_query(&canonical, catalog)
+}
+
 /// The text of a canonical tree, in the tree's order.
 fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     Renderer { catalog }.query(query)

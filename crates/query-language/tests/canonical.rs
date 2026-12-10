@@ -5,6 +5,17 @@ use query_language::{
     ast::Query, catalog::Catalog, format::canonicalize, format::format_query, parse::parse,
 };
 
+#[test]
+fn a_bound_query_displays_in_canonical_order() {
+    let catalog = support::polylogue();
+    let query = parse("sessions where title:b title:a", &catalog).unwrap();
+    let bound = query_language::bind::bind(&query, &catalog).unwrap();
+    assert_eq!(
+        query_language::format::render_bound_query(&bound, &catalog).unwrap(),
+        r#"sessions where (title:"a" AND title:"b")"#
+    );
+}
+
 /// Conditions with repeats, reorderings, negations, nested groups and
 /// sets out of order, combined from each product's atoms.
 fn combined(atoms: &[&str], whole: &[&str]) -> Vec<String> {
