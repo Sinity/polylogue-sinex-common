@@ -60,6 +60,10 @@ impl SealedCursor {
 pub struct CursorSeal {
     key: [u8; 32],
 }
+
+const QUERY_DOMAIN: &[u8] = b"query-language.cursor\0";
+const WIRE_VERSION: u8 = 1;
+const SIGNATURE_BYTES: usize = 32;
 impl std::fmt::Debug for CursorSeal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("CursorSeal { key: [redacted] }")
@@ -70,18 +74,28 @@ impl CursorSeal {
         Self { key }
     }
     pub fn seal(&self, continuation: &Continuation) -> Result<SealedCursor, Error> {
-        let payload = serde_json::to_vec(continuation)
+        self.seal_in(QUERY_DOMAIN, continuation)
+    }
+
+    /// Seal a product's cursor. The domain is a fixed, NUL-terminated label
+    /// identifying the payload type and its use.
+    pub fn seal_in(
+        &self,
+        domain: &'static [u8],
+        value: &impl Serialize,
+    ) -> Result<SealedCursor, Error> {
+        let payload = serde_json::to_vec(value)
             .map_err(|e| invalid(format!("cursor cannot be encoded: {e}")))?;
-        let mut bytes = Vec::with_capacity(payload.len() + 1);
-        bytes.push(1);
+        let mut bytes = Vec::with_capacity(1 + payload.len() + SIGNATURE_BYTES);
+        bytes.push(WIRE_VERSION);
         bytes.extend_from_slice(&payload);
-        let signature = self.signature(&bytes);
+        let signature = self.signature(domain, &bytes);
         bytes.extend_from_slice(signature.as_bytes());
         Ok(SealedCursor(hex::encode(&bytes)))
     }
-    fn signature(&self, payload: &[u8]) -> blake3::Hash {
+    fn signature(&self, domain: &[u8], payload: &[u8]) -> blake3::Hash {
         let mut digest = blake3::Hasher::new_keyed(&self.key);
-        digest.update(b"query-language.cursor\0");
+        digest.update(domain);
         digest.update(payload);
         digest.finalize()
     }
@@ -104,23 +118,32 @@ impl CursorSeal {
     /// This proves integrity only: no keyset position is exposed until `bind`
     /// checks the expected query and the product's current read authority.
     pub fn authenticate(&self, cursor: &SealedCursor) -> Result<AuthenticatedCursor, Error> {
+        let record = self.open_in(QUERY_DOMAIN, cursor)?;
+        Ok(AuthenticatedCursor { record })
+    }
+
+    /// Authenticate the domain and payload before decoding it. The owning
+    /// product still checks that the decoded position belongs to this read.
+    pub fn open_in<T: serde::de::DeserializeOwned>(
+        &self,
+        domain: &'static [u8],
+        cursor: &SealedCursor,
+    ) -> Result<T, Error> {
         let bytes =
             hex::decode(cursor.as_str()).map_err(|_| invalid("the cursor encoding is invalid"))?;
-        if bytes.len() < 33 {
+        if bytes.len() <= SIGNATURE_BYTES {
             return Err(invalid("the cursor is incomplete"));
         }
-        let (payload, supplied) = bytes.split_at(bytes.len() - 32);
-        let expected = self.signature(payload);
-        let supplied: [u8; 32] = supplied.try_into().expect("split signature length");
+        let (payload, supplied) = bytes.split_at(bytes.len() - SIGNATURE_BYTES);
+        let expected = self.signature(domain, payload);
+        let supplied: [u8; SIGNATURE_BYTES] = supplied.try_into().expect("split signature length");
         if expected != blake3::Hash::from(supplied) {
             return Err(invalid("the cursor seal is invalid"));
         }
-        if payload[0] != 1 {
+        if payload[0] != WIRE_VERSION {
             return Err(invalid("the cursor version is unsupported"));
         }
-        let record: Continuation<ClockWire> = serde_json::from_slice(&payload[1..])
-            .map_err(|_| invalid("the cursor payload is invalid"))?;
-        Ok(AuthenticatedCursor { record })
+        serde_json::from_slice(&payload[1..]).map_err(|_| invalid("the cursor payload is invalid"))
     }
 }
 

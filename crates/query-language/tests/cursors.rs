@@ -144,6 +144,32 @@ fn page_is_not_the_answer_context() {
     }
 }
 
+#[test]
+fn a_product_cursor_only_opens_in_its_own_domain() {
+    const READING: &[u8] = b"example.reading\0";
+    const ATTACHMENT: &[u8] = b"example.attachment\0";
+    let seal = CursorSeal::new([3; 32]);
+    let position = OrderPosition {
+        values: vec![12.into()],
+        row_identity: "row-c".into(),
+    };
+    let cursor = seal.seal_in(READING, &position).unwrap();
+    assert_eq!(
+        seal.open_in::<OrderPosition>(READING, &cursor).unwrap(),
+        position
+    );
+    assert_eq!(
+        seal.open_in::<OrderPosition>(ATTACHMENT, &cursor)
+            .unwrap_err()
+            .message,
+        "the cursor seal is invalid"
+    );
+    assert_eq!(
+        seal.authenticate(&cursor).unwrap_err().message,
+        "the cursor seal is invalid"
+    );
+}
+
 proptest! {
     #[test]
     fn cursor_serialization_preserves_every_order_value(identity in ".*", values in prop::collection::vec(any::<i64>(),0..40), seed in any::<u64>()) {

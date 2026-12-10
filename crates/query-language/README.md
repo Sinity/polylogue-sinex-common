@@ -70,7 +70,9 @@ meaning in the other.
 - `sort by random` and `sort by random()` both leave the seed unspecified;
   `random(N)` keeps the explicit unsigned seed.
 - Percentiles are nearest-rank.
-- Cursors are sealed keyset cursors.
+- Cursors are sealed keyset cursors. Product-specific page positions use
+  the same authenticated encoding under their own domains. The product
+  checks its read authority and generation after authentication.
 
 Correction paths produce edits to the original query. The outer parser chains
 those edits until the whole query parses, then checks the resulting tree
