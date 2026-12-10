@@ -1,163 +1,64 @@
 # polylogue-sinex-common
 
-This repository holds the Rust crates and development tooling that Polylogue
-and Sinex share. Each product follows `master`, with the exact commit pinned
-in its `Cargo.lock`. Code lives here only where the two products' mechanics
-are identical; concepts stay in their product, and neither product's concept
-is bent to fit the other.
+Shared Rust crates and devkit for Polylogue and Sinex. Share a mechanism
+only where its actual semantics coincide; do not bend either product's
+domain to fit a generic interface. Each product pins an exact master commit.
 
-This file explains how work is done here. Claude Code, Codex and any other
-agent read it.
+## Design and engineering
 
-## The design of record
+[README.md](README.md) and crate READMEs/module docs own the shared
+interfaces; the products own their behavior. Read affected consumers in
+both products. Beads holds selected work and decisions. Keep documentation
+and caller changes with the implementation.
 
-Each crate's `README.md` describes what the crate does, and module
-documentation (`//!`) describes each module. Planned behaviour lives in Beads,
-not in the pages; when a change ships, its page changes in the same commit.
-[README.md](README.md) holds the crate table, what is shared and what each
-product keeps as its own.
+One implementation per genuinely shared concept. Replace predecessors,
+their callers, tests and docs in the same coherent change. Avoid redundant
+representations, compatibility layers, speculative generality and repair
+mechanisms. Ordinary open handles interruption. External input formats
+remain evidence; preserve originals and paid outputs. No arbitrary input
+truncation: use bounded streaming and continuations. Use plain names and
+[docs/vocabulary.md](docs/vocabulary.md).
 
-Product behaviour is described in the products' own docs. Read the consumers
-in both products before changing a shared interface.
+Tests establish observable behavior against independent expectations,
+including both product consumers, real durability and property tests where
+useful. Never adjust expectations just to pass, test obsolete names for
+absence or duplicate a helper in its oracle. Tests live in their own files.
+Measure actual resource/throughput tradeoffs; host tuning belongs to the host.
 
-The crate table in [README.md](README.md) says what each crate holds.
+## Development and delivery
 
-## Building and testing
+Enter `nix develop` or the declared direnv. [Development](docs/development.md)
+owns commands. `cargo xtask test -p <crate> [-E 'test(<name>)']` gives focused
+feedback; `cargo xtask check` performs the comprehensive checks. Native
+AgentCTL host operations are optional conveniences. Use the exact
+revision and verify real product behavior for shared interface changes.
 
-Enter the development shell with `direnv allow` (the `.envrc` loads the
-flake) or `nix develop`. The flake reads `rust-toolchain.toml`, the same pin
-rustup uses; it also carries nextest, PostgreSQL and `nats-server`.
-[Development](docs/development.md) owns local overrides and plain commands.
-Pull requests and master run `cargo xtask check` on GitHub Actions; read the
-result with `gh pr checks`.
+Develop one coherent batch across common and both callers; select shared
+or isolated checkouts according to overlap. Read the relevant consumers,
+edit connected changes, and review the integrated diff. Do not require
+one PR per helper or worker. Branch from `origin/master`, stage explicit
+paths, preserve other edits, commit why. Master requires hosted `check`.
+`cargo xtask land <n>` owns the normal tested landing; don't bypass
+protection. Rebase for actual conflicts. PRs describe behavior, reasons,
+verification and any product changes needed; include the owning
+`Task: <id>` where the workflow needs it. Fix a broken default branch.
 
-| Command | Does |
-|---|---|
-| `cargo xtask check` | formatting, clippy with warnings denied, and every test under nextest |
-| `cargo xtask test -p <crate> [-E 'test(<name>)']` | selected tests |
-| `cargo xtask test --changed` | tests affected by the current diff |
-| `cargo xtask status` | what failed in this checkout's last run |
-| `cargo xtask history --help` | the recorded run queries |
+The [dependency guide](README.md#depending-on-this-repository) owns pins and
+local linking. Use `cargo xtask link-common` in each affected product;
+unlink before committing its lock. Common's product matrix qualifies the
+combined changes. Land common first, then publish the exact pin with the
+caller conversion, reusing the generated lock-update branch as appropriate.
+Retire temporary worktrees and build/scratch artifacts once the integrated
+result is delivered. No permanent copy or wrapper to compensate for a
+migration not finished.
 
-A host may queue these same commands through its own job runner; the
-operator's host does so with AgentCTL, whose descriptor in `.agentctl/`
-carries only host tuning. It is optional.
+Public code, docs, fixtures, PRs and task exports contain no private
+captures, credentials, personal data or excerpts of private analyses.
+Operator decides product intent, privacy, spending, publication audience
+and irreversible choices. Inspection is read-only.
 
-Check changes against both products with `cargo xtask link-common` and each
-product's `cargo xtask check`. The
-[dependency guide](README.md#depending-on-this-repository) owns local linking
-and lock updates; a change reaches each product when its lock update lands.
-
-## How work is done here
-
-**Design first.** Read the crate's page and the consumers in both products
-before changing a shared interface. Write the whole change from the design.
-
-**Review your own work before verifying it.** Read the whole diff once
-against the task and the design, and against how both products use it, and
-list everything wrong in that one pass: a requirement not met, a mechanism
-duplicated, a predecessor left in place, a caller not converted in either
-product, a limit that refuses valid input, a test that cannot fail, a name
-that does not say what the thing is. Fix the whole list, then read only what
-the fixes changed. Then verify scoped to the change.
-
-**Git and pull requests.** Branch from `origin/master`, commit with plain
-messages whose body says why, stage explicit paths. A pull request is
-verified by GitHub Actions; master requires the `check` status on the pull
-request's head, branches need not be up to date, so rebase only to resolve a
-conflict. Land with `cargo xtask land <n>` (devkit's landing script, shared by
-the products): it waits for `check` on the head, and when master
-has since changed a package the pull request changes it merges master into the
-branch and waits again; then it squash-merges the tested head.
-`cargo xtask land --dry-run <n>` says whether a green result is still current.
-Development speed comes before a perfectly green master (operator,
-2026-11-09): whoever's change breaks master fixes it next. PR descriptions are plain prose: what changed and why, the
-decisions taken, what was verified and what was not, and what each product
-must change to adopt it. The body ends with a line `Task: <id>` naming the task it lands.
-
-**Decide technical details yourself** from the principles here and record
-them on the task and in the PR. The operator decides product scope and intent,
-privacy, money (paid APIs, purchased vectors) and anything published outward.
-Deploying, activating, restarting, rebuilding an archive and the release
-cutover are yours: original inputs stay where their sources keep them and an
-old archive is set aside, not deleted. No stored format or archive is deployed
-in a sense that needs compatibility or migration; target one current
-format.
-
-## Engineering values
-
-These are the operator's standing positions; the product repositories'
-`AGENTS.md` files explain each at more length. References in the form
-`cc:<session>:<message>` locate the operator's words in his session history.
-
-- **Invariants instead of repair.** Code does not produce broken state;
-  there are no repair or verify-and-fix steps, and a crash leaves only states
-  the ordinary open path handles.
-- **One mechanism per concept; a replacement removes its predecessor,** with
-  its callers, docs and tests, in every repository, in the same change. No
-  compatibility shims, aliases or old-format readers for the products' own
-  formats. "No compatibility shims means things should be done right, not
-  that there shoudl be no compatiblity and things coudl break" (2026-09-28,
-  `cc:9ec284a7-6a6a-486b-949f-d8bbdb22ae1e:e645e5ee-d29a-402e-bd4a-a58c32ad0c88`).
-- **Full features on deep abstractions,** not bare-bones versions to be
-  replaced later. "We want powerful abstractions which make downstream
-  features possible to have withotu writing tons of code" (2026-10-19,
-  `cc:ee52794c-8a9e-43b6-9fbc-9749c7e78e8f:f3730131-5500-451b-aaa7-eb42ce91ce0a`).
-- **Plain names everywhere,** local variables included; an opaque term is
-  replaced throughout in one pass.
-- **Good design instead of guard machinery:** no build-enforced bans, line
-  budgets or word checks.
-- **Valid input is never refused or truncated for size.**
-- **Tests with value.** A test checks behaviour a caller can observe through
-  a stable interface, against an expected result known independently of the
-  code under test: independent oracles, shared conformance tests, crash tests at real
-  durability boundaries, property tests at serialization boundaries. Code
-  that was removed is gone because it was deleted, so a test describes what
-  exists, never that a name, variant or format stays absent. Assertions are
-  exact; a changed expectation follows a changed design page and cites it,
-  and an assertion is never weakened to make a run pass. Tests live in their
-  own files (`<module>/tests.rs` or the crate's `tests/`).
-- **Hardware-independent design.** Devkit and the shared crates target data
-  and guarantees, not one machine; host tuning belongs to the host.
-  Measurements report hardware-independent figures alongside absolute rates,
-  and no test asserts elapsed time.
-
-## Vocabulary
-
-[`docs/vocabulary.md`](docs/vocabulary.md) lists each concept and its one
-name. A name says what the thing is in ordinary words; use the listed word,
-or add the new concept in the same change.
-
-## Data
-
-The repository is public. Test fixtures are synthetic and neutral, and
-nothing names a particular host, path or person.
-Public docs state design intent in neutral language and cite rulings by date
-and locator, never quoting the operator's private sessions; PR bodies, review
-comments and commit messages carry no excerpts of captured data or private
-analyses.
-
-## Cloud sessions and changes the products need
-
-In cloud sessions, check for `${CLOUD_PREFIX:-../.cloud}/env.sh` from the
-checkout root before Cargo or other development commands. When present,
-source it in every command shell:
-
-```sh
-. "${CLOUD_PREFIX:-../.cloud}/env.sh"
-```
-
-If absent, read [the cloud setup guide](dev/cloud/README.md) before choosing
-a backend or installing tools. Preserve a resumed task's branch, commits and
-uncommitted work; sourcing initializes tools. Run `cargo xtask` directly;
-each run owns its services. Push a branch and open a pull request; do not merge.
-
-Polylogue and Sinex follow this repository's `master`, and their Cargo.lock
-pins the commit. To change a crate here together with its callers, check
-the product out beside this repository (a cloud session includes both) and
-run `cargo xtask link-common` in the product, which builds it against this
-checkout. The pull request's `products` jobs run both products' checks
-against its head. Merge the pull request here first; the `Update product
-locks` workflow then opens the update pull request in each product.
-Callers are converted on those branches (README.md, "Depending on this
-repository").
+Cloud: use `"${CLOUD_PREFIX:-../.cloud}/env.sh"` in every command shell
+when present, otherwise [the setup guide](dev/cloud/README.md). Preserve
+resumed work. Run normal xtask commands; each run owns its services.
+Include affected product checkouts. Open PRs but do not merge from cloud;
+host qualification is reported separately.
