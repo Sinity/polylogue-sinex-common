@@ -699,7 +699,7 @@ fn parse_local(
     if kind.local_form == LocalForm::Object {
         return parse_object(text, product, &kind.name, tail);
     }
-    let (identity, ordinal) = match tail.rsplit_once('#') {
+    let (identity, ordinal) = match crate::local::ordinal_tail(tail) {
         Some((identity, ordinal)) => (identity, Some(crate::selector::parse_ordinal(ordinal)?)),
         None if kind.local_form == LocalForm::Ordinal => {
             return Err(ReferenceError::MissingOrdinal(text.to_owned()));

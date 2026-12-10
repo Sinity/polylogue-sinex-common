@@ -80,7 +80,7 @@ pub struct TextRange {
 }
 
 /// What a text range counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TextUnit {
     /// UTF-8 bytes (`b=`).
     Bytes,
@@ -333,6 +333,20 @@ impl TextRange {
     }
 }
 
+impl serde::Serialize for TextUnit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TextUnit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Self::from_name(&name)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&name, &["b", "c", "u16"]))
+    }
+}
+
 impl TextUnit {
     pub fn name(self) -> &'static str {
         match self {
@@ -341,7 +355,7 @@ impl TextUnit {
             Self::Utf16 => "u16",
         }
     }
-    fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "b" => Some(Self::Bytes),
             "c" => Some(Self::CodePoints),
@@ -725,17 +739,13 @@ const RECTANGLE_EXPECTED: &str =
 const TEXT_RANGE_EXPECTED: &str = "<start>-<end> with start <= end";
 
 pub(crate) fn parse_ordinal(text: &str) -> Result<u64, SelectorError> {
-    if !text.is_empty()
-        && (text.len() == 1 || !text.starts_with('0'))
-        && let Some(value) = digits(text)
-    {
-        return Ok(value);
-    }
-    Err(malformed(
-        "ordinal",
-        text.to_owned(),
-        "a nonnegative integer without leading zeros",
-    ))
+    crate::local::number(text).map_err(|_| {
+        malformed(
+            "ordinal",
+            text.to_owned(),
+            "a nonnegative integer without leading zeros",
+        )
+    })
 }
 
 fn malformed(part: &'static str, value: String, expected: &'static str) -> SelectorError {

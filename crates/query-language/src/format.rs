@@ -414,15 +414,7 @@ impl Renderer<'_> {
                     let id = reference
                         .strip_prefix("result:")
                         .ok_or_else(|| invalid("a result source needs the result: prefix"))?;
-                    let mut text = format!(
-                        "result:{}{}",
-                        quote(id),
-                        if *part == ResultPart::Matches {
-                            ".matches"
-                        } else {
-                            ""
-                        }
-                    );
+                    let mut text = result_source(id, *part);
                     if let Some(condition) = condition {
                         text.push(' ');
                         text.push_str(&self.condition(condition)?);
@@ -976,7 +968,17 @@ fn order_options(
     }
     Ok(text)
 }
-pub(crate) fn quote(text: &str) -> String {
+/// Write a result source containing an opaque identity and its population.
+pub fn result_source(id: &str, part: ResultPart) -> String {
+    let suffix = match part {
+        ResultPart::Rows => "",
+        ResultPart::Matches => ".matches",
+    };
+    format!("result:{}{suffix}", quote(id))
+}
+
+/// Quote one literal value using the query lexer's escapes.
+pub fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {

@@ -125,6 +125,96 @@ fn source_namespace(name: &str) -> Option<&'static str> {
         None
     }
 }
+struct ResultSource<'a> {
+    id: &'a str,
+    part: ResultPart,
+    quoted: bool,
+    explicit_part: bool,
+    consumed: usize,
+}
+
+fn result_source(tokens: &[Token]) -> Option<ResultSource<'_>> {
+    let first = tokens.first()?;
+    let (namespace, raw) = first.text.split_once(':')?;
+    if first.quoted || source_namespace(namespace)? != "result" {
+        return None;
+    }
+    let (id, quoted, end, mut consumed) = if raw.is_empty() {
+        let token = tokens.get(1)?;
+        if !token.quoted && is_symbol(&token.text) {
+            return None;
+        }
+        (token.text.as_str(), token.quoted, token.span.end, 2)
+    } else {
+        (raw, false, first.span.end, 1)
+    };
+    let (id, part, explicit_part) = if !quoted {
+        if let Some(base) = id.strip_suffix(".matches") {
+            (base, ResultPart::Matches, true)
+        } else if let Some(base) = id.strip_suffix(".rows") {
+            (base, ResultPart::Rows, true)
+        } else {
+            (id, ResultPart::Rows, false)
+        }
+    } else if let Some(selector) = tokens.get(consumed)
+        && selector.span.start == end
+        && !selector.quoted
+        && matches!(selector.text.as_str(), ".rows" | ".matches")
+    {
+        consumed += 1;
+        (
+            id,
+            if selector.text == ".matches" {
+                ResultPart::Matches
+            } else {
+                ResultPart::Rows
+            },
+            true,
+        )
+    } else {
+        (id, ResultPart::Rows, false)
+    };
+    (!id.is_empty()).then_some(ResultSource {
+        id,
+        part,
+        quoted,
+        explicit_part,
+        consumed,
+    })
+}
+
+/// The identity and population of a source without conditions, transforms or
+/// attachments. Quoted IDs keep their literal spelling.
+pub struct SoleResultSource {
+    pub id: String,
+    pub part: ResultPart,
+    pub quoted: bool,
+    pub explicit_part: bool,
+}
+
+pub fn sole_result_source(text: &str, catalog: &Catalog) -> Option<SoleResultSource> {
+    let tokens = tokens(text, catalog).ok()?;
+    let result = result_source(&tokens)?;
+    (result.consumed == tokens.len()).then(|| SoleResultSource {
+        id: result.id.to_owned(),
+        part: result.part,
+        quoted: result.quoted,
+        explicit_part: result.explicit_part,
+    })
+}
+
+/// Recover result keys from lexed source forms when binding needs their
+/// columns before the query can be parsed and checked.
+pub fn spelled_result_ids(text: &str, catalog: &Catalog) -> Vec<String> {
+    let Ok(tokens) = tokens(text, catalog) else {
+        return Vec::new();
+    };
+    (0..tokens.len())
+        .filter_map(|at| result_source(&tokens[at..]))
+        .map(|result| result.id.to_owned())
+        .collect()
+}
+
 /// Source-name completion uses the parser's tokens and original byte offsets.
 pub(crate) fn source_value(text: &str, catalog: &Catalog) -> Option<(&'static str, String, Span)> {
     let words = tokens(text, catalog).ok()?;
@@ -400,33 +490,11 @@ impl Parser<'_> {
                         output: SourceColumns::Unknown,
                     }
                 } else {
-                    let (mut id, quoted, end) = if raw.is_empty() {
-                        let token = self.next()?;
-                        if !token.quoted && is_symbol(&token.text) {
-                            return Err(self.error("a kept result needs a literal identity"));
-                        }
-                        (token.text, token.quoted, token.span.end)
-                    } else {
-                        (raw.to_string(), false, first.span.end)
-                    };
-                    let mut part = ResultPart::Rows;
-                    if !quoted {
-                        if let Some(base) = id.strip_suffix(".matches") {
-                            id = base.to_string();
-                            part = ResultPart::Matches;
-                        } else if let Some(base) = id.strip_suffix(".rows") {
-                            id = base.to_string();
-                        }
-                    } else if let Some(selector) = self.peek()
-                        && selector.span.start == end
-                        && matches!(selector.text.as_str(), ".rows" | ".matches")
-                        && self.next()?.text == ".matches"
-                    {
-                        part = ResultPart::Matches;
-                    }
-                    if id.is_empty() {
+                    let Some(result) = result_source(&self.tokens[source_start..]) else {
                         return Err(self.error("a kept result needs a literal identity"));
-                    }
+                    };
+                    self.at = source_start + result.consumed;
+                    let ResultSource { id, part, .. } = result;
                     Source::Result {
                         reference: format!("result:{id}"),
                         part,

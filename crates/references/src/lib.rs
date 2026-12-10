@@ -15,6 +15,7 @@
 
 mod catalog;
 mod escape;
+pub mod local;
 pub mod locator;
 mod pattern;
 mod reference;

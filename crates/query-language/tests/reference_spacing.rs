@@ -244,3 +244,25 @@ fn conditional_saved_and_kept_names_use_the_same_spacing_and_quoting() {
         }
     }
 }
+
+#[test]
+fn kept_population_discovery_uses_the_same_literal_tokens_as_parsing() {
+    use query_language::ast::ResultPart;
+    use query_language::catalog::Catalog;
+    use query_language::parse::{sole_result_source, spelled_result_ids};
+
+    let catalog = Catalog::new("sessions");
+    let source = r#"result:"a#b.matches".matches"#;
+    let read = sole_result_source(source, &catalog).unwrap();
+    assert_eq!(read.id, "a#b.matches");
+    assert_eq!(read.part, ResultPart::Matches);
+    assert!(read.quoted && read.explicit_part);
+    assert!(sole_result_source("result:one.matches | count", &catalog).is_none());
+    assert_eq!(
+        spelled_result_ids(
+            r#"join (result:"a#b.matches".matches) on id = id | join (result:two.1.rows) on id = id | where title:"result:fake""#,
+            &catalog,
+        ),
+        ["a#b.matches", "two.1"],
+    );
+}

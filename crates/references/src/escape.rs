@@ -7,6 +7,8 @@
 //! literal `%`, and printing encodes it as `%25`, so every input has one
 //! printed form and nothing typed is refused for it.
 
+use std::{borrow::Cow, fmt};
+
 /// Characters a reference's identity or revision may hold unencoded.
 pub(crate) fn plain_in_reference(c: char) -> bool {
     !matches!(c, '%' | '@' | '#') && !c.is_whitespace() && !c.is_control()
@@ -41,33 +43,44 @@ pub(crate) fn plain_in_path_segment(c: char) -> bool {
 
 pub(crate) fn encode(text: &str, plain: fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if plain(c) {
-            out.push(c);
-        } else {
-            let mut buffer = [0u8; 4];
-            for byte in c.encode_utf8(&mut buffer).bytes() {
-                out.push('%');
-                out.push(hex_digit(byte >> 4));
-                out.push(hex_digit(byte & 0xf));
-            }
-        }
-    }
+    write_encoded(&mut out, text, |_, c| !plain(c)).expect("writing to a String cannot fail");
     out
 }
 
-fn hex_digit(value: u8) -> char {
-    char::from_digit(u32::from(value), 16)
-        .expect("a nibble is a hex digit")
-        .to_ascii_uppercase()
+/// Encode reserved characters using uppercase UTF-8 byte escapes. The predicate
+/// sees the suffix starting at the current character so local forms can keep
+/// literal percent signs and dots wherever they are unambiguous.
+pub(crate) fn write_encoded(
+    out: &mut impl fmt::Write,
+    text: &str,
+    reserved: impl Fn(&str, char) -> bool,
+) -> fmt::Result {
+    for (at, c) in text.char_indices() {
+        if reserved(&text[at..], c) {
+            let mut buffer = [0u8; 4];
+            for byte in c.encode_utf8(&mut buffer).bytes() {
+                write!(out, "%{byte:02X}")?;
+            }
+        } else {
+            out.write_char(c)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn starts_escape(bytes: &[u8]) -> bool {
+    matches!(bytes, [b'%', a, b, ..] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
 }
 
 /// Decodes `%XX` escapes. A `%` not followed by two hex digits is a literal
 /// `%`. Fails only when the decoded bytes are not UTF-8.
 pub(crate) fn decode(text: &str) -> Result<String, NotUtf8> {
+    decode_part(text).map(Cow::into_owned)
+}
+
+pub(crate) fn decode_part(text: &str) -> Result<Cow<'_, str>, NotUtf8> {
     percent_encoding::percent_decode_str(text)
         .decode_utf8()
-        .map(std::borrow::Cow::into_owned)
         .map_err(|_| NotUtf8)
 }
 

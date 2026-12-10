@@ -309,9 +309,8 @@ impl<'a> Written<'a> {
             ),
             None => (text, false),
         };
-        let (head, rest) = text
-            .split_once(':')
-            .ok_or_else(|| ReferenceError::NoKind(text.to_owned()))?;
+        let (head, rest) =
+            crate::local::split(text).ok_or_else(|| ReferenceError::NoKind(text.to_owned()))?;
         if let Some(product) = Product::from_name(head) {
             return Ok(Self::Global { product, rest });
         }

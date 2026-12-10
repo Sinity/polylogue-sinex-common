@@ -64,6 +64,23 @@ selection or would reinterpret an opaque identity. Products still validate
 which kinds and member selections their domain supports; the catalog neither
 looks up members nor invents identities.
 
+### Stored local addresses
+
+Products with existing stored local references can declare a
+`references::local::Form` and map its parsed parts to their typed IDs. These
+forms preserve literal identities, ranges, member ordinals, opaque keys,
+revisions and parts, invocations and spans. They escape a delimiter only
+where it has meaning for that part, and a percent sign only where it would
+start an escape. The same codec writes the parts back in that stored
+spelling. In Polylogue, a literal URL keeps its original address and a
+Git path keeps its commit key. The model validates run UUIDs, origins and
+which addresses can contain text.
+
+The query language also has its own quoted literals. A saved query source
+binds typed arguments and a result source selects rows or matches. For
+example, `result:"source.matches".matches` selects the match population
+of the result with the literal ID `source.matches`.
+
 ### What a person types
 
 `Catalog::read_input` classifies text where a reference may stand:
