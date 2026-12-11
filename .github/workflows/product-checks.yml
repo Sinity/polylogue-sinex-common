@@ -1,7 +1,6 @@
-# Builds each product's master against this pull request's head and runs that
-# product's Clippy and tests, both products at once, so a pull request shows
-# whether it breaks Polylogue or Sinex before it merges. The product is linked
-# to the head the way `cargo xtask link-common <path>` links a local checkout.
+# Resolves each product's master once and runs Clippy and tests on those commits
+# against this pull request's head. The product is linked to the head the way
+# `cargo xtask link-common <path>` links a local checkout.
 # These jobs inform; `check` stays the one required status.
 #
 # A product's build cache belongs to its own repository, so every job compiles
@@ -25,8 +24,30 @@ permissions:
   actions: read
 
 jobs:
+  resolve:
+    name: Resolve product commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      polylogue: ${{ steps.heads.outputs.polylogue }}
+      sinex: ${{ steps.heads.outputs.sinex }}
+    steps:
+      - name: Resolve master for each product
+        id: heads
+        run: |
+          for product in polylogue sinex; do
+            head=$(git ls-remote --exit-code "https://github.com/Sinity/$product" refs/heads/master)
+            commit=${head%%$'\t'*}
+            if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Could not resolve Sinity/$product master to a commit"
+              exit 1
+            fi
+            printf '%s=%s\n' "$product" "$commit" >> "$GITHUB_OUTPUT"
+          done
+
   product:
     name: ${{ matrix.product }} ${{ matrix.part }}
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -46,20 +67,36 @@ jobs:
           - { product: sinex, part: tests 2/3, run: nix develop --command cargo xtask test --partition hash:2/3 }
           - { product: sinex, part: tests 3/3, run: nix develop --command cargo xtask test --partition hash:3/3 }
     env:
+      PRODUCT_HEAD: ${{ needs.resolve.outputs[matrix.product] }}
       COMMON_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
+      - name: Require both source commits
+        run: |
+          if [[ ! "$PRODUCT_HEAD" =~ ^[0-9a-f]{40}$ || ! "$COMMON_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Expected resolved product and common commit SHAs"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           repository: Sinity/${{ matrix.product }}
-          ref: master
+          ref: ${{ env.PRODUCT_HEAD }}
       # Outside the product's tree, so nothing in the product sees it as its own.
-      - name: This pull request's head
+      - name: Check out common and verify both source commits
+        id: source
         run: |
+          if [ "$(git rev-parse HEAD)" != "$PRODUCT_HEAD" ]; then
+            echo "::error::Product checkout differs from the resolved commit $PRODUCT_HEAD"
+            exit 1
+          fi
           COMMON="$RUNNER_TEMP/polylogue-sinex-common"
-          echo "COMMON=$COMMON" >>"$GITHUB_ENV"
           git init -q "$COMMON"
           git -C "$COMMON" fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$COMMON_HEAD"
           git -C "$COMMON" checkout -q --detach FETCH_HEAD
+          if [ "$(git -C "$COMMON" rev-parse HEAD)" != "$COMMON_HEAD" ]; then
+            echo "::error::Common checkout differs from the pull request head $COMMON_HEAD"
+            exit 1
+          fi
+          echo "COMMON=$COMMON" >> "$GITHUB_ENV"
       - name: Polylogue's job setup
         if: matrix.product == 'polylogue'
         uses: ./.github/actions/rust
@@ -75,17 +112,32 @@ jobs:
       - name: Link the product to this pull request's head
         run: ${{ matrix.product == 'sinex' && 'nix develop --command' || '' }} cargo xtask link-common "$COMMON"
       - name: ${{ matrix.run }}
+        id: check
         run: ${{ matrix.run }}
-      - name: Report the product's own check of the same master commit
-        if: ${{ !cancelled() && matrix.part == 'lint' }}
+      - name: Report source commits and result
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        env:
+          PRODUCT: ${{ matrix.product }}
+          PART: ${{ matrix.part }}
+          COMMAND: ${{ matrix.run }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          {
+            printf '### %s %s\n\n' "$PRODUCT" "$PART"
+            printf -- "- Product commit: \`%s\`\n" "$PRODUCT_HEAD"
+            printf -- "- Common commit: \`%s\`\n" "$COMMON_HEAD"
+            printf -- "- Command: \`%s\`\n" "$COMMAND"
+            printf -- '- Command outcome: %s\n' "$OUTCOME"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Report the product's own check of the resolved commit
+        if: ${{ !cancelled() && matrix.part == 'lint' && steps.source.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ matrix.product }}
         run: |
-          commit=$(git rev-parse HEAD)
-          own=$(gh run list -R "Sinity/$PRODUCT" --workflow check.yml --commit "$commit" --json status,conclusion,url \
+          own=$(gh run list -R "Sinity/$PRODUCT" --workflow check.yml --commit "$PRODUCT_HEAD" --json status,conclusion,url \
             --jq '.[0] // empty | "\(if .conclusion == "" then .status else .conclusion end) \(.url)"')
-          echo "Sinity/$PRODUCT master \`${commit:0:9}\` was checked against this pull request's head \`${COMMON_HEAD:0:9}\`. Its own check of that commit: ${own:-no run recorded}." >>"$GITHUB_STEP_SUMMARY"
+          echo "Sinity/$PRODUCT's own check of \`$PRODUCT_HEAD\`: ${own:-no run recorded}." >> "$GITHUB_STEP_SUMMARY"
           if [ "${own%% *}" = failure ]; then
-            echo "::warning::Sinity/$PRODUCT master ${commit:0:9} already fails its own check (${own#* }); a failure in its jobs here need not come from this pull request."
+            echo "::warning::Sinity/$PRODUCT commit $PRODUCT_HEAD already fails its own check (${own#* }); a failure in its jobs here need not come from this pull request."
           fi

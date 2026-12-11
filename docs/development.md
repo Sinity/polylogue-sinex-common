@@ -54,6 +54,13 @@ so their source builds do not overlap or wait behind runtime proofs.
 The downstream Polylogue and Sinex jobs skip pull requests that only change
 this page or the AgentCTL descriptor. The required check still runs.
 
+The advisory `products` workflow resolves each product's `master` to a commit
+before running any lint or test shard. Every shard checks out and verifies that
+commit and the common pull request head before linking. Its job summary records
+the full SHAs, command (including any partition), and command outcome. Rerunning
+only failed shards reuses the resolved commits. Rerunning the entire workflow
+resolves both product heads again and runs the whole matrix against them.
+
 For a change spanning common and a product, use the explicit
 [local linking command](../README.md#depending-on-this-repository).
 
