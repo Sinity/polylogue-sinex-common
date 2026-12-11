@@ -139,6 +139,136 @@ fn at(id: &str, time: i64) -> Row {
     });
     row
 }
+
+fn text_cases(v: &Vocabulary) -> Vec<Case> {
+    let rows = [
+        ("upper", "Build"),
+        ("lower", "build"),
+        ("interior", "ReBuild"),
+        ("literal", "a%_tail"),
+        ("other", "a%xtail"),
+        ("wildcard", "aXYtail"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, text))| {
+        Row::new(id)
+            .with(&v.number, index as f64 + 1.)
+            .with(&v.text, text)
+    })
+    .collect::<Vec<_>>();
+    let fixture = BTreeMap::from([(v.outer.clone(), rows.clone())]);
+    let prefix = |value| comparison(&v.text, Op::Prefix, value);
+    let expression = |name: &str, arguments| Expression::Function {
+        name: name.into(),
+        arguments,
+    };
+    let value = |text| Expression::value(Value::scalar(text));
+    let compare = |left, right| {
+        c(ConditionKind::Compare {
+            left,
+            op: Op::Prefix,
+            right,
+        })
+    };
+    let text = || Expression::field(&v.text);
+    [
+        ("ql.prefix.literal", prefix("Bu"), &[0][..]),
+        ("ql.prefix.literal", prefix("a%_"), &[3][..]),
+        (
+            "ql.prefix.expression",
+            compare(text(), expression("text", vec![value("Bu")])),
+            &[0][..],
+        ),
+        (
+            "ql.prefix.unknown",
+            not(compare(
+                expression(
+                    "case_eq",
+                    vec![Expression::field(&v.number), value("2"), text()],
+                ),
+                value("Bu"),
+            )),
+            &[1][..],
+        ),
+        (
+            "ql.match.natural",
+            c(ConditionKind::Match {
+                field: v.text.clone(),
+                value: Value::scalar("BU"),
+            }),
+            &[0, 1, 2][..],
+        ),
+        (
+            "ql.match.contains",
+            comparison(&v.text, Op::Contains, "BU"),
+            &[0, 1, 2][..],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, condition, expected)| Case {
+        name: name.into(),
+        query: query(v, &v.outer, Some(condition), vec![]),
+        fixture: fixture.clone(),
+        expected: answer(expected.iter().map(|&index| rows[index].clone()).collect()),
+    })
+    .collect()
+}
+
+/// The same native path field before and after projection, and after explicit
+/// conversion to text. Product adapters supply a field declared as a subtree.
+pub fn path_prefix_cases(v: &Vocabulary, path: &str) -> Vec<Case> {
+    let rows = [
+        ("root", "/work%_"),
+        ("child", "/work%_/src"),
+        ("sibling", "/work%_bench/src"),
+        ("case", "/Work%_/src"),
+        ("wildcard", "/workxy/src"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, value))| {
+        Row::new(id)
+            .with(&v.number, index as f64 + 1.)
+            .with(path, value)
+    })
+    .collect::<Vec<_>>();
+    let fixture = BTreeMap::from([(v.outer.clone(), rows.clone())]);
+    let subtree = comparison(path, Op::Prefix, "/work%_/");
+    let projected = vec![
+        t(TransformKind::Fields {
+            columns: ["id", &v.number, path]
+                .into_iter()
+                .map(Column::field)
+                .collect(),
+        }),
+        t(TransformKind::Where {
+            condition: subtree.clone(),
+        }),
+    ];
+    let text = c(ConditionKind::Compare {
+        left: Expression::Function {
+            name: "text".into(),
+            arguments: vec![Expression::field(path)],
+        },
+        op: Op::Prefix,
+        right: Expression::value(Value::scalar("/work%_")),
+    });
+    [
+        ("ql.prefix.path", Some(subtree), vec![], 2),
+        ("ql.prefix.projected-path", None, projected, 2),
+        ("ql.prefix.path-as-text", Some(text), vec![], 3),
+    ]
+    .into_iter()
+    .map(|(name, condition, transforms, count)| Case {
+        name: name.into(),
+        query: query(v, &v.outer, condition, transforms),
+        fixture: fixture.clone(),
+        expected: answer(rows[..count].to_vec()),
+    })
+    .collect()
+}
+
 /// Independent expected answers are literal fixture projections. No call here
 /// executes a query or derives the oracle by the mechanism being tested.
 pub fn cases(v: &Vocabulary) -> Vec<Case> {
@@ -266,34 +396,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
         ),
         vec![rows[0].clone(), rows[1].clone()],
     ));
-    // `field:value` on short text is a case-insensitive substring, not
-    // equality.
-    let titled = |id: &str, title: &str| Row::new(id).with(&v.text, title);
-    output.push(Case {
-        name: "ql.match.natural".into(),
-        query: query(
-            v,
-            &v.outer,
-            Some(c(ConditionKind::Match {
-                field: v.text.clone(),
-                value: Value::scalar("parser"),
-            })),
-            vec![],
-        ),
-        fixture: BTreeMap::from([(
-            v.outer.clone(),
-            vec![
-                titled("fix", "Fix the Parser"),
-                titled("plan", "parse later"),
-                titled("same", "parser"),
-                Row::new("untitled"),
-            ],
-        )]),
-        expected: answer(vec![
-            titled("fix", "Fix the Parser"),
-            titled("same", "parser"),
-        ]),
-    });
+    output.extend(text_cases(v));
     let doubled = Expression::Arithmetic {
         operator: Arithmetic::Multiply,
         left: Box::new(Expression::field(&v.number)),

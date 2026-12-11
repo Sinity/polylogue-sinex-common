@@ -146,7 +146,7 @@ Four operators, each with one meaning in both products:
 | `F:v` | the field's **natural match**, declared once per field kind in the catalog: equality for closed sets, IDs, booleans and numbers; the whole-component subtree for paths, case-sensitive; case-insensitive substring for short text; word search for prose; inside the period for times (`started:yesterday`); the same object for references; `tag:name[:value]` for tags |
 | `F = v`, `!=`, `<`, `<=`, `>`, `>=` | exact comparison of the stored value, typed by field kind; `!=` is three-valued |
 | `F ~ "s"` | contains (case-insensitive substring); for prose fields, through the trigram index |
-| `F ^ "s"` | starts with; on path fields, is or lies under, by whole components |
+| `F ^ "s"` | case-sensitive literal prefix. On a typed path, matches the path itself and its descendants by whole components |
 
 - `F:unknown` is true where the value is unknown and `F:known` where it is
   known. Both are two-valued, so they select exactly the rows three-valued

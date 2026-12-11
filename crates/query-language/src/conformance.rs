@@ -214,7 +214,7 @@ fn standalone(value: &Value) -> Result<Scalar, Error> {
 }
 /// Lists match any member; inequality excludes every equal member. Unknown
 /// operands retain unknown, including under inequality and negation. `~` is
-/// a case-insensitive substring and `^` a prefix.
+/// a case-insensitive substring and `^` a case-sensitive literal prefix.
 pub fn compare(left: &Scalar, op: Op, right: &Scalar) -> Result<Truth, Error> {
     validate_scalar(left)?;
     validate_scalar(right)?;
