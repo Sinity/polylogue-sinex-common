@@ -125,11 +125,10 @@ records, where each write went (`Placed::Written` with what it revised, or
 one transaction.
 
 **Retries.** The client chooses the request ID once per user action and
-reuses it on retry. `RequestDigest` hashes the request's content with object
-keys sorted, so the digest does not depend on map order or serializer
-features, and `replay` classifies an arriving ID against the stored digest:
-new, a repeat (answer the original outcome, write nothing) or a conflict
-(the same ID with other content).
+reuses it on retry. `RequestDigest` hashes the normalized request content
+with the shared canonical JSON encoding, preserving the untagged identity
+already stored by Sinex. The product compares that digest to the committed
+request and returns its original outcome on an exact retry.
 
 ## Uniqueness
 

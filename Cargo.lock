@@ -116,6 +116,7 @@ name = "authored"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "canonical-json",
  "proptest",
  "serde",
  "serde_json",

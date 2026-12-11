@@ -14,7 +14,7 @@ pub use history::History;
 pub use order::{OrderError, OrderKey, SortKey};
 pub use record::{Header, IdentityError, Revision, Target};
 pub use request::{
-    Arrival, OnStale, Placed, Plan, Planned, Record, Refusal, Refused, Replay, RequestDigest,
-    Write, replay, write_id,
+    Arrival, OnStale, Placed, Plan, Planned, Record, Refusal, Refused, RequestDigest, Write,
+    write_id,
 };
 pub use uniqueness::{Holders, Part, SlotValue, Unique, UniqueSlot, Uniqueness, WhenHeld};

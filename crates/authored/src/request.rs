@@ -524,61 +524,11 @@ pub struct RequestDigest(pub [u8; 32]);
 
 impl RequestDigest {
     pub fn of<T: Serialize + ?Sized>(content: &T) -> Result<Self, serde_json::Error> {
+        // The stored digest uses the JSON value accepted by serde_json.
+        // Keep that normalization before encoding the untagged identity.
         let value = serde_json::to_value(content)?;
-        let mut text = String::new();
-        canonical(&value, &mut text);
-        Ok(Self(*blake3::hash(text.as_bytes()).as_bytes()))
-    }
-}
-
-fn canonical(value: &serde_json::Value, out: &mut String) {
-    use serde_json::Value;
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<_> = map.iter().collect();
-            entries.sort_by(|left, right| left.0.cmp(right.0));
-            out.push('{');
-            for (index, (key, value)) in entries.into_iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::String(key.clone()).to_string());
-                out.push(':');
-                canonical(value, out);
-            }
-            out.push('}');
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                canonical(item, out);
-            }
-            out.push(']');
-        }
-        scalar => out.push_str(&scalar.to_string()),
-    }
-}
-
-/// What a request ID that arrives again means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Replay {
-    /// The ID is new: plan and commit the request.
-    New,
-    /// The same ID with the same content: answer with the original outcome
-    /// (`repeat: true`) and write nothing.
-    Repeat,
-    /// The same ID with other content: refuse as a conflict.
-    Conflict,
-}
-
-/// Classifies an arriving request against the digest stored for its ID.
-pub fn replay(stored: Option<&RequestDigest>, arriving: &RequestDigest) -> Replay {
-    match stored {
-        None => Replay::New,
-        Some(stored) if stored == arriving => Replay::Repeat,
-        Some(_) => Replay::Conflict,
+        let bytes = canonical_json::canonical_json(&value)
+            .map_err(<serde_json::Error as serde::ser::Error>::custom)?;
+        Ok(Self(*blake3::hash(&bytes).as_bytes()))
     }
 }

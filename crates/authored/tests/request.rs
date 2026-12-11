@@ -1,6 +1,6 @@
 use authored::{
-    Arrival, Currency, History, OnStale, Placed, Plan, Refusal, Replay, RequestDigest, Revision,
-    Target, Write, replay, write_id,
+    Arrival, Currency, History, OnStale, Placed, Plan, Refusal, RequestDigest, Revision, Target,
+    Write, write_id,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -154,7 +154,7 @@ fn request_numbering() {
 }
 
 #[test]
-fn request_idempotent() {
+fn request_digest_is_independent_of_member_order() {
     #[derive(serde::Serialize)]
     struct Assert {
         kind: &'static str,
@@ -173,10 +173,42 @@ fn request_idempotent() {
     assert_eq!(typed, built);
     let other = RequestDigest::of(&json!([{"kind": "note", "value": "y"}])).unwrap();
     assert_ne!(typed, other);
+}
 
-    assert_eq!(replay(None, &typed), Replay::New);
-    assert_eq!(replay(Some(&typed), &built), Replay::Repeat);
-    assert_eq!(replay(Some(&typed), &other), Replay::Conflict);
+#[test]
+fn request_digest_preserves_stored_untagged_json_identity() {
+    #[derive(serde::Serialize)]
+    struct Value {
+        z: &'static str,
+        a: [f64; 3],
+    }
+
+    #[derive(serde::Serialize)]
+    struct Act {
+        value: Value,
+        kind: &'static str,
+    }
+
+    let digest = RequestDigest::of(&[Act {
+        value: Value {
+            z: "quoted\ntext",
+            a: [-0.0, f64::NAN, 1.5],
+        },
+        kind: "note",
+    }])
+    .unwrap();
+    // BLAKE3 of [{"kind":"note","value":{"a":[-0.0,null,1.5],"z":"quoted\ntext"}}]
+    assert_eq!(
+        blake3::Hash::from_bytes(digest.0).to_hex().as_str(),
+        "048fe31f9539801ae6c1a3e638dc76b9801163ba0dc71d81bd30dde6176feee0",
+    );
+
+    let invalid_key = std::collections::BTreeMap::from([((1, 2), true)]);
+    let expected = serde_json::to_value(&invalid_key).unwrap_err();
+    assert_eq!(
+        RequestDigest::of(&invalid_key).unwrap_err().to_string(),
+        expected.to_string(),
+    );
 }
 
 #[test]
