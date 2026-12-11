@@ -140,7 +140,8 @@ fn at(id: &str, time: i64) -> Row {
     row
 }
 
-fn text_cases(v: &Vocabulary) -> Vec<Case> {
+/// Explicit text prefix and its boundaries with folded text matches.
+pub fn prefix_cases(v: &Vocabulary) -> Vec<Case> {
     let rows = [
         ("upper", "Build"),
         ("lower", "build"),
@@ -396,7 +397,34 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
         ),
         vec![rows[0].clone(), rows[1].clone()],
     ));
-    output.extend(text_cases(v));
+    // `field:value` on short text is a case-insensitive substring, not
+    // equality.
+    let titled = |id: &str, title: &str| Row::new(id).with(&v.text, title);
+    output.push(Case {
+        name: "ql.match.natural".into(),
+        query: query(
+            v,
+            &v.outer,
+            Some(c(ConditionKind::Match {
+                field: v.text.clone(),
+                value: Value::scalar("parser"),
+            })),
+            vec![],
+        ),
+        fixture: BTreeMap::from([(
+            v.outer.clone(),
+            vec![
+                titled("fix", "Fix the Parser"),
+                titled("plan", "parse later"),
+                titled("same", "parser"),
+                Row::new("untitled"),
+            ],
+        )]),
+        expected: answer(vec![
+            titled("fix", "Fix the Parser"),
+            titled("same", "parser"),
+        ]),
+    });
     let doubled = Expression::Arithmetic {
         operator: Arithmetic::Multiply,
         left: Box::new(Expression::field(&v.number)),

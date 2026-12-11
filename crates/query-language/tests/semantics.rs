@@ -314,18 +314,15 @@ fn compiler_cases_run_against_both_product_vocabularies() {
             vocabulary.outer, vocabulary.number, vocabulary.number
         );
         let parsed = query_language::parse::parse(&text, &catalog).unwrap();
-        let cases = compiler_cases::cases(&vocabulary);
+        let mut cases = compiler_cases::cases(&vocabulary);
+        cases.extend(compiler_cases::prefix_cases(&vocabulary));
         assert_eq!(
             ReferenceEvaluator::new(&cases[0].fixture)
                 .execute(&parsed)
                 .unwrap(),
             cases[0].expected
         );
-        let failures = compiler_cases::check(
-            &Reference,
-            &mut Reference,
-            &compiler_cases::cases(&vocabulary),
-        );
+        let failures = compiler_cases::check(&Reference, &mut Reference, &cases);
         assert!(failures.is_empty(), "{failures:#?}");
     }
 }
