@@ -281,8 +281,27 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
         changed_files(root, "baseline").unwrap(),
         ["base/src/lib.rs"]
     );
+    let source = Tree::observe(root);
+    let captured = Changes::capture(root, "baseline", &source).unwrap();
+    assert_eq!(captured.base(), captured.merge_base());
+    assert_ne!(Some(captured.base()), source.head.as_deref());
+    git_ok(root, &["branch", "-f", "baseline", "HEAD"]);
+    let workspace = Workspace::read(root).unwrap();
+    assert!(workspace.changed("baseline").unwrap().is_empty());
+    assert_eq!(captured.files(), ["base/src/lib.rs"]);
+    assert_eq!(
+        workspace.affected(&captured).unwrap(),
+        tests(&["base"], &[], &[], &[])
+    );
+
     git_ok(root, &["branch", "current"]);
     std::fs::write(root.join("base/src/main.rs"), "fn main() {}\n").unwrap();
+    assert!(
+        workspace
+            .affected(&captured)
+            .unwrap_err()
+            .contains("checkout changed")
+    );
     std::fs::rename(
         root.join("base/src/lib.rs"),
         root.join("other/src/moved.rs"),

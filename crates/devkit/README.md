@@ -101,9 +101,12 @@ the original-lock backups remain available for unlinking.
 --changed`); `xtask changed` prints the same selection as a nextest
 filterset. The diff is taken against the merge base with `origin/master`, or
 with `--base REF` (also `--base=REF`, which implies `--changed`), and
-includes committed, staged, unstaged and untracked files;
-`devkit::select::changed_files(root, base)` returns that file list for a
-product check that follows the same changes. Each changed file
+includes committed, staged, unstaged and untracked files. A product with
+multiple checks can capture these paths once using `Changes::capture` with
+its observed source and resolved comparison. Pass the same `Changes` to
+`Workspace::affected` for test selection and use `Changes::files` for other
+checks. A moving base ref leaves the captured comparison intact. Selection
+fails when the checkout differs from the captured source. Each changed file
 selects by the narrowest rule that holds for it:
 
 - `Cargo.toml`, `Cargo.lock`, `flake.nix`, `flake.lock`, `.config/` and

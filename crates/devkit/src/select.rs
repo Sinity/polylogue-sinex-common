@@ -13,6 +13,7 @@
 //! the package and its reverse dependencies.
 mod functions;
 
+use crate::Tree;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -134,6 +135,86 @@ pub struct Workspace {
     packages: Vec<Package>,
 }
 
+/// One comparison and the paths it changed. Product checks and the test
+/// selector can consume the same observation without resolving the ref again.
+pub struct Changes {
+    root: PathBuf,
+    source: Tree,
+    base: String,
+    merge_base: String,
+    files: Vec<String>,
+}
+
+impl Changes {
+    /// Compare the observed source against the merge base with `reference`.
+    /// The source includes local changes, if any.
+    pub fn capture(root: &Path, reference: &str, source: &Tree) -> Result<Self, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", root.display()))?;
+        let head = source
+            .head
+            .as_deref()
+            .filter(|_| source.git_tree.is_some())
+            .ok_or("source revision could not be observed")?;
+        let base = git(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{reference}^{{commit}}"),
+            ],
+        )?
+        .trim()
+        .to_owned();
+        let merge_base = git(&root, &["merge-base", head, &base])?.trim().to_owned();
+        let mut files = paths(&git(
+            &root,
+            &[
+                "diff",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                &merge_base,
+                "--",
+            ],
+        )?);
+        files.extend(paths(&git(
+            &root,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+        )?));
+        let changes = Self {
+            root,
+            source: source.clone(),
+            base,
+            merge_base,
+            files,
+        };
+        changes.verify_source()?;
+        Ok(changes)
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn merge_base(&self) -> &str {
+        &self.merge_base
+    }
+
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    fn verify_source(&self) -> Result<(), String> {
+        if Tree::observe(&self.root) != self.source {
+            return Err("checkout changed while selecting affected checks".into());
+        }
+        Ok(())
+    }
+}
+
 impl Workspace {
     /// Reads the members of the workspace at `root` through `cargo metadata`.
     pub fn read(root: &Path) -> Result<Self, String> {
@@ -147,11 +228,35 @@ impl Workspace {
     /// The tests affected by changes since the merge base with `base`:
     /// committed, staged, unstaged and untracked files.
     pub fn changed(&self, base: &str) -> Result<Selection, String> {
-        let root = self.root.as_path();
-        let (merge_base, files) = changed_since(root, base)?;
-        Ok(select(root, &files, &self.packages, |file, package| {
-            functions::changed_tests(root, &merge_base, file, package)
-        }))
+        self.affected(&Changes::capture(
+            &self.root,
+            base,
+            &Tree::observe(&self.root),
+        )?)
+    }
+
+    /// Select the tests from the captured paths and comparison revision.
+    pub fn affected(&self, changes: &Changes) -> Result<Selection, String> {
+        if self.root != changes.root {
+            return Err("changed paths belong to a different checkout".into());
+        }
+        let selection = select(
+            &self.root,
+            changes.files(),
+            &self.packages,
+            |file, package| {
+                functions::changed_tests(&self.root, changes.merge_base(), file, package)
+            },
+        );
+        changes.verify_source()?;
+        Ok(selection)
+    }
+
+    /// Workspace member names and their direct workspace dependencies.
+    pub fn members(&self) -> impl Iterator<Item = (&str, &BTreeSet<String>)> {
+        self.packages
+            .iter()
+            .map(|package| (package.name.as_str(), &package.dependencies))
     }
 
     /// The packages whose test targets must be built to run `selection`,
@@ -196,21 +301,7 @@ pub fn changed(root: &Path, base: &str) -> Result<Selection, String> {
 /// the list `changed` selects tests from, for a product check that follows
 /// the same changes (formatting, a flake check).
 pub fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
-    Ok(changed_since(root, base)?.1)
-}
-
-/// The merge base with `base` and the files changed since it.
-fn changed_since(root: &Path, base: &str) -> Result<(String, Vec<String>), String> {
-    let merge_base = git(root, &["merge-base", "HEAD", base])?.trim().to_owned();
-    let mut files = paths(&git(
-        root,
-        &["diff", "--no-renames", "--name-only", "-z", &merge_base],
-    )?);
-    files.extend(paths(&git(
-        root,
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-    )?));
-    Ok((merge_base, files))
+    Ok(Changes::capture(root, base, &Tree::observe(root))?.files)
 }
 
 fn paths(output: &str) -> Vec<String> {
@@ -460,7 +551,7 @@ fn named_in_strings(directory: &Path, file_name: &str) -> Option<bool> {
 }
 
 fn packages(root: &Path) -> Result<Vec<Package>, String> {
-    let metadata = crate::cargo_metadata(root, &["--no-deps"])?;
+    let metadata = crate::cargo_metadata(root, &["--locked", "--no-deps"])?;
     let members = metadata["workspace_members"]
         .as_array()
         .ok_or("cargo metadata has no workspace members")?;
