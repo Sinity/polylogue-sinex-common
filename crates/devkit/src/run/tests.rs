@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn run_result_uses_reported_tests_and_leaves_unknown_source_unverified() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = Run::unrecorded("fixture", "test", &["-p".into(), "fixture".into()]);
+    run.root = dir.path().into();
+    run.tree = Tree::observe(&run.root);
+    run.job_id = Some("fixture-job".into());
+    assert!(run.result_json(None)["tests"].is_null());
+    run.test_reported = true;
+    assert_eq!(run.result_json(None)["tests"]["passed"], 0);
+    run.tests.extend(
+        [
+            ("selected", TestStatus::Passed),
+            ("excluded", TestStatus::Filtered),
+            ("ignored", TestStatus::Ignored),
+            ("another", TestStatus::Passed),
+            ("rerun", TestStatus::Flaky),
+            ("unsupported", TestStatus::Skipped),
+        ]
+        .map(|(name, status)| TestOutcome {
+            binary: "fixture".into(),
+            name: name.into(),
+            status,
+            duration: Duration::ZERO,
+            output: Some("test output belongs in logs".into()),
+        }),
+    );
+    let result = run.result_json(None);
+    assert_eq!(result["checkout"], dir.path().display().to_string());
+    assert_eq!(result["head"], Value::Null);
+    assert_eq!(result["git_tree"], Value::Null);
+    assert_eq!(result["clean"], Value::Null);
+    assert!(result["observation_error"].is_string());
+    assert_eq!(result["job_id"], "fixture-job");
+    assert_eq!(result["args"], serde_json::json!(["-p", "fixture"]));
+    assert_eq!(result["status"], "passed");
+    assert_eq!(result["run_id"], Value::Null);
+    assert_eq!(
+        result["tests"],
+        serde_json::json!({
+            "passed": 2, "failed": 0, "flaky": 1,
+            "ignored": 1, "filtered": 1, "skipped": 1
+        })
+    );
+}
+
+#[cfg(feature = "history")]
+#[test]
+fn run_result_only_names_history_after_finish_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.db");
+    let store = crate::history::Store::open_at(&path).unwrap();
+    let mut run = Run::unrecorded("fixture", "test", &[]);
+    let id = store.begin(&run).unwrap();
+    run.record = Some((store, id));
+    let recorded = run.finish_history(Duration::ZERO);
+    assert_eq!(run.result_json(recorded)["run_id"], id);
+
+    let store = crate::history::Store::open_at(&path).unwrap();
+    assert_eq!(store.run(id).unwrap().unwrap().status, "passed");
+    store
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER refuse_finish BEFORE UPDATE ON runs
+         BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;",
+        )
+        .unwrap();
+    let id = store.begin(&run).unwrap();
+    run.record = Some((store, id));
+    let recorded = run.finish_history(Duration::ZERO);
+    let result = run.result_json(recorded);
+    assert!(result["run_id"].is_null());
+    assert_eq!(result["status"], "passed");
+    let store = crate::history::Store::open_at(&path).unwrap();
+    assert_eq!(store.run(id).unwrap().unwrap().status, "running");
+}
+
+#[test]
 fn package_names_from_ids() {
     assert_eq!(package_name("path+file:///x/xtask#0.1.0"), "xtask");
     assert_eq!(

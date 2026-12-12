@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+const RESULT_ENV: &str = "DEVKIT_RUN_RESULT";
+
 /// A step that did not succeed. The message ends up in the summary and in
 /// the recorded run.
 #[derive(Debug, Clone)]
@@ -221,6 +223,8 @@ pub struct Run {
     clock: Instant,
     target: Option<PathBuf>,
     test_reported: bool,
+    json_result: bool,
+    pub(crate) job_id: Option<String>,
     #[cfg(feature = "history")]
     record: Option<(crate::history::Store, i64)>,
 }
@@ -276,6 +280,8 @@ impl Run {
             clock: Instant::now(),
             target: None,
             test_reported: false,
+            json_result: env::var(RESULT_ENV).as_deref() == Ok("json"),
+            job_id: env::var("DEVKIT_JOB_ID").ok(),
             #[cfg(feature = "history")]
             record: None,
         }
@@ -314,6 +320,11 @@ impl Run {
     pub fn command(&mut self, name: &str, command: &mut Command) -> Result {
         self.step(name, |run| {
             command.current_dir(&run.root);
+            if run.json_result {
+                command
+                    .stdout(Stdio::from(io::stderr()))
+                    .env_remove(RESULT_ENV);
+            }
             status(command)
         })
     }
@@ -486,6 +497,9 @@ impl Run {
         command: &mut Command,
         mut build_finished: Option<&mut Option<Instant>>,
     ) -> Result {
+        if self.json_result {
+            command.env_remove(RESULT_ENV);
+        }
         let mut child = command
             .stdout(Stdio::piped())
             .spawn()
@@ -523,7 +537,12 @@ impl Run {
         if build_finished.is_some_and(|finish| finish.is_some()) {
             // Nextest now emits test output. Preserve it byte for byte,
             // including structured reports and uncaptured test stdout.
-            io::copy(&mut output, &mut io::stdout()).map_err(|e| e.to_string())?;
+            if self.json_result {
+                io::copy(&mut output, &mut stderr)
+            } else {
+                io::copy(&mut output, &mut io::stdout())
+            }
+            .map_err(|e| e.to_string())?;
         }
         let status = child.wait().map_err(|e| e.to_string())?;
         if status.success() {
@@ -543,14 +562,15 @@ impl Run {
             self.failure.get_or_insert_with(|| reason.into());
         }
         let elapsed = self.clock.elapsed();
-        let id = self.id();
-        #[cfg(feature = "history")]
-        if let Some((store, id)) = self.record.take()
-            && let Err(error) = store.finish(id, &self, elapsed)
-        {
-            eprintln!("devkit: could not record this run: {error}");
-        }
+        let id = self.finish_history(elapsed);
         eprintln!("{}", self.summary(elapsed, id));
+        if self.json_result {
+            let written = writeln!(io::stdout().lock(), "{}", self.result_json(id));
+            if let Err(error) = written {
+                eprintln!("devkit: could not write run result: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
         if self.failure.is_some() {
             ExitCode::FAILURE
         } else {
@@ -558,8 +578,67 @@ impl Run {
         }
     }
 
+    fn finish_history(&mut self, _elapsed: Duration) -> Option<i64> {
+        #[cfg(feature = "history")]
+        if let Some((store, id)) = self.record.take() {
+            match store.finish(id, self, _elapsed) {
+                Ok(()) => return Some(id),
+                Err(error) => eprintln!("devkit: could not record this run: {error}"),
+            }
+        }
+        None
+    }
+
+    pub(crate) fn status(&self) -> &'static str {
+        if self.failure.is_some() {
+            "failed"
+        } else {
+            "passed"
+        }
+    }
+
+    fn count(&self, status: TestStatus) -> usize {
+        self.tests.iter().filter(|t| t.status == status).count()
+    }
+
+    fn result_json(&self, run_id: Option<i64>) -> Value {
+        let tree = &self.tree;
+        let clean =
+            if tree.observation_error.is_none() && tree.head.is_some() && tree.git_tree.is_some() {
+                Some(tree.dirty.is_none())
+            } else {
+                None
+            };
+        // Keep the result independent of the number and length of test names.
+        // History owns the individual outcomes and their diagnostic output.
+        let tests = self.test_reported.then(|| {
+            serde_json::json!({
+                "passed": self.count(TestStatus::Passed),
+                "failed": self.count(TestStatus::Failed),
+                "flaky": self.count(TestStatus::Flaky),
+                "skipped": self.count(TestStatus::Skipped),
+                "ignored": self.count(TestStatus::Ignored),
+                "filtered": self.count(TestStatus::Filtered),
+            })
+        });
+        serde_json::json!({
+            "project": self.project,
+            "checkout": self.root.display().to_string(),
+            "head": tree.head,
+            "git_tree": tree.git_tree,
+            "clean": clean,
+            "dirty": tree.dirty,
+            "observation_error": tree.observation_error,
+            "job_id": self.job_id,
+            "command": self.command,
+            "args": self.args,
+            "tests": tests,
+            "status": self.status(),
+            "run_id": run_id,
+        })
+    }
+
     fn summary(&self, elapsed: Duration, id: Option<i64>) -> String {
-        let count = |status| self.tests.iter().filter(|t| t.status == status).count();
         let errors = self
             .diagnostics
             .iter()
@@ -590,14 +669,14 @@ impl Run {
         if !self.tests.is_empty() {
             out += &format!(
                 "\n  reported tests: {} passed, {} failed, {} flaky, {} skipped ({} by ignore selection, {} filtered)",
-                count(TestStatus::Passed),
-                count(TestStatus::Failed),
-                count(TestStatus::Flaky),
-                count(TestStatus::Skipped)
-                    + count(TestStatus::Ignored)
-                    + count(TestStatus::Filtered),
-                count(TestStatus::Ignored),
-                count(TestStatus::Filtered)
+                self.count(TestStatus::Passed),
+                self.count(TestStatus::Failed),
+                self.count(TestStatus::Flaky),
+                self.count(TestStatus::Skipped)
+                    + self.count(TestStatus::Ignored)
+                    + self.count(TestStatus::Filtered),
+                self.count(TestStatus::Ignored),
+                self.count(TestStatus::Filtered)
             );
         }
         if self.test_reported && self.tests.is_empty() {
