@@ -173,8 +173,10 @@ of the request. Known global options may precede a command (`--json status`,
 recognized globals before and between its command words; `--` and Rest
 arguments retain their literal meaning. `--` ends the flags. Every row also takes `--json`,
 `--deadline MS|none`, `--request-id ID`, `--budget N|none`, `--cursor C`,
-`--fresh` and `--request JSON` (the whole value, for any request type). A
-product may name one **default operation** with
+`--fresh` and `--request JSON` (the whole value, for any request type).
+Line parsers use `Deadline` and `TokenBudget` directly through `FromStr`.
+An omitted flag keeps the operation default. Zero is an explicit limit and
+`none` lifts it. A product may name one **default operation** with
 `set_default_operation(name, accepts_first)`, run when a command line's first
 words name no command (`polylogue QUERY`). The product's pure `accepts_first`
 predicate receives the first lexical operand before Words or Rest joins it

@@ -62,6 +62,19 @@ pub enum Deadline {
     #[serde(skip)]
     Default,
 }
+impl std::str::FromStr for Deadline {
+    type Err = Failure;
+
+    fn from_str(word: &str) -> Result<Self, Failure> {
+        match word {
+            "none" => Ok(Self::None),
+            _ => word
+                .parse()
+                .map(Self::Milliseconds)
+                .map_err(|_| bad_request("deadline must be milliseconds or none")),
+        }
+    }
+}
 impl Deadline {
     pub fn duration(self, default: Option<Duration>) -> Option<Duration> {
         match self {
@@ -88,6 +101,19 @@ pub enum TokenBudget {
     #[default]
     #[serde(skip)]
     Default,
+}
+impl std::str::FromStr for TokenBudget {
+    type Err = Failure;
+
+    fn from_str(word: &str) -> Result<Self, Failure> {
+        match word {
+            "none" => Ok(Self::Unlimited),
+            _ => word
+                .parse()
+                .map(Self::Tokens)
+                .map_err(|_| bad_request("budget must be a number of tokens or none")),
+        }
+    }
 }
 impl TokenBudget {
     pub fn is_default(&self) -> bool {

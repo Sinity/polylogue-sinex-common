@@ -789,32 +789,11 @@ pub(crate) fn parse_arguments(
         };
         match flag.as_str() {
             "--json" if command.is_some() && inline.is_none() => json = true,
-            "--deadline" if command.is_some() => {
-                let value = value()?;
-                deadline = if value == "none" {
-                    Deadline::None
-                } else {
-                    Deadline::Milliseconds(
-                        value
-                            .parse()
-                            .map_err(|_| bad_request("deadline must be milliseconds or none"))?,
-                    )
-                };
-            }
+            "--deadline" if command.is_some() => deadline = value()?.parse()?,
             "--request-id" if command.is_some() => id = value()?,
             "--cursor" if command.is_some() => cursor = Some(value()?),
             "--fresh" if command.is_some() && inline.is_none() => fresh = true,
-            "--budget" if command.is_some() => {
-                let value = value()?;
-                budget_tokens =
-                    if value == "none" {
-                        crate::TokenBudget::Unlimited
-                    } else {
-                        crate::TokenBudget::Tokens(value.parse().map_err(|_| {
-                            bad_request("budget must be a number of tokens or none")
-                        })?)
-                    };
-            }
+            "--budget" if command.is_some() => budget_tokens = value()?.parse()?,
             "--request" if command.is_some() => {
                 if description.cli_stdin {
                     return Err(bad_request(format!(
@@ -979,6 +958,29 @@ fn command_json(arguments: &Value) -> String {
     out
 }
 
+fn request_options(words: &mut Vec<String>, request: &RunnableRequest) {
+    words.extend(["--request-id".into(), quote_argument(&request.request_id)]);
+    match request.deadline {
+        Deadline::Default => {}
+        Deadline::None => words.extend(["--deadline".into(), "none".into()]),
+        Deadline::Milliseconds(ms) => words.extend(["--deadline".into(), ms.to_string()]),
+    }
+    match request.budget_tokens {
+        crate::TokenBudget::Default => {}
+        crate::TokenBudget::Unlimited => words.extend(["--budget".into(), "none".into()]),
+        crate::TokenBudget::Tokens(n) => words.extend(["--budget".into(), n.to_string()]),
+    }
+    if let Some(cursor) = &request.cursor {
+        words.extend(["--cursor".into(), quote_argument(cursor)]);
+    }
+    if request.fresh {
+        words.push("--fresh".into());
+    }
+    if request.format == Format::Json {
+        words.push("--json".into());
+    }
+}
+
 impl Forms {
     /// A runnable command line for `request`: its row's own argument forms
     /// when every field can be written that way, else `--request JSON`.
@@ -1025,27 +1027,7 @@ impl Forms {
                     vec![]
                 }
             };
-        words.push("--request-id".into());
-        words.push(quote_argument(&request.request_id));
-        match request.deadline {
-            Deadline::Default => {}
-            Deadline::None => words.extend(["--deadline".into(), "none".into()]),
-            Deadline::Milliseconds(ms) => words.extend(["--deadline".into(), ms.to_string()]),
-        }
-        match request.budget_tokens {
-            crate::TokenBudget::Default => {}
-            crate::TokenBudget::Unlimited => words.extend(["--budget".into(), "none".into()]),
-            crate::TokenBudget::Tokens(n) => words.extend(["--budget".into(), n.to_string()]),
-        }
-        if let Some(cursor) = &request.cursor {
-            words.extend(["--cursor".into(), quote_argument(cursor)]);
-        }
-        if request.fresh {
-            words.push("--fresh".into());
-        }
-        if request.format == Format::Json {
-            words.push("--json".into());
-        }
+        request_options(&mut words, request);
         if positionals.iter().any(|w| w.starts_with('-')) {
             words.push("--".into());
         }
@@ -1096,26 +1078,7 @@ impl Forms {
         // Request options precede the selection so a verb's budget or cursor
         // cannot capture the request's own options.
         words.extend(flags);
-        words.extend(["--request-id".into(), quote_argument(&request.request_id)]);
-        match request.deadline {
-            Deadline::Default => {}
-            Deadline::None => words.extend(["--deadline".into(), "none".into()]),
-            Deadline::Milliseconds(ms) => words.extend(["--deadline".into(), ms.to_string()]),
-        }
-        match request.budget_tokens {
-            crate::TokenBudget::Default => {}
-            crate::TokenBudget::Unlimited => words.extend(["--budget".into(), "none".into()]),
-            crate::TokenBudget::Tokens(n) => words.extend(["--budget".into(), n.to_string()]),
-        }
-        if let Some(cursor) = &request.cursor {
-            words.extend(["--cursor".into(), quote_argument(cursor)]);
-        }
-        if request.fresh {
-            words.push("--fresh".into());
-        }
-        if request.format == Format::Json {
-            words.push("--json".into());
-        }
+        request_options(&mut words, request);
         if let Some(selection) = selection {
             let selection = selection
                 .as_str()

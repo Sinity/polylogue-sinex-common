@@ -203,6 +203,33 @@ fn structured_mcp_calls_preserve_the_canonical_request_options() {
 }
 
 #[test]
+fn command_and_line_options_preserve_zero_lifted_and_maximum_limits() {
+    let table = table();
+    for (word, deadline, budget) in [
+        ("0", Deadline::Milliseconds(0), TokenBudget::Tokens(0)),
+        ("none", Deadline::None, TokenBudget::Unlimited),
+        (
+            "4294967295",
+            Deadline::Milliseconds(u32::MAX.into()),
+            TokenBudget::Tokens(u32::MAX),
+        ),
+    ] {
+        let line = format!("--deadline {word} read session-1 --budget {word}");
+        let call = table.parse_cli(&words(&line), "r").unwrap().request;
+        assert_eq!((call.deadline, call.budget_tokens), (deadline, budget));
+    }
+    assert_eq!(
+        u64::MAX.to_string().parse::<Deadline>().unwrap(),
+        Deadline::Milliseconds(u64::MAX)
+    );
+    for word in ["-1", "null", "", "1.5", "18446744073709551616"] {
+        assert!(word.parse::<Deadline>().is_err());
+        assert!(word.parse::<TokenBudget>().is_err());
+    }
+    assert!("4294967296".parse::<TokenBudget>().is_err());
+}
+
+#[test]
 fn positional_words_flags_and_repeats_fill_the_request() {
     let table = table();
     let parsed = table
