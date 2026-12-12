@@ -163,9 +163,15 @@ Prepared encodings can be handed to another owner before it has a segment locati
 `EncodedBlob::open(file, key, limits)` and `Prepared::reader` provide the same bounded `Read + Seek` decoder for inspection or owner sealing. `Prepared::from_encoded` checks the complete encoded digest and length, the bound index, every frame and the complete decoded name and length before returning an appendable preparation. It neither copies nor recompresses the file. `Prepared::inspect` derives the descriptor from one locally owned encoded file and verifies it, allowing an encoded journal to retain its single-file atomic replacement. A remote caller still binds that encoding to its independently declared logical name and length. `Prepared::from_own_encoding` adopts an encoding the caller prepared itself and kept private, reopened from where it put it, with the descriptor its preparation returned: it checks the length and leaves the digest to the append, so a product can close every prepared file until its append without decoding each one a second time. The segment writer checks the encoded digest again while appending, so an externally mutable producer inode cannot change bytes between the check and the durable write. A failed append leaves an uncommitted tail for ordinary reopen. Products own authenticated transfer, storage ownership and encryption policy; a file handoff is never an arbitrary remote path contract.
 
 A product opens `SegmentWriter::open(root, segment, committed_end, punches,
-mode)`. The segment identifier is a relative path below `root`. The writer
-holds an exclusive file lock until it and its sync thread close. Readers
-hold separate file descriptors and take no lock.
+mode)`. The segment identifier is a relative path below `root`. A caller
+requesting `0o640` under a `0o2770` root gets new segments with mode `0o640`
+and new segment directories with mode `0o2750`, even under a restrictive
+umask. The entries inherit the protected root's group. Paths within this
+root are opened without following symlinks. Other creation modes follow
+umask. Existing permissions are left in place.
+
+The writer holds an exclusive file lock until it and its sync thread close.
+Readers hold separate file descriptors and take no lock.
 
 ```rust,ignore
 let pending = writer.append_group(prepared.into_iter().map(Ok), |hash| product_index.lookup(hash))?;

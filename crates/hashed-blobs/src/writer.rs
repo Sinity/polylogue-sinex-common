@@ -2,9 +2,13 @@
 use crate::{codec, Error, Extent, Hash, Prepared, Result};
 use std::{
     collections::{HashMap, VecDeque},
+    ffi::{CStr, CString, OsStr},
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    io::{self, Read, Seek, SeekFrom, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -78,6 +82,8 @@ impl PendingGroup {
 impl SegmentWriter {
     /// The product's committed end and recorded punches are authoritative.
     /// A missing segment with committed bytes is an integrity failure.
+    /// Mode `0o640` under a protected `0o2770` root gives new segments group
+    /// read access and new segment directories group read and traversal access.
     pub fn open(
         root: impl AsRef<Path>,
         segment: impl Into<String>,
@@ -87,26 +93,52 @@ impl SegmentWriter {
     ) -> Result<Self> {
         let segment = segment.into();
         codec::segment_name(&segment)?;
-        let path = root.as_ref().join(&segment);
-        if let Some(parent) = path.parent() {
+        let root = root.as_ref();
+        let path = root.join(&segment);
+        let parent = path.parent().expect("segment parent");
+        let shared = if mode == 0o640 {
+            let subdirectory = Path::new(&segment)
+                .parent()
+                .expect("relative segment parent");
+            shared_directory(root, subdirectory)?
+        } else {
+            None
+        };
+        let missing = || Error::Corrupt {
+            segment: segment.clone(),
+            offset: 0,
+            len: committed_end,
+            what: "committed segment is missing".into(),
+        };
+        let (file, created) = if let Some((directory, group)) = &shared {
+            let name = entry_name(path.file_name().expect("segment filename"))?;
+            let (file, created) = open_shared_segment(directory, &name, committed_end == 0)
+                .map_err(|error| {
+                    if committed_end != 0 && error.kind() == io::ErrorKind::NotFound {
+                        missing()
+                    } else {
+                        error.into()
+                    }
+                })?;
+            if created {
+                share_entry(&file, *group, mode)?;
+            }
+            (file, created)
+        } else {
             create_directories(parent)?;
-        }
-        let existed = path.exists();
-        if !existed && committed_end != 0 {
-            return Err(Error::Corrupt {
-                segment,
-                offset: 0,
-                len: committed_end,
-                what: "committed segment is missing".into(),
-            });
-        }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(mode)
-            .open(&path)?;
+            let existed = path.exists();
+            if !existed && committed_end != 0 {
+                return Err(missing());
+            }
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(mode)
+                .open(&path)?;
+            (file, !existed)
+        };
         // An advisory exclusive lock names the actual file, and is inherited
         // by the durability worker's duplicate descriptor.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -127,8 +159,12 @@ impl SegmentWriter {
             boundary("truncate");
             file.sync_data()?;
         }
-        if !existed {
-            File::open(path.parent().expect("segment parent"))?.sync_all()?;
+        if created {
+            if let Some((directory, _)) = &shared {
+                directory.sync_all()?;
+            } else {
+                File::open(parent)?.sync_all()?;
+            }
         }
         for extent in punches {
             validate_punch(&segment, committed_end, extent)?;
@@ -411,6 +447,100 @@ fn punch(file: &File, extent: &Extent) -> Result<()> {
             "hole punching is unavailable on this platform".into(),
         ))
     }
+}
+
+fn shared_directory(root: &Path, relative: &Path) -> Result<Option<(File, u32)>> {
+    let mut directory = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(root)
+    {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = directory.metadata()?;
+    if metadata.mode() & 0o7777 != 0o2770 {
+        return Ok(None);
+    }
+    let group = metadata.gid();
+    // Anchor creation to the protected root. Its members can write entries
+    // there, so do not follow symlinks into another tree while setting modes.
+    for component in relative.components() {
+        let name = entry_name(component.as_os_str())?;
+        let created = if unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o700) } == 0
+        {
+            true
+        } else {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::AlreadyExists {
+                return Err(error.into());
+            }
+            false
+        };
+        let child = open_at(&directory, &name, libc::O_DIRECTORY, 0)?;
+        if created {
+            share_entry(&child, group, 0o2750)?;
+            directory.sync_all()?;
+        }
+        directory = child;
+    }
+    Ok(Some((directory, group)))
+}
+
+fn open_shared_segment(
+    directory: &File,
+    name: &CStr,
+    allow_create: bool,
+) -> io::Result<(File, bool)> {
+    if allow_create {
+        let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
+        match open_at(directory, name, flags, 0o600) {
+            Ok(file) => return Ok((file, true)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok((open_at(directory, name, libc::O_RDWR, 0)?, false))
+}
+
+fn entry_name(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_encoded_bytes())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+}
+
+fn open_at(
+    directory: &File,
+    name: &CStr,
+    flags: libc::c_int,
+    mode: libc::c_uint,
+) -> io::Result<File> {
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            flags | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            mode,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The successful open returned a new, owned descriptor.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn share_entry(entry: &File, group: u32, mode: u32) -> Result<()> {
+    let metadata = entry.metadata()?;
+    if metadata.gid() != group || metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(Error::Refused(
+            "new segment entry has unexpected ownership".into(),
+        ));
+    }
+    // Apply the explicit group access only to the new inode, independently of umask.
+    entry.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    entry.sync_all()?;
+    Ok(())
 }
 
 fn create_directories(path: &Path) -> Result<()> {

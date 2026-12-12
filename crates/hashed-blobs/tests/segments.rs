@@ -1,8 +1,9 @@
 use hashed_blobs::{DataKey, Extent, Hash, Preparation, Reader, SegmentWriter};
 use std::{
-    fs::OpenOptions,
+    fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::FileExt,
+    os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt},
+    process::Command,
 };
 fn open(root: &std::path::Path, end: u64) -> SegmentWriter {
     SegmentWriter::open(root, "segment.zst", end, &[], 0o600).unwrap()
@@ -26,6 +27,105 @@ fn put(writer: &mut SegmentWriter, p: &Preparation, bytes: &[u8]) -> Extent {
     writer.acknowledge(&group).unwrap();
     e
 }
+
+#[test]
+fn group_readback_under_restrictive_umask() {
+    const CHILD: &str = "HASHED_BLOBS_GROUP_READBACK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new("sh")
+            .args(["-c", "umask 077; exec \"$@\"", "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "segments::group_readback_under_restrictive_umask",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let shared = root.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o2770)).unwrap();
+    let preparation = prep(root);
+    let segment = "segments/current.hb";
+    let mut writer = SegmentWriter::open(&shared, segment, 0, &[], 0o640).unwrap();
+    let extent = put(&mut writer, &preparation, b"group-readable payload");
+    drop(writer);
+
+    let directory = fs::metadata(shared.join("segments")).unwrap();
+    let file = fs::metadata(shared.join(segment)).unwrap();
+    assert_eq!(
+        (directory.mode() & 0o7777, file.mode() & 0o7777),
+        (0o2750, 0o640)
+    );
+    let group = fs::metadata(&shared).unwrap().gid();
+    assert_eq!((directory.gid(), file.gid()), (group, group));
+    assert_eq!(
+        Reader::new(&shared).read(&[extent], None).unwrap(),
+        b"group-readable payload"
+    );
+
+    // Reopening an existing segment and creating another in that directory
+    // must both leave the existing modes alone.
+    fs::set_permissions(shared.join("segments"), fs::Permissions::from_mode(0o2700)).unwrap();
+    fs::set_permissions(shared.join(segment), fs::Permissions::from_mode(0o600)).unwrap();
+    drop(SegmentWriter::open(&shared, segment, file.len(), &[], 0o640).unwrap());
+    drop(SegmentWriter::open(&shared, "segments/next.hb", 0, &[], 0o640).unwrap());
+    assert_eq!(
+        fs::metadata(shared.join("segments")).unwrap().mode() & 0o7777,
+        0o2700
+    );
+    assert_eq!(
+        fs::metadata(shared.join(segment)).unwrap().mode() & 0o7777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(shared.join("segments/next.hb"))
+            .unwrap()
+            .mode()
+            & 0o7777,
+        0o640
+    );
+
+    drop(SegmentWriter::open(&shared, "private/current.hb", 0, &[], 0o600).unwrap());
+    assert_eq!(
+        fs::metadata(shared.join("private")).unwrap().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(shared.join("private/current.hb"))
+            .unwrap()
+            .mode()
+            & 0o777,
+        0o600
+    );
+
+    let private = root.join("private");
+    drop(SegmentWriter::open(&private, segment, 0, &[], 0o640).unwrap());
+    assert_eq!(
+        fs::metadata(private.join("segments")).unwrap().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(private.join(segment)).unwrap().mode() & 0o777,
+        0o600
+    );
+
+    symlink(&private, shared.join("outside")).unwrap();
+    assert!(SegmentWriter::open(&shared, "outside/escaped.hb", 0, &[], 0o640).is_err());
+    assert!(!private.join("escaped.hb").exists());
+}
+
 #[test]
 fn open_truncates_uncommitted_tail_and_committed_extents_never_move() {
     let dir = tempfile::tempdir().unwrap();
