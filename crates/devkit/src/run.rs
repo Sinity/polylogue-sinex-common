@@ -597,6 +597,10 @@ impl Run {
         }
     }
 
+    fn count(&self, status: TestStatus) -> usize {
+        self.tests.iter().filter(|t| t.status == status).count()
+    }
+
     fn result_json(&self, run_id: Option<i64>) -> Value {
         let tree = &self.tree;
         let clean =
@@ -605,18 +609,17 @@ impl Run {
             } else {
                 None
             };
+        // Keep the result independent of the number and length of test names.
+        // History owns the individual outcomes and their diagnostic output.
         let tests = self.test_reported.then(|| {
-            self.tests
-                .iter()
-                .filter(|test| !matches!(test.status, TestStatus::Ignored | TestStatus::Filtered))
-                .map(|test| {
-                    serde_json::json!({
-                        "binary": test.binary,
-                        "name": test.name,
-                        "status": test.status.as_str(),
-                    })
-                })
-                .collect::<Vec<_>>()
+            serde_json::json!({
+                "passed": self.count(TestStatus::Passed),
+                "failed": self.count(TestStatus::Failed),
+                "flaky": self.count(TestStatus::Flaky),
+                "skipped": self.count(TestStatus::Skipped),
+                "ignored": self.count(TestStatus::Ignored),
+                "filtered": self.count(TestStatus::Filtered),
+            })
         });
         serde_json::json!({
             "project": self.project,
@@ -624,6 +627,7 @@ impl Run {
             "head": tree.head,
             "git_tree": tree.git_tree,
             "clean": clean,
+            "dirty": tree.dirty,
             "observation_error": tree.observation_error,
             "job_id": self.job_id,
             "command": self.command,
@@ -635,7 +639,6 @@ impl Run {
     }
 
     fn summary(&self, elapsed: Duration, id: Option<i64>) -> String {
-        let count = |status| self.tests.iter().filter(|t| t.status == status).count();
         let errors = self
             .diagnostics
             .iter()
@@ -666,14 +669,14 @@ impl Run {
         if !self.tests.is_empty() {
             out += &format!(
                 "\n  reported tests: {} passed, {} failed, {} flaky, {} skipped ({} by ignore selection, {} filtered)",
-                count(TestStatus::Passed),
-                count(TestStatus::Failed),
-                count(TestStatus::Flaky),
-                count(TestStatus::Skipped)
-                    + count(TestStatus::Ignored)
-                    + count(TestStatus::Filtered),
-                count(TestStatus::Ignored),
-                count(TestStatus::Filtered)
+                self.count(TestStatus::Passed),
+                self.count(TestStatus::Failed),
+                self.count(TestStatus::Flaky),
+                self.count(TestStatus::Skipped)
+                    + self.count(TestStatus::Ignored)
+                    + self.count(TestStatus::Filtered),
+                self.count(TestStatus::Ignored),
+                self.count(TestStatus::Filtered)
             );
         }
         if self.test_reported && self.tests.is_empty() {

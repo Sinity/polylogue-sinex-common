@@ -70,13 +70,14 @@ opt-in, nextest output keeps its usual streams.
 The object contains `project`, `checkout` (the checkout root), `command`,
 `args` (the recorded xtask arguments), `job_id` (from `DEVKIT_JOB_ID`),
 `status` (`passed` or `failed`), and `run_id` (null unless finishing the
-history record succeeded). `tests` lists the reported outcomes as
-`{binary, name, status}`, excluding filtered and ignored tests. It is null
-when no nextest report was read, and an empty array for a report with no
-matching outcomes. Test output stays in the logs and history.
+history record succeeded). `tests` contains disjoint counts of `passed`, `failed`, `flaky`, `skipped`,
+`ignored` and `filtered` tests. It is null when there was no nextest report.
+The last two counts cover nextest's ignore and filter selections. Individual
+outcomes stay in history and logs.
 
 To confirm a clean source match, compare `checkout` and `head` to the expected
 values and require `clean: true`. `git_tree` is the committed Git tree.
+`dirty` holds the hash of local changes when present.
 `clean` is false for observed local changes and null when source identity
 is unavailable or the start and finish observations disagree. In the latter
 cases `observation_error` explains why and `git_tree` is null. As with history,

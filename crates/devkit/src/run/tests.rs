@@ -9,12 +9,15 @@ fn run_result_uses_reported_tests_and_leaves_unknown_source_unverified() {
     run.job_id = Some("fixture-job".into());
     assert!(run.result_json(None)["tests"].is_null());
     run.test_reported = true;
-    assert_eq!(run.result_json(None)["tests"], serde_json::json!([]));
+    assert_eq!(run.result_json(None)["tests"]["passed"], 0);
     run.tests.extend(
         [
             ("selected", TestStatus::Passed),
             ("excluded", TestStatus::Filtered),
             ("ignored", TestStatus::Ignored),
+            ("another", TestStatus::Passed),
+            ("rerun", TestStatus::Flaky),
+            ("unsupported", TestStatus::Skipped),
         ]
         .map(|(name, status)| TestOutcome {
             binary: "fixture".into(),
@@ -36,7 +39,10 @@ fn run_result_uses_reported_tests_and_leaves_unknown_source_unverified() {
     assert_eq!(result["run_id"], Value::Null);
     assert_eq!(
         result["tests"],
-        serde_json::json!([{"binary": "fixture", "name": "selected", "status": "passed"}])
+        serde_json::json!({
+            "passed": 2, "failed": 0, "flaky": 1,
+            "ignored": 1, "filtered": 1, "skipped": 1
+        })
     );
 }
 
