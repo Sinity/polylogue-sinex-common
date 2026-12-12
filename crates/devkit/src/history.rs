@@ -212,7 +212,7 @@ impl Store {
                 toolchain,
                 host,
                 std::process::id(),
-                env::var("DEVKIT_JOB_ID").ok(),
+                run.job_id,
                 millis(run.started),
                 run.tree.git_tree,
                 run.tree.observation_error,
@@ -231,11 +231,7 @@ impl Store {
             params![
                 id,
                 elapsed.as_millis() as i64,
-                if run.failure.is_some() {
-                    "failed"
-                } else {
-                    "passed"
-                },
+                run.status(),
                 run.failure,
                 run.tree.git_tree,
                 run.tree.observation_error,

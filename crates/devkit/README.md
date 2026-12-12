@@ -61,6 +61,34 @@ Nested Cargo commands use `devkit::cargo_command()`, which drops the parent's
 `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and `CARGO_PKG_*` so they do not
 invalidate build-script fingerprints.
 
+For a focused test job, set `DEVKIT_RUN_RESULT=json`. `Run::finish` writes one
+JSON object to stdout after checking the checkout and attempting to finish
+the history record. Reserve stdout for this object in the caller as well.
+Devkit sends test and command output to stderr in this mode. Without the
+opt-in, nextest output keeps its usual streams.
+
+The object contains `project`, `checkout` (the checkout root), `command`,
+`args` (the recorded xtask arguments), `job_id` (from `DEVKIT_JOB_ID`),
+`status` (`passed` or `failed`), and `run_id` (null unless finishing the
+history record succeeded). `tests` lists the reported outcomes as
+`{binary, name, status}`, excluding filtered and ignored tests. It is null
+when no nextest report was read, and an empty array for a report with no
+matching outcomes. Test output stays in the logs and history.
+
+To confirm a clean source match, compare `checkout` and `head` to the expected
+values and require `clean: true`. `git_tree` is the committed Git tree.
+`clean` is false for observed local changes and null when source identity
+is unavailable or the start and finish observations disagree. In the latter
+cases `observation_error` explains why and `git_tree` is null. As with history,
+source observation compares the checkout at the start and finish.
+
+An AgentCTL focused operation can set this environment variable and declare
+`result = "json"`. After `agentctl job wait`, read its attempt with
+`agentctl job result TASK --job-id JOB --attempt ATTEMPT --json`.
+Read the object from `value` when `page.complete` is true. For a larger
+result, retrieve the complete artifact using the result command's byte
+limit or its pagination. Failures before devkit finishes may have no result.
+
 `Run::nextest` builds and runs tests in one nextest invocation. Cargo's
 build-finished message ends the build stage. The runner records compiler
 diagnostics, then forwards test output. Nextest interprets the package,

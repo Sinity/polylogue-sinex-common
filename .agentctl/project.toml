@@ -8,7 +8,7 @@ root_markers = ["Cargo.toml", "flake.nix", "xtask"]
 kind = "nix-develop"
 command = ["nix", "develop", "--command"]
 cache_inputs = ["flake.nix", "flake.lock", "rust-toolchain.toml"]
-inherit = ["HOME", "USER", "PATH", "LANG", "XDG_RUNTIME_DIR"]
+inherit = ["HOME", "USER", "PATH", "LANG", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]
 unset = ["CARGO_TARGET_DIR", "DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "SQLX_OFFLINE"]
 
 [environment.values]
@@ -50,11 +50,12 @@ cache = "none"
 unit_properties = ["MemoryHigh=8G"]
 
 [operations.focused]
-description = "Selected shared-crate tests in the source-check queue"
+description = "Selected shared-crate tests with a typed run result"
 exec = ["cargo", "xtask", "test", "--locked"]
 arguments = "required"
 pool = "compile"
-result = "exit"
+result = "json"
+environment = { DEVKIT_RUN_RESULT = "json", CARGO_BUILD_JOBS = "2" }
 timeout_seconds = 1800
 scratch = "tmpfs"
 cache = "none"
