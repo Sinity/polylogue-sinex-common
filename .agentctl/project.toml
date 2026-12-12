@@ -25,7 +25,6 @@ exec = ["cargo", "xtask", "check"]
 pool = "bulk"
 result = "exit"
 timeout_seconds = 1800
-scratch = "tmpfs"
 cache = "none"
 
 [operations.fmt]
@@ -35,7 +34,6 @@ exec = ["cargo", "fmt", "--all"]
 pool = "interactive"
 result = "exit"
 timeout_seconds = 300
-scratch = "nvme"
 cache = "none"
 
 [operations.exec]
@@ -45,7 +43,6 @@ arguments = "required"
 pool = "bulk"
 result = "exit"
 timeout_seconds = 1800
-scratch = "nvme"
 cache = "none"
 unit_properties = ["MemoryHigh=8G"]
 
@@ -57,7 +54,6 @@ pool = "compile"
 result = "json"
 environment = { DEVKIT_RUN_RESULT = "json" }
 timeout_seconds = 1800
-scratch = "tmpfs"
 cache = "none"
 
 [operations.compile]
@@ -67,7 +63,6 @@ arguments = "required"
 pool = "compile"
 result = "exit"
 timeout_seconds = 1800
-scratch = "nvme"
 cache = "none"
 
 [operations.codex]
@@ -86,5 +81,4 @@ arguments = "required"
 pool = "compile"
 result = "exit"
 timeout_seconds = 1800
-scratch = "nvme"
 cache = "none"

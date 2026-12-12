@@ -1,7 +1,7 @@
 # Opens or updates the pull request in each product that moves it to newer
 # polylogue-sinex-common commits, on the product's `update-polylogue-sinex-common`
 # branch. Each product moves every workspace lock to this repository's newest
-# master commit. A push here starts it; a manual run repeats it.
+# master commit. A manual run can also move the locks to the current tip.
 #
 # Needs the repository secret COMMON_BUMP_TOKEN: a fine-grained token for
 # Sinity/polylogue and Sinity/sinex with Contents and Pull requests set to
@@ -11,6 +11,14 @@ name: Update product locks
 on:
   push:
     branches: [master]
+    # Keep the previous pin when only repository operations or contributor
+    # guidance changed. The next library update includes those commits.
+    paths-ignore:
+      - .agentctl/project.toml
+      - .github/workflows/**
+      - AGENTS.md
+      - README.md
+      - docs/development.md
   workflow_dispatch:
 
 concurrency:

@@ -72,10 +72,13 @@ tests, both products at once. Its jobs inform and are not required. A job's
 summary also gives the product's own check of the same master commit, so a
 product that was already failing is not mistaken for this change's fault.
 
-When `master` moves, the `Update product locks` workflow opens or updates a
-pull request in each product, on its `update-polylogue-sinex-common` branch,
-that moves every workspace lock to the new commit (Sinex's `fuzz/Cargo.lock`
-included). Each product's own checks decide when to merge. Convert affected
+The `Update product locks` workflow runs on pushes to `master`. It skips
+pushes confined to the CI workflows, AgentCTL descriptor, contributor
+instructions, this page and the development guide. A manual run always
+selects the current tip. The workflow opens or updates a pull request on
+each product's `update-polylogue-sinex-common` branch to move every workspace
+lock to the new commit (including Sinex's `fuzz/Cargo.lock`). Each product's
+own checks decide when to merge. Convert affected
 callers on the update branch; later updates start from the branch's current
 tip and keep its caller commits and pull request description, and a
 concurrent push rejects the update until the next run starts from the new
