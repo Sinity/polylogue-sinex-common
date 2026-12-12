@@ -242,3 +242,78 @@ fn polylogue_forms_bind_as_they_parse() {
     }
     assert!(queries >= 4, "{queries}");
 }
+
+#[test]
+fn partial_call_lineage_keeps_known_inputs_for_completion() {
+    use crate::scope::NodePath;
+    let parsed = crate::parse::parse_typed(
+        "query:recent | fields abs(case_eq(x, 1, len(y))) as size",
+        &support::sinex(),
+    )
+    .unwrap();
+    let root = NodePath::default()
+        .field("transforms")
+        .index(0)
+        .field("kind")
+        .field("columns")
+        .index(0)
+        .field("expression");
+    let call = root.field("arguments").index(0);
+    let length = call.field("arguments").index(2);
+    assert_eq!(
+        parsed
+            .typing
+            .operands()
+            .map(|op| (op.path, op.result.field.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(root, "abs"), (call, "case_eq"), (length, "len")],
+    );
+}
+
+#[test]
+fn deep_partial_calls_keep_known_paths_through_unknown_inputs() {
+    use crate::scope::{NodePath, Origin, PathElement};
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let depth = 1000;
+            let catalog = support::sinex();
+            let text = format!(
+                "query:recent | fields {}case_eq(x,1,len(y)){} as size",
+                "abs(".repeat(depth),
+                ")".repeat(depth)
+            );
+            let typed = || crate::parse::parse_typed(&text, &catalog).unwrap().typing;
+            let typing = typed();
+            assert_eq!(typing, typed());
+            let mut path = NodePath::default()
+                .field("transforms")
+                .index(0)
+                .field("kind")
+                .field("columns")
+                .index(0)
+                .field("expression");
+            for _ in 0..depth {
+                path.0.extend([
+                    PathElement::Field("arguments".into()),
+                    PathElement::Index(0),
+                ]);
+            }
+            let conditional = typing.operand(&path).unwrap();
+            assert!(matches!(conditional.result.origin, Origin::Generated));
+            assert!(typing.operand(&path.field("arguments").index(0)).is_none());
+            assert_eq!(
+                typing
+                    .operand(&path.field("arguments").index(2))
+                    .unwrap()
+                    .result
+                    .field
+                    .name,
+                "len"
+            );
+            assert_eq!(typing.operands().count(), depth + 2);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

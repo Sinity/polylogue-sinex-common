@@ -16,6 +16,7 @@ struct Token {
 fn tokens(text: &str, catalog: &Catalog) -> Result<Vec<Token>, Error> {
     let mut out = Vec::new();
     let mut i = 0;
+    let mut literal_end = 0;
     while i < text.len() {
         let c = text[i..].chars().next().unwrap();
         if c.is_whitespace() {
@@ -64,10 +65,17 @@ fn tokens(text: &str, catalog: &Catalog) -> Result<Vec<Token>, Error> {
         }
         // A declared reference is one literal up to whitespace or a delimiter,
         // so its own punctuation (`#`, `=`, `:`) stays inside it.
-        let literal_end = text[i..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '|' | ')' | ']' | ','))
-            .map_or(text.len(), |offset| i + offset);
-        if !text[i..literal_end].contains('"') && catalog.is_reference(&text[i..literal_end]) {
+        // Nested calls without spaces share a delimiter. Scan to it once.
+        // A quote disqualifies every candidate starting before it.
+        if i >= literal_end {
+            literal_end = text[i..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '|' | ')' | ']' | ',' | '"'))
+                .map_or(text.len(), |offset| i + offset);
+        }
+        if i < literal_end
+            && !text[literal_end..].starts_with('"')
+            && catalog.is_reference(&text[i..literal_end])
+        {
             i = literal_end;
             out.push(Token {
                 text: text[start..i].into(),
@@ -462,11 +470,7 @@ impl Parser<'_> {
     }
     fn relation(&mut self, inherited: Option<&Scope>) -> Result<(Query, Scope), Error> {
         crate::depth::deeper(|| {
-            let capture = self.check.captures.len();
-            if self.check.capture_types {
-                self.check.captures.push(None);
-            }
-            self.check.query_stack.push((capture, 0));
+            self.check.begin_query();
             let mut scope = self.check.relation_scope(inherited);
             let mut source = Source::Unit {
                 unit: scope.unit.clone(),
@@ -643,25 +647,14 @@ impl Parser<'_> {
                 } => self.check.expose_order_match(&mut scope, condition),
                 _ => {}
             }
-            let source_scope = self.check.capture_types.then(|| scope.clone());
-            let mut transform_scopes = Vec::new();
+            self.check.capture_scope(&scope);
             let mut transforms = Vec::new();
             while !self.query_end() {
                 if !self.take("|") {
                     return Err(self.error("expected `|` before a transform"));
                 }
-                self.check.query_stack.last_mut().unwrap().1 = transforms.len();
-                let before = self.check.capture_types.then(|| scope.clone());
                 transforms.push(self.transform(&mut scope)?);
-                if let Some(before) = before {
-                    transform_scopes.push((before, scope.clone()));
-                }
-            }
-            if let Some(source) = source_scope {
-                self.check.captures[capture] = Some(crate::check::typing::Capture {
-                    source,
-                    transforms: transform_scopes,
-                });
+                self.check.capture_scope(&scope);
             }
             self.check.query_stack.pop();
             Ok((
@@ -1213,7 +1206,7 @@ impl Parser<'_> {
             && self.next_is(1, "(")
             && self.catalog.function(&t.text)?.is_some()
         {
-            let right = self.primary(scope, Place::Argument)?;
+            let (right, _) = self.primary(scope, Place::Argument)?;
             self.check
                 .check_compare_expressions(scope, &left, &right, start)?;
             right
@@ -1232,46 +1225,47 @@ impl Parser<'_> {
     /// `term { (+|-) term }`, with `*` and `/` binding tighter. There are no
     /// parentheses in arithmetic; a parenthesis starts a condition group.
     fn expression(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
-        let mut left = self.term(scope, place)?;
-        while let Some(operator) = self.arithmetic_operator(false) {
-            let at = self.pos();
-            self.at += 1;
-            let right = self.term(scope, place)?;
-            left = self.arithmetic(scope, operator, left, right, at)?;
-        }
-        Ok(left)
+        self.arithmetic(scope, place, false).map(|(expr, _)| expr)
     }
-    fn term(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
-        let mut left = self.primary(scope, place)?;
-        while let Some(operator) = self.arithmetic_operator(true) {
+    // Carry the checked dimension of the accumulated left side. A chain of
+    // additions never needs to type its earlier terms again.
+    fn arithmetic(
+        &mut self,
+        scope: &Scope,
+        place: Place,
+        tight: bool,
+    ) -> Result<(Expression, FieldKind), Error> {
+        let next = |parser: &mut Self| {
+            if tight {
+                parser.primary(scope, place)
+            } else {
+                parser.arithmetic(scope, place, true)
+            }
+        };
+        let (mut left, mut kind) = next(self)?;
+        while let Some(operator) = self.arithmetic_operator(tight) {
             let at = self.pos();
             self.at += 1;
-            let right = self.primary(scope, place)?;
-            left = self.arithmetic(scope, operator, left, right, at)?;
+            let (right, right_kind) = next(self)?;
+            kind = crate::check::typing::check_arithmetic(
+                operator,
+                (&left, &kind),
+                (&right, &right_kind),
+                at,
+            )?;
+            left = Expression::Arithmetic {
+                operator,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
         }
-        Ok(left)
+        Ok((left, kind))
     }
     fn arithmetic_operator(&self, tight: bool) -> Option<Arithmetic> {
         let t = self.peek().filter(|t| !t.quoted)?;
         Arithmetic::parse(&t.text).filter(|operator| operator.binds_tightly() == tight)
     }
-    fn arithmetic(
-        &self,
-        scope: &Scope,
-        operator: Arithmetic,
-        left: Expression,
-        right: Expression,
-        at: usize,
-    ) -> Result<Expression, Error> {
-        self.check
-            .check_arithmetic(scope, operator, &left, &right, at)?;
-        Ok(Expression::Arithmetic {
-            operator,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
-    }
-    fn primary(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
+    fn primary(&mut self, scope: &Scope, place: Place) -> Result<(Expression, FieldKind), Error> {
         crate::depth::deeper(|| {
             let t = self
                 .peek()
@@ -1286,10 +1280,13 @@ impl Parser<'_> {
                     ));
                 }
                 self.at += 1;
-                return Ok(Expression::value(Value::Scalar {
-                    text: t.text,
-                    quoted: true,
-                }));
+                return Ok((
+                    Expression::value(Value::Scalar {
+                        text: t.text,
+                        quoted: true,
+                    }),
+                    FieldKind::Text,
+                ));
             }
             if is_symbol(&t.text) {
                 return Err(Error::new(
@@ -1303,24 +1300,37 @@ impl Parser<'_> {
             {
                 self.at += 2;
                 let mut arguments = Vec::new();
+                let mut kinds = Vec::new();
                 if !self.is(")") {
                     loop {
-                        arguments.push(self.expression(scope, Place::Argument)?);
+                        let (expr, kind) = self.arithmetic(scope, Place::Argument, false)?;
+                        arguments.push(expr);
+                        kinds.push(kind);
                         if !self.take(",") {
                             break;
                         }
                     }
                 }
                 self.expect(")")?;
-                self.check
-                    .check_function(scope, &function, &mut arguments, t.span.start)?;
-                return Ok(Expression::Function {
-                    name: function.name,
-                    arguments,
-                });
+                let kind = self.check.check_function(
+                    scope,
+                    &function,
+                    &mut arguments,
+                    &kinds,
+                    t.span.start,
+                )?;
+                return Ok((
+                    Expression::Function {
+                        name: function.name,
+                        arguments,
+                    },
+                    kind,
+                ));
             }
             self.at += 1;
-            self.check.word(scope, t.text, place, t.span.start)
+            let expr = self.check.word(scope, t.text, place, t.span.start)?;
+            let kind = self.check.expression_kind(scope, &expr);
+            Ok((expr, kind))
         })
     }
     fn cond(&self, start: usize, kind: ConditionKind) -> Condition {
@@ -2295,9 +2305,15 @@ pub(crate) fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>)
     } else {
         2
     };
+    let word: Vec<_> = word.to_lowercase().chars().collect();
     let mut found: Vec<(usize, &str)> = candidates
         .filter_map(|candidate| {
-            let distance = distance(&word.to_lowercase(), &candidate.to_lowercase());
+            let lower = candidate.to_lowercase();
+            // Lowercasing can change the number of Unicode scalar values.
+            if word.len().abs_diff(lower.chars().count()) > bound {
+                return None;
+            }
+            let distance = distance(&word, &lower.chars().collect::<Vec<_>>(), bound);
             (distance <= bound).then_some((distance, candidate))
         })
         .collect();
@@ -2308,23 +2324,29 @@ pub(crate) fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>)
         .map(|(_, word)| word.to_string())
         .collect()
 }
-fn distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
+// Only distances up to the correction threshold matter. Any edit path
+// within it stays in this band, including an adjacent transposition.
+fn distance(a: &[char], b: &[char], bound: usize) -> usize {
     let mut previous: Vec<usize> = (0..=b.len()).collect();
     let mut before = previous.clone();
+    let mut row = vec![bound + 1; b.len() + 1];
     for (i, ac) in a.iter().enumerate() {
-        let mut row = vec![i + 1; b.len() + 1];
-        for (j, bc) in b.iter().enumerate() {
+        let start = i.saturating_sub(bound);
+        let end = b.len().min(i + bound + 1);
+        row[start] = if start == 0 { i + 1 } else { bound + 1 };
+        for j in start..end {
             row[j + 1] = (previous[j + 1] + 1)
                 .min(row[j] + 1)
-                .min(previous[j] + usize::from(ac != bc));
-            if i > 0 && j > 0 && *ac == b[j - 1] && a[i - 1] == *bc {
+                .min(previous[j] + usize::from(*ac != b[j]));
+            if i > 0 && j > 0 && *ac == b[j - 1] && a[i - 1] == b[j] {
                 row[j + 1] = row[j + 1].min(before[j - 1] + 1);
             }
         }
-        before = previous;
-        previous = row;
+        if end < b.len() {
+            row[end + 1] = bound + 1;
+        }
+        std::mem::swap(&mut before, &mut previous);
+        std::mem::swap(&mut previous, &mut row);
     }
     previous[b.len()]
 }

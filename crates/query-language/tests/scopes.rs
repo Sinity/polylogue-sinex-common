@@ -115,7 +115,7 @@ fn group_scopes_keep_types_closed_values_lineage_and_raw_text() {
             tree["transforms"][2]["kind"]["condition"]["kind"]["value"]["text"],
             "001"
         );
-        for operand in &bound.typing().operands {
+        for operand in bound.typing().operands() {
             assert!(
                 !value_at(&tree, &operand.path).is_null(),
                 "{:?}",
@@ -182,9 +182,8 @@ fn nested_and_related_uses_have_their_actual_unit_and_distinct_addresses() {
             .is_some()
     );
     let children: Vec<_> = typing
-        .operands
-        .iter()
-        .filter(|operand| operand.unit.as_deref() == Some("children"))
+        .operands()
+        .filter(|operand| operand.unit == Some("children"))
         .collect();
     assert_eq!(children.len(), 2);
     assert!(
@@ -194,8 +193,7 @@ fn nested_and_related_uses_have_their_actual_unit_and_distinct_addresses() {
     );
     assert_ne!(children[0].path, children[1].path);
     let nested = typing
-        .operands
-        .iter()
+        .operands()
         .find(|operand| {
             operand.path
                 == nested_path
@@ -207,7 +205,7 @@ fn nested_and_related_uses_have_their_actual_unit_and_distinct_addresses() {
         .unwrap();
     assert_eq!(nested.result.field.kind, FieldKind::Text);
     let tree = serde_json::to_value(bound.query()).unwrap();
-    for operand in &typing.operands {
+    for operand in typing.operands() {
         assert!(!value_at(&tree, &operand.path).is_null());
     }
     assert_eq!(
@@ -530,7 +528,7 @@ fn expressions_carry_their_dimension() {
         assert_eq!(scope.field(name).unwrap().field.kind, kind, "{name}");
     }
     let tree = serde_json::to_value(bound.query()).unwrap();
-    for operand in &bound.typing().operands {
+    for operand in bound.typing().operands() {
         assert!(
             !value_at(&tree, &operand.path).is_null(),
             "{:?}",
@@ -565,17 +563,16 @@ fn sequence_and_attachment_conditions_keep_each_declared_scope() {
         "events where seq(command:001 -> command:002) with children(command)[command:003]",
         &catalog,
     );
-    assert_eq!(bound.typing().operands.len(), 4);
+    assert_eq!(bound.typing().operands().count(), 4);
     assert!(
         bound
             .typing()
-            .operands
-            .iter()
-            .all(|operand| operand.unit.as_deref() == Some("children")
+            .operands()
+            .all(|operand| operand.unit == Some("children")
                 && operand.result.field.kind == FieldKind::Integer)
     );
     let tree = serde_json::to_value(bound.query()).unwrap();
-    for operand in &bound.typing().operands {
+    for operand in bound.typing().operands() {
         assert!(!value_at(&tree, &operand.path).is_null());
     }
 }
@@ -756,4 +753,116 @@ fn sequence_patterns_survive_parent_projection() {
     assert!(matched.field("parent.source").is_some());
     assert!(matched.field("parent.id").is_none());
     assert!(matched.field("step.tool").is_some());
+}
+
+#[test]
+fn written_operands_keep_their_order_paths_and_types_across_aliases() {
+    let catalog = catalog("events");
+    let bound = checked(
+        "events | fields abs(cost + 2) / n as share, payload.key + 1 as value | fields share + 1 as next",
+        &catalog,
+    );
+    assert_eq!(
+        query_id(bound.query(), &catalog, &BTreeMap::new())
+            .unwrap()
+            .to_string(),
+        "a501c982f62c9a5ab3695b37aedc29a23647cd563e90256984bc365a1cace200",
+    );
+    let (_, typing) = bound.into_parts();
+    let column = |step, i| {
+        transform(step)
+            .field("columns")
+            .index(i)
+            .field("expression")
+    };
+    let share = column(0, 0);
+    let input = share.field("left").field("arguments").index(0);
+    let expected = [
+        (share.clone(), "abs_over_n", FieldKind::Money),
+        (share.field("left"), "abs", FieldKind::Money),
+        (input.clone(), "cost_plus_2", FieldKind::Money),
+        (input.field("left"), "cost", FieldKind::Money),
+        (share.field("right"), "n", FieldKind::Integer),
+        (column(0, 1), "payload_key_plus_1", FieldKind::Json),
+        (column(0, 1).field("left"), "payload.key", FieldKind::Json),
+        (column(1, 0), "share_plus_1", FieldKind::Money),
+        (column(1, 0).field("left"), "share", FieldKind::Money),
+    ];
+    let mut operands = typing.operands();
+    for (path, name, kind) in expected {
+        let operand = operands.next().unwrap();
+        assert_eq!(operand.path, path);
+        assert_eq!(operand.unit, Some("events"));
+        assert_eq!(operand.result.field.name, name);
+        assert_eq!(operand.result.field.kind, kind);
+        assert_eq!(typing.operand(&path), Some(operand));
+    }
+    assert!(operands.next().is_none());
+    // Literals are part of lineage. A field's own lineage is not syntax
+    // written at its use site.
+    let sum = typing.operand(&input).unwrap();
+    assert!(
+        matches!(&sum.result.origin, Origin::Function { name, arguments, rule: TypeRule::Fixed }
+        if name == "+" && arguments[1].field.kind == FieldKind::Integer
+        && matches!(&arguments[0].origin, Origin::Catalog { field, .. } if field == "cost"))
+    );
+    assert!(typing.operand(&input.field("right")).is_none());
+    let alias = column(1, 0).field("left");
+    assert_eq!(
+        typing.operand(&alias).unwrap().result.origin,
+        typing.operand(&share).unwrap().result.origin
+    );
+    assert!(typing.operand(&alias.field("left")).is_none());
+}
+
+#[test]
+fn arithmetic_refusals_preserve_operator_and_enclosing_span_positions() {
+    let mut catalog = catalog("events");
+    let bad = "events | fields cost + n * 2 as total";
+    let error = parse(bad, &catalog).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidQuery);
+    assert_eq!(error.message, "`+` cannot combine money and a number");
+    assert_eq!((error.position, error.length), (bad.find('+').unwrap(), 1));
+
+    let query = parse("events | fields cost + cost * 2 as total", &catalog).unwrap();
+    catalog.units[0]
+        .fields
+        .iter_mut()
+        .find(|f| f.name == "cost")
+        .unwrap()
+        .kind = FieldKind::Time;
+    let error = bind(&query, &catalog).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidQuery);
+    assert_eq!(error.message, "`*` cannot combine a time and a number");
+    assert_eq!(
+        (error.position, error.length),
+        (query.transforms[0].span.start, 1)
+    );
+    assert_eq!(error.suggestion, None);
+}
+
+#[test]
+fn visible_fields_keep_first_declarations_and_matched_overrides() {
+    let mut catalog = catalog("events");
+    catalog.units[0].fields.extend([
+        field("id", FieldKind::Text),
+        field("match.command", FieldKind::Bool),
+    ]);
+    let bound = checked("events | join near (children) within 1h", &catalog);
+    let scopes = &bound.typing().queries[0];
+    assert_eq!(
+        scopes.source.field("id").unwrap().field.kind,
+        FieldKind::Reference
+    );
+    let after = &scopes.transforms[0].after;
+    assert!(
+        after
+            .fields
+            .windows(2)
+            .all(|w| w[0].field.name < w[1].field.name)
+    );
+    let command = after.field("match.command").unwrap();
+    assert_eq!(command.field.kind, FieldKind::Integer);
+    assert!(matches!(&command.origin, Origin::Matched { input }
+        if matches!(&input.origin, Origin::Catalog { unit, field } if unit == "children" && field == "command")));
 }

@@ -112,3 +112,121 @@ proptest! {
         on_small_stack(move || exercise(&text));
     }
 }
+
+#[test]
+fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
+    use query_language::{
+        catalog::FieldKind,
+        identity::query_id,
+        scope::{NodePath, Origin, PathElement},
+    };
+    let catalog = support::sinex();
+    on_small_stack(move || {
+        for terms in [300, 1000] {
+            let text = format!(
+                "commands | fields {}exit_code as total",
+                "exit_code + ".repeat(terms - 1)
+            );
+            let query = parse(&text, &catalog).unwrap();
+            let bound = bind(&query, &catalog).unwrap();
+            assert_eq!(bound.clone(), bound);
+            let (tree, typing) = bound.into_parts();
+            assert_eq!(tree, query);
+            let id = query_id(&tree, &catalog, &Default::default()).unwrap();
+            let rendered = format_query(&tree, &catalog).unwrap();
+            let reparsed = parse(&rendered, &catalog).unwrap();
+            assert_eq!(
+                query_id(&reparsed, &catalog, &Default::default()).unwrap(),
+                id
+            );
+            let mut path = NodePath::default()
+                .field("transforms")
+                .index(0)
+                .field("kind")
+                .field("columns")
+                .index(0)
+                .field("expression");
+            let root = typing.operand(&path).unwrap();
+            assert_eq!(root.result.field.kind, FieldKind::Integer);
+            assert_eq!(
+                root.result.field.name,
+                format!("{}exit_code", "exit_code_plus_".repeat(terms - 1))
+            );
+            assert_eq!(
+                &root.result.origin,
+                &typing.queries[0].transforms[0]
+                    .after
+                    .field("total")
+                    .unwrap()
+                    .origin
+            );
+            let prefix = typing.operand(&path.field("left")).unwrap();
+            assert!(prefix.result.field.name.is_empty());
+            assert_eq!(prefix.result.field.kind, FieldKind::Integer);
+            path.0
+                .extend((1..terms).map(|_| PathElement::Field("left".into())));
+            let first = typing.operand(&path).unwrap();
+            assert!(
+                matches!(&first.result.origin, Origin::Catalog { unit, field }
+                if unit == "commands" && field == "exit_code")
+            );
+            assert_eq!(typing.operands().count(), 2 * terms - 1);
+        }
+    });
+}
+
+#[test]
+fn repeated_projections_keep_all_inputs_without_unfolding_them() {
+    use query_language::scope::{Origin, TypeRule};
+    on_small_stack(|| {
+        for (catalog, unit, name) in [
+            (support::polylogue(), "sessions", "words"),
+            (support::sinex(), "commands", "exit_code"),
+        ] {
+            let text = format!(
+                "{unit} | fields {name} as n{}",
+                " | fields case_eq(n,n,n) as n".repeat(DEPTH)
+            );
+            let query = parse(&text, &catalog).unwrap();
+            let bound = bind(&query, &catalog).unwrap();
+            assert_eq!(bound, bind(&query, &catalog).unwrap());
+            assert_eq!(bound.typing().operands().count(), 1 + DEPTH * 4);
+            let last = bound.typing().queries[0].transforms[DEPTH]
+                .after
+                .field("n")
+                .unwrap()
+                .clone();
+            drop(bound);
+            // Only the first comparison changes. The selected value and all
+            // outer calls have identical types, names and input rules.
+            let other = text.replacen("case_eq(n,n,n)", "case_eq(n,1,n)", 1);
+            let changed = bind(&parse(&other, &catalog).unwrap(), &catalog).unwrap();
+            let different = changed.typing().queries[0].transforms[DEPTH]
+                .after
+                .field("n")
+                .unwrap();
+            assert_eq!(last.field, different.field);
+            assert_ne!(&last, different);
+            let mut info = &last;
+            for _ in 0..DEPTH {
+                let Origin::Function {
+                    name,
+                    arguments,
+                    rule: TypeRule::Input(2),
+                } = &info.origin
+                else {
+                    panic!("expected conditional")
+                };
+                assert_eq!(name, "case_eq");
+                let [a, b, c] = arguments.as_slice() else {
+                    panic!("expected three inputs")
+                };
+                assert!(std::ptr::eq(&**a, &**b) && std::ptr::eq(&**b, &**c));
+                info = c;
+            }
+            assert!(
+                matches!(&info.origin, Origin::Catalog { unit: u, field } if u == unit && field == name)
+            );
+        }
+    });
+}

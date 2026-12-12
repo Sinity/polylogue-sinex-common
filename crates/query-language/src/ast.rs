@@ -274,20 +274,35 @@ impl Expression {
     }
     /// The column name this expression produces when no `as` name is given.
     pub fn column(&self) -> String {
+        let mut name = String::new();
+        self.append_column(&mut name);
+        name
+    }
+    fn append_column(&self, out: &mut String) {
         crate::depth::deeper(|| match self {
-            Self::Field { name } => name.replace(['.', '-'], "_"),
-            Self::Value { value } => value
-                .text()
-                .unwrap_or("value")
-                .chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
-                .collect(),
-            Self::Function { name, .. } => name.clone(),
+            Self::Field { name } => out.extend(
+                name.chars()
+                    .map(|c| if matches!(c, '.' | '-') { '_' } else { c }),
+            ),
+            Self::Value { value } => out.extend(
+                value
+                    .text()
+                    .unwrap_or("value")
+                    .chars()
+                    .map(|c| if c.is_alphanumeric() { c } else { '_' }),
+            ),
+            Self::Function { name, .. } => out.push_str(name),
             Self::Arithmetic {
                 operator,
                 left,
                 right,
-            } => format!("{}_{}_{}", left.column(), operator.word(), right.column()),
+            } => {
+                left.append_column(out);
+                out.push('_');
+                out.push_str(operator.word());
+                out.push('_');
+                right.append_column(out);
+            }
         })
     }
 }

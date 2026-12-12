@@ -21,13 +21,12 @@ fn fields(catalog: &Catalog, unit: &str) -> Fields {
         .unwrap_or_default()
 }
 fn field(scope: &Fields, expression: &Expression, catalog: &Catalog) -> Option<Field> {
-    match expression {
+    crate::depth::deeper(|| match expression {
         Expression::Field { name } => scope.get(name).cloned(),
         Expression::Function { name, arguments } if name == "case_eq" || name == "abs" => arguments
             .get(if name == "abs" { 0 } else { 2 })
             .and_then(|argument| field(scope, argument, catalog)),
         Expression::Function { name, .. } => Some(Field {
-            name: expression.column(),
             kind: catalog
                 .function(name)
                 .ok()
@@ -40,7 +39,6 @@ fn field(scope: &Fields, expression: &Expression, catalog: &Catalog) -> Option<F
             left,
             right,
         } => Some(Field {
-            name: expression.column(),
             kind: crate::scope::arithmetic_kind(
                 *operator,
                 &field(scope, left, catalog)?.kind,
@@ -49,7 +47,7 @@ fn field(scope: &Fields, expression: &Expression, catalog: &Catalog) -> Option<F
             ..Field::default()
         }),
         _ => None,
-    }
+    })
 }
 fn value(value: &mut Value, field: &Field) {
     crate::depth::deeper(|| match value {

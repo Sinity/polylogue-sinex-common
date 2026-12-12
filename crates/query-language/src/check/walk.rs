@@ -13,11 +13,7 @@ impl Checker<'_> {
     /// Check `query` and record its scopes; returns the scope it ends in.
     pub fn query(&mut self, query: &mut Query, inherited: Option<&Scope>) -> Result<Scope, Error> {
         crate::depth::deeper(|| {
-            let capture = self.captures.len();
-            if self.capture_types {
-                self.captures.push(None);
-            }
-            self.query_stack.push((capture, 0));
+            self.begin_query();
             let mut scope = self.relation_scope(inherited);
             match &mut query.source {
                 Source::Unit { unit, implicit, .. } => {
@@ -74,21 +70,10 @@ impl Checker<'_> {
             {
                 self.expose_order_match(&mut scope, condition);
             }
-            let source_scope = self.capture_types.then(|| scope.clone());
-            let mut transform_scopes = Vec::new();
-            for (index, transform) in query.transforms.iter_mut().enumerate() {
-                self.query_stack.last_mut().unwrap().1 = index;
-                let before = self.capture_types.then(|| scope.clone());
+            self.capture_scope(&scope);
+            for transform in &mut query.transforms {
                 self.transform(transform, &mut scope)?;
-                if let Some(before) = before {
-                    transform_scopes.push((before, scope.clone()));
-                }
-            }
-            if let Some(source) = source_scope {
-                self.captures[capture] = Some(typing::Capture {
-                    source,
-                    transforms: transform_scopes,
-                });
+                self.capture_scope(&scope);
             }
             self.query_stack.pop();
             Ok(scope)
@@ -129,7 +114,9 @@ impl Checker<'_> {
                         }
                         Expression::Field { name }
                             if name == "rank" && !self.may_have_field(scope, "rank") => {}
-                        _ => self.expression(&mut key.expression, scope, Place::Condition, at)?,
+                        _ => {
+                            self.expression(&mut key.expression, scope, Place::Condition, at)?;
+                        }
                     }
                 }
             }
@@ -250,7 +237,7 @@ impl Checker<'_> {
                     self.check_between(scope, left, from, to, start)?;
                 }
                 ConditionKind::TimeRange { left, .. } => {
-                    self.expression(left, scope, Place::Condition, start)?
+                    self.expression(left, scope, Place::Condition, start)?;
                 }
                 ConditionKind::In { left, query } => {
                     self.expression(left, scope, Place::Condition, start)?;
@@ -339,7 +326,7 @@ impl Checker<'_> {
         scope: &Scope,
         place: Place,
         at: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<FieldKind, Error> {
         crate::depth::deeper(|| {
             match expression {
                 Expression::Value { .. } => {}
@@ -356,22 +343,23 @@ impl Checker<'_> {
                         )
                     })?;
                     name.clone_from(&function.name);
-                    for argument in arguments.iter_mut() {
-                        self.expression(argument, scope, Place::Argument, at)?;
-                    }
-                    self.check_function(scope, &function, arguments, at)?;
+                    let kinds = arguments
+                        .iter_mut()
+                        .map(|argument| self.expression(argument, scope, Place::Argument, at))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return self.check_function(scope, &function, arguments, &kinds, at);
                 }
                 Expression::Arithmetic {
                     operator,
                     left,
                     right,
                 } => {
-                    self.expression(left, scope, place, at)?;
-                    self.expression(right, scope, place, at)?;
-                    self.check_arithmetic(scope, *operator, left, right, at)?;
+                    let l = self.expression(left, scope, place, at)?;
+                    let r = self.expression(right, scope, place, at)?;
+                    return typing::check_arithmetic(*operator, (left, &l), (right, &r), at);
                 }
             }
-            Ok(())
+            Ok(self.expression_kind(scope, expression))
         })
     }
     fn arguments(
@@ -385,7 +373,7 @@ impl Checker<'_> {
                 match argument {
                     ExtensionArgument::Field(name) => self.check_field(scope, name, at)?,
                     ExtensionArgument::Expression(expression) => {
-                        self.expression(expression, scope, Place::Column, at)?
+                        self.expression(expression, scope, Place::Column, at)?;
                     }
                     ExtensionArgument::Condition(condition) => self.condition(condition, scope)?,
                     ExtensionArgument::Query(query) => {

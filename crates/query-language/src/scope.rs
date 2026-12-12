@@ -3,6 +3,7 @@
 //! These owned facts describe the language's declared types. Products retain
 //! physical types (for example filesystem paths and refined JSON schemas) and
 //! propagate them through the declared origins; they do not infer transforms again.
+use crate::depth::deeper;
 use crate::{
     ast::{AggregateFunction, Arithmetic},
     catalog::{Field, FieldKind, OutputSource},
@@ -49,7 +50,7 @@ pub enum Origin {
     },
     Group {
         operand: NodePath,
-        input: Box<FieldInfo>,
+        input: FieldInfo,
     },
     Function {
         name: String,
@@ -64,14 +65,131 @@ pub enum Origin {
     },
     /// A field of an order relation's or join's inner row, reached as `match.F`.
     Matched {
-        input: Box<FieldInfo>,
+        input: FieldInfo,
     },
     Generated,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldInfo {
+/// A reference to one immutable result. Multiple uses of a projected field
+/// share the same result, including all of its inputs.
+#[derive(Clone)]
+pub struct FieldInfo(Arc<FieldResult>);
+#[derive(Clone)]
+pub struct FieldResult {
     pub field: Field,
     pub origin: Origin,
+}
+impl std::ops::Deref for FieldInfo {
+    type Target = FieldResult;
+    fn deref(&self) -> &FieldResult {
+        &self.0
+    }
+}
+impl FieldInfo {
+    pub(crate) fn new(field: Field, origin: Origin) -> Self {
+        Self(Arc::new(FieldResult { field, origin }))
+    }
+    pub(crate) fn rename(&mut self, name: &str) {
+        if self.field.name != name {
+            Arc::make_mut(&mut self.0).field.name = name.into();
+        }
+    }
+    pub(crate) fn id(&self) -> *const FieldResult {
+        Arc::as_ptr(&self.0)
+    }
+    pub(crate) fn origin_mut(&mut self) -> &mut Origin {
+        &mut Arc::make_mut(&mut self.0).origin
+    }
+}
+// Borrow one step at a time for comparison and diagnostics. Recursively
+// formatting or comparing both sides of every edge would unfold a DAG.
+#[derive(Debug, PartialEq)]
+enum Step<'a> {
+    Leaf(&'a Origin),
+    Group(&'a NodePath),
+    Matched,
+    Function(&'a str, TypeRule),
+    Aggregate(&'a NodePath, &'a AggregateFunction, TypeRule),
+}
+impl Origin {
+    fn step(&self) -> (Step<'_>, &[FieldInfo]) {
+        match self {
+            Self::Group { operand, input } => (Step::Group(operand), std::slice::from_ref(input)),
+            Self::Matched { input } => (Step::Matched, std::slice::from_ref(input)),
+            Self::Function {
+                name,
+                rule,
+                arguments,
+            } => (Step::Function(name, *rule), arguments),
+            Self::Aggregate {
+                at,
+                function,
+                rule,
+                inputs,
+            } => (Step::Aggregate(at, function, *rule), inputs),
+            Self::Catalog { .. } | Self::Output { .. } | Self::Generated => (Step::Leaf(self), &[]),
+        }
+    }
+}
+impl Eq for FieldInfo {}
+impl PartialEq for FieldInfo {
+    fn eq(&self, other: &Self) -> bool {
+        Comparison::default().field(self, other)
+    }
+}
+// Keep one set of visited pairs for a whole snapshot, since successive
+// scopes and written operands can all refer to the same lineage.
+#[derive(Default)]
+struct Comparison(std::collections::HashSet<(*const FieldResult, *const FieldResult)>);
+impl Comparison {
+    fn field(&mut self, left: &FieldInfo, right: &FieldInfo) -> bool {
+        if left.id() == right.id() {
+            return true;
+        }
+        let mut pending = vec![(left, right)];
+        while let Some((a, b)) = pending.pop() {
+            if a.id() == b.id() || !self.0.insert((a.id(), b.id())) {
+                continue;
+            }
+            let (left, x) = a.origin.step();
+            let (right, y) = b.origin.step();
+            if a.field != b.field || left != right || x.len() != y.len() {
+                return false;
+            }
+            pending.extend(x.iter().zip(y));
+        }
+        true
+    }
+    fn scope(&mut self, a: &Scope, b: &Scope) -> bool {
+        a.unit == b.unit
+            && a.match_units == b.match_units
+            && (Arc::ptr_eq(&a.fields, &b.fields)
+                || pairs(&a.fields, &b.fields, |x, y| self.field(x, y)))
+    }
+}
+fn pairs<T>(a: &[T], b: &[T], mut equal: impl FnMut(&T, &T) -> bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equal(x, y))
+}
+impl std::fmt::Debug for FieldInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (step, inputs) = self.origin.step();
+        f.debug_struct("FieldInfo")
+            .field("field", &self.field)
+            .field("origin", &step)
+            .field(
+                "inputs",
+                &inputs.iter().map(|i| &i.field.name).collect::<Vec<_>>(),
+            )
+            .finish()
+    }
+}
+impl Drop for FieldResult {
+    fn drop(&mut self) {
+        if self.origin.step().1.is_empty() {
+            return;
+        }
+        let origin = std::mem::replace(&mut self.origin, Origin::Generated);
+        deeper(move || drop(origin));
+    }
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
@@ -97,26 +215,45 @@ pub struct QueryScope {
     pub source: Scope,
     pub transforms: Vec<TransformScope>,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypedOperand {
-    pub path: NodePath,
-    pub unit: Option<String>,
-    pub result: FieldInfo,
-}
+mod operands;
+pub use operands::TypedOperand;
+pub(crate) use operands::{OperandNode, OperandRoot, Step as Input};
+
 /// Associated only with the tree returned alongside it by shared binding.
 /// Cloning this snapshot does not validate a modified syntax tree; bind again
 /// after transformations or catalog/schema changes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Eq)]
 pub struct Typing {
     pub queries: Vec<QueryScope>,
-    pub operands: Vec<TypedOperand>,
+    pub(crate) roots: Vec<OperandRoot>,
+}
+impl PartialEq for Typing {
+    fn eq(&self, other: &Self) -> bool {
+        let mut comparison = Comparison::default();
+        pairs(&self.queries, &other.queries, |a, b| {
+            a.path == b.path
+                && comparison.scope(&a.source, &b.source)
+                && pairs(&a.transforms, &b.transforms, |x, y| {
+                    comparison.scope(&x.before, &y.before) && comparison.scope(&x.after, &y.after)
+                })
+        }) && pairs(&self.roots, &other.roots, |a, b| {
+            a.path == b.path
+                && a.unit == b.unit
+                && pairs(&a.nodes, &b.nodes, |x, y| {
+                    x.step == y.step
+                        && x.end == y.end
+                        && match (&x.result, &y.result) {
+                            (Some(l), Some(r)) => comparison.field(l, r),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                })
+        })
+    }
 }
 impl Typing {
     pub fn query(&self, path: &NodePath) -> Option<&QueryScope> {
         self.queries.iter().find(|query| &query.path == path)
-    }
-    pub fn operand(&self, path: &NodePath) -> Option<&TypedOperand> {
-        self.operands.iter().find(|operand| &operand.path == path)
     }
 }
 
