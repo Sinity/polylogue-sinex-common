@@ -444,6 +444,39 @@ fn word_value(kind: &ValueKind, word: &str, flag: &str) -> Result<Value, Failure
     }
 }
 
+/// Decode one field from flat HTTP query pairs. Only the enclosing
+/// operation knows which pairs are envelope options. Step fields such
+/// as cursor and format are ordinary fields of the selected verb.
+pub(crate) fn http_argument(
+    description: &OperationDescription,
+    arguments: &mut Map<String, Value>,
+    key: &str,
+    text: &str,
+) -> Result<(), Failure> {
+    let field = property(description, key)
+        .ok_or_else(|| bad_request(format!("unknown query field {key}")))?;
+    let kind = value_kind(field, &description.input_schema);
+    if matches!(&kind, ValueKind::List(item) if **item == ValueKind::Text) {
+        arguments
+            .entry(key)
+            .or_insert_with(|| Value::Array(vec![]))
+            .as_array_mut()
+            .expect("HTTP repeated values form a list")
+            .push(Value::String(text.into()));
+        return Ok(());
+    }
+    if arguments.contains_key(key) {
+        return Err(bad_request(format!("duplicate {key}")));
+    }
+    let value = match kind {
+        ValueKind::Text => Value::String(text.into()),
+        ValueKind::Boolean => Value::Bool(matches!(text, "" | "true" | "1")),
+        _ => declared_word(description, key, &ValueKind::Json, text, key)?,
+    };
+    arguments.insert(key.into(), value);
+    Ok(())
+}
+
 impl OperationDeclarations {
     /// The row a command line names: the longest matching command, else the
     /// default operation with every word its own.
@@ -498,26 +531,9 @@ impl OperationDeclarations {
                 key.as_str(),
                 "request_id" | "cursor" | "deadline" | "budget_tokens" | "fresh"
             );
-            if !canonical && !reserved && property(description, key).is_some() {
-                let kind = kind_of(description, key);
-                if matches!(&kind, ValueKind::List(item) if **item == ValueKind::Text) {
-                    arguments
-                        .entry(key.clone())
-                        .or_insert_with(|| Value::Array(vec![]))
-                        .as_array_mut()
-                        .expect("HTTP repeated values form a list")
-                        .push(Value::String(text.clone()));
-                    continue;
-                }
-                if !seen.insert(key.clone()) {
-                    return Err(bad_request(format!("duplicate {key}")));
-                }
-                let value = match kind {
-                    ValueKind::Text => Value::String(text.clone()),
-                    ValueKind::Boolean => Value::Bool(matches!(text.as_str(), "" | "true" | "1")),
-                    _ => declared_word(description, key, &ValueKind::Json, text, key)?,
-                };
-                arguments.insert(key.clone(), value);
+            if !canonical && !reserved && (key != "format" || property(description, key).is_some())
+            {
+                http_argument(description, &mut arguments, key, text)?;
                 continue;
             }
             if !seen.insert(key.clone()) {

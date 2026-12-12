@@ -621,6 +621,12 @@ mean true. `request_id`, `cursor`, `deadline`, `budget_tokens` and `fresh`
 are envelope fields; a declared argument called `format` remains an argument.
 Repeated non-list keys are refused.
 
+A GET route that accepts a single step chooses the allowed verb and passes
+only its fields to `StepDeclarations::parse_http_step(verb, pairs)`.
+It uses the same flat field decoder and validates the result against that
+verb. A declared step cursor belongs to the step. The returned JSON object
+includes `verb` and keeps missing fields absent.
+
 An `operation` or `arguments` query key selects canonical envelope mode.
 It deserializes one envelope, preserves the original argument JSON and
 omitted argument defaults, rejects duplicate keys and requires the operation

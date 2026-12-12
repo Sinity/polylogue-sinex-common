@@ -730,6 +730,59 @@ fn null_limit_steps() -> StepDeclarations {
 }
 
 #[test]
+fn http_step_uses_the_selected_verb_without_a_request_envelope() {
+    let fields = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let steps = verbs();
+    let read = fields(&[
+        ("show", "one,two"),
+        ("show", "three"),
+        ("include_tools", ""),
+        ("view", "dialogue"),
+    ]);
+    assert_eq!(
+        steps.parse_http_step("read", &read).unwrap(),
+        json!({"verb":"read", "view":"dialogue", "show":["one,two", "three"], "include_tools":true})
+    );
+    assert!(steps.parse_http_step("missing", &[]).is_err());
+    assert!(steps.parse_http_step("number", &[]).is_err());
+    for invalid in [
+        fields(&[("view", "invalid")]),
+        fields(&[("view", "dialogue"), ("view", "transcript")]),
+        fields(&[("verb", "note")]),
+        fields(&[("operation", "note")]),
+        fields(&[("request_id", "replacement")]),
+        fields(&[("arguments", "{}")]),
+    ] {
+        assert!(
+            steps.parse_http_step("read", &invalid).is_err(),
+            "{invalid:?}"
+        );
+    }
+    let limits = null_limit_steps();
+    assert_eq!(
+        limits.parse_http_step("read", &[]).unwrap(),
+        json!({"verb":"read"})
+    );
+    for (word, expected) in [("none", Value::Null), ("0", json!(0))] {
+        let pairs = fields(&[("cursor", "page + 1"), ("limit", word)]);
+        assert_eq!(
+            limits.parse_http_step("read", &pairs).unwrap(),
+            json!({"verb":"read", "cursor":"page + 1", "limit":expected})
+        );
+    }
+    assert!(
+        limits
+            .parse_http_step("plain", &fields(&[("limit", "none")]))
+            .is_err()
+    );
+}
+
+#[test]
 fn declared_null_word_preserves_explicit_null_numbers_and_absence() {
     let steps = null_limit_steps();
     assert_eq!(

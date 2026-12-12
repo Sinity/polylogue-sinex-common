@@ -186,7 +186,25 @@ impl StepDeclarations {
                 failure.hint = Some(declaration.signature());
                 failure
             })?;
-        let mut step = parsed.request.arguments;
+        self.finish_step(verb, parsed.request.arguments)
+    }
+
+    /// Decode the flat query fields of one step. The caller selects which
+    /// verbs a GET allows and keeps operation and envelope options separate.
+    pub fn parse_http_step(
+        &self,
+        verb: &str,
+        pairs: &[(String, String)],
+    ) -> Result<Value, Failure> {
+        let declaration = self.named(verb)?;
+        let mut fields = serde_json::Map::new();
+        for (name, text) in pairs {
+            crate::arguments::http_argument(&declaration.description, &mut fields, name, text)?;
+        }
+        self.finish_step(verb, Value::Object(fields))
+    }
+
+    fn finish_step(&self, verb: &str, mut step: Value) -> Result<Value, Failure> {
         step.as_object_mut()
             .expect("parsed fields are an object")
             .insert("verb".into(), verb.into());
