@@ -49,16 +49,16 @@ cargo-deny, mold, sqlite and jq. Coverage uses the LLVM tools from the declared
 Rust toolchain.
 
 A host may queue these commands through its own job runner. AgentCTL routes
-focused tests and compilation through the same one-slot `compile` queue,
-so their source builds do not overlap or wait behind runtime proofs.
+focused tests and compilation through its `compile` queue. The host decides
+how many operations can run at once and supplies each job's scratch directory.
 The downstream Polylogue and Sinex jobs skip pull requests that only change
 this page or the AgentCTL descriptor. The required check still runs.
 
 The advisory `products` workflow resolves each product's `master` to a commit
-before running any lint or test shard. Every shard checks out and verifies that
-commit and the common pull request head before linking. Its job summary records
-the full SHAs, command (including any partition), and command outcome. Rerunning
-only failed shards reuses the resolved commits. Rerunning the entire workflow
+before starting the jobs. Each product runs lint and a single complete test
+suite in parallel. Each job verifies the product commit and common pull
+request head before linking. Its summary records both SHAs, the command and
+its outcome. Rerunning failed jobs reuses the resolved commits. Rerunning the entire workflow
 resolves both product heads again and runs the whole matrix against them.
 
 For a change spanning common and a product, use the explicit
