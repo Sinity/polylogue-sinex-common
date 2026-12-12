@@ -3,7 +3,7 @@
 use super::*;
 use crate::parse::is_money;
 use crate::scope::{
-    FieldInfo, NodePath, Origin, QueryScope, TransformScope, TypeRule, TypedOperand, Typing,
+    FieldInfo, NodePath, OperandRoot, Origin, QueryScope, TransformScope, TypeRule, Typing,
 };
 
 pub(crate) struct Capture {
@@ -39,9 +39,46 @@ impl Checker<'_> {
     }
     /// An undeclared type can participate in the same dimension checks as
     /// JSON, but must never be compared as an actual JSON output column.
-    pub(super) fn expression_kind(&self, scope: &Scope, expression: &Expression) -> FieldKind {
-        self.expression_info(scope, expression)
-            .map_or(FieldKind::Json, |info| info.field.kind)
+    pub(crate) fn expression_kind(&self, scope: &Scope, expression: &Expression) -> FieldKind {
+        self.declared_kind(scope, expression)
+            .unwrap_or(FieldKind::Json)
+    }
+    // Dimension checks need neither column names nor physical origins. Keep
+    // an unresolved operand distinct from a known JSON projection.
+    pub(super) fn declared_kind(
+        &self,
+        scope: &Scope,
+        expression: &Expression,
+    ) -> Option<FieldKind> {
+        crate::depth::deeper(|| match expression {
+            Expression::Field { name } => self.scope_field(scope, name).map(|f| f.kind.clone()),
+            Expression::Value { value } => Some(literal_kind(value)),
+            Expression::Function { name, arguments } => match function_rule(name) {
+                TypeRule::Input(index) => self.declared_kind(scope, arguments.get(index)?),
+                TypeRule::Fixed => Some(self.function_kind(name)),
+            },
+            Expression::Arithmetic {
+                operator,
+                left,
+                right,
+            } => arithmetic_result(
+                *operator,
+                (left, &self.declared_kind(scope, left)?),
+                (right, &self.declared_kind(scope, right)?),
+            )
+            .ok(),
+        })
+    }
+    fn function_kind(&self, name: &str) -> FieldKind {
+        if name == "random" {
+            FieldKind::Number
+        } else {
+            self.catalog
+                .function(name)
+                .ok()
+                .flatten()
+                .map_or(FieldKind::Json, |function| function.result)
+        }
     }
     pub(super) fn expression_info(
         &self,
@@ -67,28 +104,14 @@ impl Checker<'_> {
                         .map(|argument| self.expression_info(scope, argument))
                         .collect()
                 };
-                let rule = if name == "case_eq" {
-                    TypeRule::Input(2)
-                } else if name == "abs" {
-                    TypeRule::Input(0)
-                } else {
-                    TypeRule::Fixed
-                };
+                let rule = function_rule(name);
                 let mut field = match rule {
                     TypeRule::Input(index) => arguments.get(index)?.as_ref()?.field.clone(),
                     TypeRule::Fixed => Field::default(),
                 };
                 field.name = expression.column();
                 if rule == TypeRule::Fixed {
-                    field.kind = if name == "random" {
-                        FieldKind::Number
-                    } else {
-                        self.catalog
-                            .function(name)
-                            .ok()
-                            .flatten()
-                            .map_or(FieldKind::Json, |function| function.result)
-                    };
+                    field.kind = self.function_kind(name);
                 }
                 let origin = match arguments.into_iter().collect::<Option<_>>() {
                     Some(arguments) => Origin::Function {
@@ -105,34 +128,32 @@ impl Checker<'_> {
                 left,
                 right,
             } => {
-                let left_expression = left;
-                let right_expression = right;
-                let left = self.expression_info(scope, left_expression)?;
-                let right = self.expression_info(scope, right_expression)?;
-                let kind = crate::scope::arithmetic_kind(
-                    *operator,
-                    &operand_kind_in(
-                        *operator,
-                        left_expression,
-                        &left.field.kind,
-                        &right.field.kind,
-                    ),
-                    &operand_kind_in(
-                        *operator,
-                        right_expression,
-                        &right.field.kind,
-                        &left.field.kind,
-                    ),
-                )?;
+                if !self.capture_types {
+                    // Parsing only needs the output type. The caller supplies
+                    // the column name (possibly an alias) on insertion.
+                    return Some(FieldInfo {
+                        field: Field {
+                            kind: self.declared_kind(scope, expression)?,
+                            ..Field::default()
+                        },
+                        origin: Origin::Generated,
+                    });
+                }
+                let l = self.expression_info(scope, left)?;
+                let r = self.expression_info(scope, right)?;
+                let kind =
+                    arithmetic_result(*operator, (left, &l.field.kind), (right, &r.field.kind))
+                        .ok()?;
+                let name = operator.column(&column_name(left, &l), &column_name(right, &r));
                 Some(FieldInfo {
                     field: Field {
-                        name: expression.column(),
+                        name,
                         kind,
                         ..Field::default()
                     },
                     origin: Origin::Function {
                         name: operator.symbol().into(),
-                        arguments: vec![left, right],
+                        arguments: vec![l, r],
                         rule: TypeRule::Fixed,
                     },
                 })
@@ -200,7 +221,7 @@ impl Checker<'_> {
             .into_iter()
             .map(|name| (name, self.field_info(scope, name)))
     }
-    pub(crate) fn snapshot(&self, scope: &Scope) -> crate::scope::Scope {
+    fn snapshot(&self, scope: &Scope, paths: &[NodePath]) -> crate::scope::Scope {
         crate::scope::Scope {
             unit: self
                 .catalog
@@ -210,7 +231,7 @@ impl Checker<'_> {
             fields: self
                 .visible(scope)
                 .map(|(name, info)| {
-                    info.unwrap_or_else(|| FieldInfo {
+                    let mut info = info.unwrap_or_else(|| FieldInfo {
                         // Completion can still offer an explicit alias before binding.
                         field: Field {
                             name: name.into(),
@@ -218,13 +239,66 @@ impl Checker<'_> {
                             ..Default::default()
                         },
                         origin: Origin::Generated,
-                    })
+                    });
+                    rewrite_info(&mut info, paths);
+                    info
                 })
                 .collect(),
             match_units: scope.patterns.clone(),
         }
     }
 }
+fn function_rule(name: &str) -> TypeRule {
+    match name {
+        "case_eq" => TypeRule::Input(2),
+        "abs" => TypeRule::Input(0),
+        _ => TypeRule::Fixed,
+    }
+}
+
+// A field keeps its declared name in its provenance. Within an arithmetic
+// column its punctuation is escaped. Other inputs already have column names.
+fn column_name<'a>(expr: &Expression, info: &'a FieldInfo) -> std::borrow::Cow<'a, str> {
+    if matches!(expr, Expression::Field { .. }) {
+        expr.column().into()
+    } else {
+        info.field.name.as_str().into()
+    }
+}
+
+pub(crate) fn check_arithmetic(
+    operator: Arithmetic,
+    left: (&Expression, &FieldKind),
+    right: (&Expression, &FieldKind),
+    at: usize,
+) -> Result<FieldKind, Error> {
+    arithmetic_result(operator, left, right).map_err(|(l, r)| {
+        Error::new(
+            ErrorKind::InvalidQuery,
+            format!(
+                "`{}` cannot combine {} and {}",
+                operator.symbol(),
+                kind_name(&l),
+                kind_name(&r)
+            ),
+            at,
+        )
+        .length(1)
+    })
+}
+
+fn arithmetic_result(
+    operator: Arithmetic,
+    (left, l): (&Expression, &FieldKind),
+    (right, r): (&Expression, &FieldKind),
+) -> Result<FieldKind, (FieldKind, FieldKind)> {
+    let (l, r) = (
+        operand_kind_in(operator, left, l, r),
+        operand_kind_in(operator, right, r, l),
+    );
+    crate::scope::arithmetic_kind(operator, &l, &r).ok_or((l, r))
+}
+
 /// The kind of one operand of a comparison or an addition, read against the
 /// other operand: a bare number beside money is money (`cost - 2.90`), so
 /// money needs no unit suffix in an expression.
@@ -308,37 +382,63 @@ pub(crate) fn literal_kind(value: &Value) -> FieldKind {
 }
 
 pub(crate) fn project(parser: &Checker<'_>, query: &Query) -> Typing {
-    let mut walker = Walker {
-        parser,
-        next_query: 0,
-        typing: Typing::default(),
-        path: NodePath::default(),
-    };
-    walker.query(query);
-    debug_assert_eq!(walker.next_query, parser.captures.len());
-    let paths: Vec<_> = walker
-        .typing
-        .queries
-        .iter()
-        .map(|query| query.path.clone())
-        .collect();
-    let mut shapes = BTreeMap::new();
-    for query in &mut walker.typing.queries {
-        rewrite_scope(&mut query.source, &paths, &mut shapes);
-        for transform in &mut query.transforms {
-            rewrite_scope(&mut transform.before, &paths, &mut shapes);
-            rewrite_scope(&mut transform.after, &paths, &mut shapes);
+    crate::depth::deeper(|| {
+        let mut walker = Walker {
+            parser,
+            paths: Vec::with_capacity(parser.captures.len()),
+            roots: Vec::new(),
+            path: NodePath::default(),
+        };
+        walker.query(query);
+        let Walker {
+            paths, mut roots, ..
+        } = walker;
+        debug_assert_eq!(paths.len(), parser.captures.len());
+
+        // All query addresses are now known. Resolve origins while constructing
+        // each snapshot, before sharing its fields between adjacent transforms.
+        let queries = parser
+            .captures
+            .iter()
+            .zip(&paths)
+            .map(|(capture, path)| {
+                let capture = capture
+                    .as_ref()
+                    .expect("successful parser filled each scope capture");
+                let source = parser.snapshot(&capture.source, &paths);
+                let mut previous = source.clone();
+                let transforms = capture
+                    .transforms
+                    .iter()
+                    .map(|(before, after)| {
+                        let next = if before == after {
+                            previous.clone()
+                        } else {
+                            parser.snapshot(after, &paths)
+                        };
+                        TransformScope {
+                            before: std::mem::replace(&mut previous, next.clone()),
+                            after: next,
+                        }
+                    })
+                    .collect();
+                QueryScope {
+                    path: path.clone(),
+                    source,
+                    transforms,
+                }
+            })
+            .collect();
+        for root in &mut roots {
+            rewrite_info(&mut root.result, &paths);
         }
-    }
-    for operand in &mut walker.typing.operands {
-        rewrite_info(&mut operand.result, &paths);
-    }
-    walker.typing
+        Typing { queries, roots }
+    })
 }
 struct Walker<'a, 'b> {
     parser: &'a Checker<'b>,
-    next_query: usize,
-    typing: Typing,
+    paths: Vec<NodePath>,
+    roots: Vec<OperandRoot>,
     /// The address of the node being walked. Each level pushes its steps and
     /// pops them on return, so a deep tree holds one path, not one per level.
     path: NodePath,
@@ -364,27 +464,31 @@ impl Walker<'_, '_> {
         result
     }
     fn field(&mut self, name: &str, scope: &Scope) {
-        self.expression(&Expression::field(name), scope);
+        if let Some(result) = self.parser.field_info(scope, name) {
+            self.operand(scope, result);
+        }
     }
-    fn operand(&mut self, scope: &Scope, result: FieldInfo) {
-        self.typing.operands.push(TypedOperand {
-            path: self.path.clone(),
-            unit: self
-                .parser
-                .catalog
-                .unit(&scope.unit)
-                .map(|unit| unit.name.clone()),
-            result,
-        });
+    fn operand(&mut self, scope: &Scope, result: FieldInfo) -> &mut OperandRoot {
+        let unit = self
+            .parser
+            .catalog
+            .unit(&scope.unit)
+            .map(|unit| unit.name.clone());
+        self.roots
+            .push(OperandRoot::new(self.path.clone(), unit, result));
+        self.roots.last_mut().unwrap()
     }
     fn expression(&mut self, expression: &Expression, scope: &Scope) {
         crate::depth::deeper(|| {
             if matches!(expression, Expression::Value { .. }) {
                 return;
             }
-            if let Some(result) = self.parser.expression_info(scope, expression) {
-                self.operand(scope, result);
+            if let Some(result) = self.parser.expression_info(scope, expression)
+                && self.operand(scope, result).include_inputs(expression)
+            {
+                return;
             }
+            // Incomplete saved-source schemas can leave just some inputs known.
             match expression {
                 Expression::Function { name, arguments } if name != "random" => {
                     for (index, argument) in arguments.iter().enumerate() {
@@ -403,36 +507,12 @@ impl Walker<'_, '_> {
     }
     fn query(&mut self, query: &Query) {
         crate::depth::deeper(|| {
-            let id = self.next_query;
-            self.next_query += 1;
+            let id = self.paths.len();
+            self.paths.push(self.path.clone());
             let parser = self.parser;
             let capture = parser.captures[id]
                 .as_ref()
                 .expect("successful parser filled each scope capture");
-            let source = self.parser.snapshot(&capture.source);
-            let mut previous = source.clone();
-            let transforms = capture
-                .transforms
-                .iter()
-                .map(|(before, after)| {
-                    let next = if before == after {
-                        previous.clone()
-                    } else {
-                        self.parser.snapshot(after)
-                    };
-                    let transform = TransformScope {
-                        before: previous.clone(),
-                        after: next.clone(),
-                    };
-                    previous = next;
-                    transform
-                })
-                .collect();
-            self.typing.queries.push(QueryScope {
-                path: self.path.clone(),
-                source,
-                transforms,
-            });
             match &query.source {
                 Source::Unit {
                     condition: Some(condition),
@@ -560,7 +640,9 @@ impl Walker<'_, '_> {
                 self.at(&[F("field")], |w| match &scope.source {
                     SourceSchema::Output {
                         main_time: Some(info),
-                    } => w.operand(scope, (**info).clone()),
+                    } => {
+                        w.operand(scope, (**info).clone());
+                    }
                     SourceSchema::Unit => w.field(field, &Scope::new(scope.unit.clone())),
                     _ => {}
                 })
@@ -657,7 +739,7 @@ fn rewrite_path(path: &mut NodePath, queries: &[NodePath]) {
     }
 }
 fn rewrite_info(info: &mut FieldInfo, queries: &[NodePath]) {
-    match &mut info.origin {
+    crate::depth::deeper(|| match &mut info.origin {
         Origin::Group { operand, input } => {
             rewrite_path(operand, queries);
             rewrite_info(input, queries);
@@ -675,23 +757,5 @@ fn rewrite_info(info: &mut FieldInfo, queries: &[NodePath]) {
         }
         Origin::Matched { input } => rewrite_info(input, queries),
         _ => {}
-    }
-}
-fn rewrite_scope(
-    scope: &mut crate::scope::Scope,
-    queries: &[NodePath],
-    shapes: &mut BTreeMap<usize, Arc<[FieldInfo]>>,
-) {
-    let key = scope.fields.as_ptr() as usize;
-    if let Some(fields) = shapes.get(&key) {
-        scope.fields = fields.clone();
-        return;
-    }
-    let mut fields = scope.fields.to_vec();
-    for info in &mut fields {
-        rewrite_info(info, queries);
-    }
-    let fields: Arc<[FieldInfo]> = fields.into();
-    shapes.insert(key, fields.clone());
-    scope.fields = fields;
+    })
 }

@@ -3,6 +3,7 @@
 //! These owned facts describe the language's declared types. Products retain
 //! physical types (for example filesystem paths and refined JSON schemas) and
 //! propagate them through the declared origins; they do not infer transforms again.
+use crate::depth::deeper;
 use crate::{
     ast::{AggregateFunction, Arithmetic},
     catalog::{Field, FieldKind, OutputSource},
@@ -68,10 +69,53 @@ pub enum Origin {
     },
     Generated,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Eq)]
 pub struct FieldInfo {
     pub field: Field,
     pub origin: Origin,
+}
+// Lineage can be as deep as the expression that produced it. These walks
+// must also work after the caller has separated the typing from the tree.
+impl Clone for FieldInfo {
+    fn clone(&self) -> Self {
+        deeper(|| Self {
+            field: self.field.clone(),
+            origin: self.origin.clone(),
+        })
+    }
+}
+impl PartialEq for FieldInfo {
+    fn eq(&self, other: &Self) -> bool {
+        deeper(|| self.field == other.field && self.origin == other.origin)
+    }
+}
+impl std::fmt::Debug for FieldInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        deeper(|| {
+            f.debug_struct("FieldInfo")
+                .field("field", &self.field)
+                .field("origin", &self.origin)
+                .finish()
+        })
+    }
+}
+impl Drop for Origin {
+    fn drop(&mut self) {
+        match self {
+            Self::Group { input, .. } | Self::Matched { input } => {
+                let child = std::mem::replace(&mut input.origin, Self::Generated);
+                deeper(move || drop(child));
+            }
+            Self::Function { arguments, .. }
+            | Self::Aggregate {
+                inputs: arguments, ..
+            } => {
+                let children = std::mem::take(arguments);
+                deeper(move || drop(children));
+            }
+            _ => {}
+        }
+    }
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
@@ -97,26 +141,21 @@ pub struct QueryScope {
     pub source: Scope,
     pub transforms: Vec<TransformScope>,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypedOperand {
-    pub path: NodePath,
-    pub unit: Option<String>,
-    pub result: FieldInfo,
-}
+mod operands;
+pub(crate) use operands::OperandRoot;
+pub use operands::TypedOperand;
+
 /// Associated only with the tree returned alongside it by shared binding.
 /// Cloning this snapshot does not validate a modified syntax tree; bind again
 /// after transformations or catalog/schema changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Typing {
     pub queries: Vec<QueryScope>,
-    pub operands: Vec<TypedOperand>,
+    pub(crate) roots: Vec<OperandRoot>,
 }
 impl Typing {
     pub fn query(&self, path: &NodePath) -> Option<&QueryScope> {
         self.queries.iter().find(|query| &query.path == path)
-    }
-    pub fn operand(&self, path: &NodePath) -> Option<&TypedOperand> {
-        self.operands.iter().find(|operand| &operand.path == path)
     }
 }
 

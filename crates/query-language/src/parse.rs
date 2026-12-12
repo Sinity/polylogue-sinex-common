@@ -1232,44 +1232,47 @@ impl Parser<'_> {
     /// `term { (+|-) term }`, with `*` and `/` binding tighter. There are no
     /// parentheses in arithmetic; a parenthesis starts a condition group.
     fn expression(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
-        let mut left = self.term(scope, place)?;
-        while let Some(operator) = self.arithmetic_operator(false) {
-            let at = self.pos();
-            self.at += 1;
-            let right = self.term(scope, place)?;
-            left = self.arithmetic(scope, operator, left, right, at)?;
-        }
-        Ok(left)
+        self.arithmetic(scope, place, false).map(|(expr, _)| expr)
     }
-    fn term(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
-        let mut left = self.primary(scope, place)?;
-        while let Some(operator) = self.arithmetic_operator(true) {
+    // Carry the checked dimension of the accumulated left side. A chain of
+    // additions never needs to type its earlier terms again.
+    fn arithmetic(
+        &mut self,
+        scope: &Scope,
+        place: Place,
+        tight: bool,
+    ) -> Result<(Expression, FieldKind), Error> {
+        let next = |parser: &mut Self| {
+            if tight {
+                let expr = parser.primary(scope, place)?;
+                let kind = parser.check.expression_kind(scope, &expr);
+                Ok((expr, kind))
+            } else {
+                parser.arithmetic(scope, place, true)
+            }
+        };
+        let (mut left, mut kind) = next(self)?;
+        while let Some(operator) = self.arithmetic_operator(tight) {
             let at = self.pos();
             self.at += 1;
-            let right = self.primary(scope, place)?;
-            left = self.arithmetic(scope, operator, left, right, at)?;
+            let (right, right_kind) = next(self)?;
+            kind = crate::check::typing::check_arithmetic(
+                operator,
+                (&left, &kind),
+                (&right, &right_kind),
+                at,
+            )?;
+            left = Expression::Arithmetic {
+                operator,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
         }
-        Ok(left)
+        Ok((left, kind))
     }
     fn arithmetic_operator(&self, tight: bool) -> Option<Arithmetic> {
         let t = self.peek().filter(|t| !t.quoted)?;
         Arithmetic::parse(&t.text).filter(|operator| operator.binds_tightly() == tight)
-    }
-    fn arithmetic(
-        &self,
-        scope: &Scope,
-        operator: Arithmetic,
-        left: Expression,
-        right: Expression,
-        at: usize,
-    ) -> Result<Expression, Error> {
-        self.check
-            .check_arithmetic(scope, operator, &left, &right, at)?;
-        Ok(Expression::Arithmetic {
-            operator,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
     }
     fn primary(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
         crate::depth::deeper(|| {

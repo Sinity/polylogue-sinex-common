@@ -112,3 +112,62 @@ proptest! {
         on_small_stack(move || exercise(&text));
     }
 }
+
+#[test]
+fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
+    use query_language::{
+        catalog::FieldKind,
+        identity::query_id,
+        scope::{NodePath, Origin, PathElement},
+    };
+    let catalog = support::sinex();
+    on_small_stack(move || {
+        for terms in [300, 1000] {
+            let text = format!(
+                "commands | fields {}exit_code as total",
+                "exit_code + ".repeat(terms - 1)
+            );
+            let query = parse(&text, &catalog).unwrap();
+            let bound = bind(&query, &catalog).unwrap();
+            assert_eq!(bound.clone(), bound);
+            let (tree, typing) = bound.into_parts();
+            assert_eq!(tree, query);
+            let id = query_id(&tree, &catalog, &Default::default()).unwrap();
+            let rendered = format_query(&tree, &catalog).unwrap();
+            let reparsed = parse(&rendered, &catalog).unwrap();
+            assert_eq!(
+                query_id(&reparsed, &catalog, &Default::default()).unwrap(),
+                id
+            );
+            let mut path = NodePath::default()
+                .field("transforms")
+                .index(0)
+                .field("kind")
+                .field("columns")
+                .index(0)
+                .field("expression");
+            let root = typing.operand(&path).unwrap();
+            assert_eq!(root.result.field.kind, FieldKind::Integer);
+            assert_eq!(
+                root.result.field.name,
+                format!("{}exit_code", "exit_code_plus_".repeat(terms - 1))
+            );
+            assert_eq!(
+                &root.result.origin,
+                &typing.queries[0].transforms[0]
+                    .after
+                    .field("total")
+                    .unwrap()
+                    .origin
+            );
+            path.0
+                .extend((1..terms).map(|_| PathElement::Field("left".into())));
+            let first = typing.operand(&path).unwrap();
+            assert!(
+                matches!(&first.result.origin, Origin::Catalog { unit, field }
+                if unit == "commands" && field == "exit_code")
+            );
+            assert_eq!(typing.operands().count(), 2 * terms - 1);
+        }
+    });
+}

@@ -110,7 +110,7 @@ fn explicit_pick_keys_bind_inner_output_and_local_candidate_metadata() {
             query_id(&nearest, &catalog, &BTreeMap::new()).unwrap(),
             query_id(&query, &catalog, &BTreeMap::new()).unwrap()
         );
-        assert!(bound.typing().operands.iter().any(|operand| {
+        assert!(bound.typing().operands().any(|operand| {
             operand.result.field.kind == query_language::catalog::FieldKind::Duration
                 && operand.path.0.iter().any(|element| {
                     matches!(element,

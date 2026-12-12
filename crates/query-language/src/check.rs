@@ -638,36 +638,6 @@ impl<'a> Checker<'a> {
             position,
         )
     }
-    /// `left OPERATOR right` combines kinds the operator accepts.
-    pub(crate) fn check_arithmetic(
-        &self,
-        scope: &Scope,
-        operator: Arithmetic,
-        left: &Expression,
-        right: &Expression,
-        at: usize,
-    ) -> Result<(), Error> {
-        let l = self.expression_kind(scope, left);
-        let r = self.expression_kind(scope, right);
-        let (l, r) = (
-            typing::operand_kind_in(operator, left, &l, &r),
-            typing::operand_kind_in(operator, right, &r, &l),
-        );
-        if crate::scope::arithmetic_kind(operator, &l, &r).is_none() {
-            return Err(Error::new(
-                ErrorKind::InvalidQuery,
-                format!(
-                    "`{}` cannot combine {} and {}",
-                    operator.symbol(),
-                    kind_name(&l),
-                    kind_name(&r)
-                ),
-                at,
-            )
-            .length(1));
-        }
-        Ok(())
-    }
     /// A call of a declared function: its argument count, the kinds its
     /// arguments take, and for `case_eq` its compared value.
     pub(crate) fn check_function(
@@ -1298,9 +1268,7 @@ impl<'a> Checker<'a> {
             ));
         }
         if *function == AggregateFunction::Covered {
-            let mut kinds = arguments
-                .iter()
-                .filter_map(|a| self.expression_info(rows, a).map(|info| info.field.kind));
+            let mut kinds = arguments.iter().filter_map(|a| self.declared_kind(rows, a));
             let interval = |k: &FieldKind| {
                 matches!(
                     k,

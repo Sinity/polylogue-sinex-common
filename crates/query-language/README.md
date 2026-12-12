@@ -443,6 +443,14 @@ a refusal from binding is placed at the start of the condition, transform or
 attachment that holds it, and carries no corrected query, since a tree has
 no text to correct.
 
+The typing snapshot owns its scopes and expression origins independently of
+the bound tree. `Typing::operand(&path)` looks up a single operand.
+`Typing::operands()` visits all typed operands in syntax order, parent before
+inputs. Both return a structural path and borrow the unit and result from
+the snapshot. A literal can contribute to an origin without being a separate
+operand. A reference to a projected field retains its origin without exposing
+the original expression as children at the reference site.
+
 `format::canonicalize` puts a tree in the order its formatted text parses
 to, without printing it: the operands of each AND and OR ordered by their
 text, a repeated operand kept once (under AND only when it bears no order

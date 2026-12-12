@@ -129,7 +129,9 @@ impl Checker<'_> {
                         }
                         Expression::Field { name }
                             if name == "rank" && !self.may_have_field(scope, "rank") => {}
-                        _ => self.expression(&mut key.expression, scope, Place::Condition, at)?,
+                        _ => {
+                            self.expression(&mut key.expression, scope, Place::Condition, at)?;
+                        }
                     }
                 }
             }
@@ -250,7 +252,7 @@ impl Checker<'_> {
                     self.check_between(scope, left, from, to, start)?;
                 }
                 ConditionKind::TimeRange { left, .. } => {
-                    self.expression(left, scope, Place::Condition, start)?
+                    self.expression(left, scope, Place::Condition, start)?;
                 }
                 ConditionKind::In { left, query } => {
                     self.expression(left, scope, Place::Condition, start)?;
@@ -339,7 +341,7 @@ impl Checker<'_> {
         scope: &Scope,
         place: Place,
         at: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<FieldKind, Error> {
         crate::depth::deeper(|| {
             match expression {
                 Expression::Value { .. } => {}
@@ -366,12 +368,12 @@ impl Checker<'_> {
                     left,
                     right,
                 } => {
-                    self.expression(left, scope, place, at)?;
-                    self.expression(right, scope, place, at)?;
-                    self.check_arithmetic(scope, *operator, left, right, at)?;
+                    let l = self.expression(left, scope, place, at)?;
+                    let r = self.expression(right, scope, place, at)?;
+                    return typing::check_arithmetic(*operator, (left, &l), (right, &r), at);
                 }
             }
-            Ok(())
+            Ok(self.expression_kind(scope, expression))
         })
     }
     fn arguments(
@@ -385,7 +387,7 @@ impl Checker<'_> {
                 match argument {
                     ExtensionArgument::Field(name) => self.check_field(scope, name, at)?,
                     ExtensionArgument::Expression(expression) => {
-                        self.expression(expression, scope, Place::Column, at)?
+                        self.expression(expression, scope, Place::Column, at)?;
                     }
                     ExtensionArgument::Condition(condition) => self.condition(condition, scope)?,
                     ExtensionArgument::Query(query) => {

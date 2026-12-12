@@ -287,7 +287,7 @@ impl Expression {
                 operator,
                 left,
                 right,
-            } => format!("{}_{}_{}", left.column(), operator.word(), right.column()),
+            } => operator.column(&left.column(), &right.column()),
         })
     }
 }
@@ -300,6 +300,9 @@ pub enum Arithmetic {
     Divide,
 }
 impl Arithmetic {
+    pub(crate) fn column(self, left: &str, right: &str) -> String {
+        [left, "_", self.word(), "_", right].concat()
+    }
     pub const fn symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
