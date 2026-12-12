@@ -18,9 +18,9 @@ caller may set `CARGO_TARGET_DIR` explicitly.
 
 Declared AgentCTL operations clear an ambient `CARGO_TARGET_DIR` before entering
 the actual workspace's shell. Jobs share its cached Nix evaluation and run its
-shell hook on each entry. The shell selects that checkout's isolated host
-target when `sinnix-cargo-target` is available, with dependency artifacts seeded
-by the host helper. For an explicit target experiment, pass
+shell hook on each entry. The host can select and seed an isolated
+build directory for the checkout. The development shell runs the toolchain's
+Cargo directly. For an explicit target experiment, pass
 `exec -- env CARGO_TARGET_DIR=... cargo ...`; this assignment runs after shell
 selection. Keep the experimental target exclusive to the same checkout.
 
