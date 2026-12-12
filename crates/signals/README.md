@@ -364,6 +364,13 @@ mode evaluates. A newly installed query is incomplete until its first
 complete evaluation. The deterministic delivery ID hashes the product, rule
 ID and revision, occurrence and period.
 
+`Evaluator::observed_row` looks up an occurrence in the revision's last
+complete answer. A product can reuse its observation times while attaching
+fresh evidence to each sample. `HostPolicy::submit_fired` reports whether the
+host accepted a single firing. This lets a forwarding adapter keep the
+original report citation when a duplicate arrives. Batch `absorb` uses the
+same decision.
+
 Products persist the `Evaluator` checkpoint with the reports it produced, and
 the deliverer's `HostPolicy` atomically with the deliveries, outcomes and
 summaries each advance returns. Both expose their complete serialized state

@@ -381,6 +381,15 @@ impl Evaluator {
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
+    /// The occurrence in this revision's last complete answer. Adapters
+    /// can carry observation times forward without storing a second answer.
+    pub fn observed_row(&self, rule: &RuleVersion, occurrence: &Occurrence) -> Option<&Row> {
+        self.rules
+            .get(&rule_id(rule))
+            .filter(|state| state.active.version == *rule)?
+            .rows
+            .get(&occurrence_id(occurrence))
+    }
     pub fn incomplete(&self) -> Vec<RuleVersion> {
         self.rules
             .values()

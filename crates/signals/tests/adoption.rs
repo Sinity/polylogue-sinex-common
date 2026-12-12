@@ -266,3 +266,35 @@ fn frozen_retry_after_checkpoint_advance_retains_the_original_baseline() {
         ["again"]
     );
 }
+
+#[test]
+fn observed_row_tracks_only_complete_answers_at_the_requested_revision() {
+    let mut r = rule();
+    let mut e = Evaluator::new(hour(9), vec![r.clone()], &Utc).unwrap();
+    let occurrence = Occurrence {
+        id: "one".into(),
+        period: "one".into(),
+    };
+    observe(&mut e, &r, hour(10), &["one"]);
+    assert!(e.observed_row(&r.version, &occurrence).is_none());
+    advance(&mut e, hour(10));
+    e.observe(Evaluation {
+        rule: r.version.clone(),
+        at: hour(11),
+        complete: false,
+        value: None,
+        rows: vec![],
+    })
+    .unwrap();
+    advance(&mut e, hour(11));
+    assert_eq!(
+        e.observed_row(&r.version, &occurrence).unwrap().observed,
+        hour(10)
+    );
+    r.version.revision += 1;
+    assert!(e.observed_row(&r.version, &occurrence).is_none());
+    r.version.revision -= 1;
+    observe(&mut e, &r, hour(12), &[]);
+    advance(&mut e, hour(12));
+    assert!(e.observed_row(&r.version, &occurrence).is_none());
+}

@@ -860,10 +860,15 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
             handoffs: vec![],
         },
     );
-    host.absorb(forwarded);
+    host.absorb(
+        forwarded
+            .into_iter()
+            .filter(|r| !matches!(r, Report::Fired(_))),
+    );
+    assert!(host.submit_fired(original.clone()));
     let mut copied = original.clone();
     copied.basis[0].observed = at(24);
-    host.absorb([Report::Fired(Box::new(copied))]);
+    assert!(!host.submit_fired(copied));
     assert_eq!(
         host.held()
             .find(|held| held.fired.id == original.id)
@@ -885,6 +890,7 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
         .advance(at(32), &CalendarUtc, &mut restored)
         .unwrap();
     assert_eq!(released.deliveries.len(), 2);
+    assert!(!restored.submit_fired(original.clone()));
     assert!(released.deliveries.iter().all(|d| d.at == at(32)));
     assert_eq!(restored.budget.handoffs, vec![at(32)]);
     assert_eq!(

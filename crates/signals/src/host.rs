@@ -364,7 +364,9 @@ impl HostPolicy {
     pub fn absorb(&mut self, reports: impl IntoIterator<Item = Report>) {
         for report in reports {
             match report {
-                Report::Fired(fired) => self.submit_fired(*fired),
+                Report::Fired(fired) => {
+                    self.submit_fired(*fired);
+                }
                 Report::Cleared { delivery, at } => self.clear(&delivery, at),
                 Report::Retracted { delivery, at } => self.retract(&delivery, at),
                 Report::Rule { version, enabled } => {
@@ -399,9 +401,11 @@ impl HostPolicy {
             }
         }
     }
-    fn submit_fired(&mut self, fired: Fired) {
+    /// Accept one firing under the same policy as `absorb`. A forwarding
+    /// adapter should retain the carrying report only on acceptance.
+    pub fn submit_fired(&mut self, fired: Fired) -> bool {
         if self.consumed.contains(&fired.id) || self.pending.contains_key(&fired.id) {
-            return;
+            return false;
         }
         if fired.current {
             self.open.insert(
@@ -426,6 +430,7 @@ impl HostPolicy {
                 release: Release::First,
             },
         );
+        true
     }
     fn cancel_stale(&mut self, key: &str) {
         let Some(rule) = self.rules.get(key).cloned() else {
