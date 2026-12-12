@@ -603,6 +603,9 @@ impl RequestContext {
 pub struct OperationDescription {
     #[serde(flatten)]
     pub spec: OperationSpec,
+    /// The CLI supplies the whole typed argument object on standard input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cli_stdin: bool,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
     /// The answer's schema; for a stream, one event's.
@@ -1277,9 +1280,41 @@ impl DeclarationsBuilder {
         if !matches!(spec.kind, OperationKind::Request { .. }) {
             return Err(bad_request("request declaration needs a request kind"));
         }
+        self.declare_request::<A, R>(spec, false, render)
+    }
+
+    /// A CLI request whose complete typed argument object is read from stdin
+    /// by the calling process. The CLI parses its options from argv.
+    pub fn declare_stdin<A: JsonSchema, R: Serialize + DeserializeOwned + JsonSchema + 'static>(
+        &mut self,
+        spec: OperationSpec,
+        render: fn(&R, TextStyle) -> String,
+    ) -> Result<(), Failure> {
+        if !matches!(spec.kind, OperationKind::Request { tool: None })
+            || spec.http_route.is_some()
+            || spec.command.is_empty()
+            || spec
+                .arguments
+                .iter()
+                .any(|argument| !argument.calling_process)
+        {
+            return Err(bad_request(
+                "stdin requires a CLI-only request without argument flags",
+            ));
+        }
+        self.declare_request::<A, R>(spec, true, render)
+    }
+
+    fn declare_request<A: JsonSchema, R: Serialize + DeserializeOwned + JsonSchema + 'static>(
+        &mut self,
+        spec: OperationSpec,
+        cli_stdin: bool,
+        render: fn(&R, TextStyle) -> String,
+    ) -> Result<(), Failure> {
         self.add(
             OperationDescription {
                 spec,
+                cli_stdin,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: schema_for!(Answer<R>).to_value(),
                 event_schema: None,
@@ -1301,6 +1336,7 @@ impl DeclarationsBuilder {
         self.add(
             OperationDescription {
                 spec,
+                cli_stdin: false,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: schema_for!(E).to_value(),
                 event_schema: None,
@@ -1327,6 +1363,7 @@ impl DeclarationsBuilder {
         self.add(
             OperationDescription {
                 spec,
+                cli_stdin: false,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: schema_for!(Answer<R>).to_value(),
                 event_schema: Some(schema_for!(E).to_value()),
@@ -1344,6 +1381,7 @@ impl DeclarationsBuilder {
         self.add(
             OperationDescription {
                 spec,
+                cli_stdin: false,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: Value::Bool(true),
                 event_schema: None,

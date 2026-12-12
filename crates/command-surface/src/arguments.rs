@@ -105,7 +105,14 @@ fn value_kind(schema: &Value, root: &Value) -> ValueKind {
 }
 
 fn property<'a>(description: &'a OperationDescription, name: &str) -> Option<&'a Value> {
-    description.input_schema["properties"].get(name)
+    argument_properties(description)?.get(name)
+}
+
+fn argument_properties(description: &OperationDescription) -> Option<&Map<String, Value>> {
+    if description.cli_stdin {
+        return None;
+    }
+    description.input_schema["properties"].as_object()
 }
 /// Field metadata takes precedence over a directly referenced type.
 fn null_spelling<'a>(description: &'a OperationDescription, name: &str) -> Option<&'a Value> {
@@ -225,7 +232,7 @@ pub(crate) fn projection(
         .cloned()
         .map(|spec| project_argument(description, spec))
         .collect();
-    if let Some(properties) = description.input_schema["properties"].as_object() {
+    if let Some(properties) = argument_properties(description) {
         for (name, schema) in properties {
             if description.spec.argument(name).is_some() {
                 continue;
@@ -241,6 +248,7 @@ pub(crate) fn projection(
     arguments.extend(
         globals
             .iter()
+            .filter(|argument| !(description.cli_stdin && argument.name == "request"))
             .cloned()
             .map(|spec| project_argument(description, spec)),
     );
@@ -257,13 +265,11 @@ pub(crate) fn check_globals(
             .arguments
             .iter()
             .any(|argument| argument.flag() == global.flag())
-            || description.input_schema["properties"]
-                .as_object()
-                .is_some_and(|properties| {
-                    properties
-                        .keys()
-                        .any(|name| name.replace('_', "-") == global.name.replace('_', "-"))
-                })
+            || argument_properties(description).is_some_and(|properties| {
+                properties
+                    .keys()
+                    .any(|name| name.replace('_', "-") == global.name.replace('_', "-"))
+            })
         {
             return Err(bad_request(format!(
                 "{}: {} collides with a CLI global",
@@ -296,7 +302,7 @@ pub(crate) fn check_arguments(
             .is_some_and(|argument| is_positional(argument.form))
     };
     if request_options
-        && let Some(properties) = description.input_schema["properties"].as_object()
+        && let Some(properties) = argument_properties(description)
         && let Some(name) = properties.keys().find(|name| {
             !positional(name) && GLOBAL_FLAGS.contains(&name.replace('_', "-").as_str())
         })
@@ -306,7 +312,7 @@ pub(crate) fn check_arguments(
             name.replace('_', "-")
         ));
     }
-    if let Some(properties) = description.input_schema["properties"].as_object() {
+    if let Some(properties) = argument_properties(description) {
         for (name, schema) in properties {
             if let Some(spelling) = null_spelling(description, name) {
                 let valid = spelling.as_str().is_some_and(|word| {
@@ -810,6 +816,12 @@ pub(crate) fn parse_arguments(
                     };
             }
             "--request" if command.is_some() => {
+                if description.cli_stdin {
+                    return Err(bad_request(format!(
+                        "{} reads its argument object from standard input",
+                        spec.name
+                    )));
+                }
                 if request.is_some() {
                     return Err(bad_request("duplicate --request"));
                 }
@@ -975,6 +987,12 @@ impl Forms {
         let description = self
             .description(&request.operation)
             .ok_or_else(|| bad_request("unknown operation"))?;
+        if description.cli_stdin {
+            return Err(bad_request(format!(
+                "{} reads its argument object from standard input",
+                request.operation
+            )));
+        }
         if description.spec.command.is_empty() {
             return Err(bad_request(format!(
                 "{} has no command-line surface",
