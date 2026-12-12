@@ -120,7 +120,7 @@ impl Checker<'_> {
                 for key in keys {
                     match &key.expression {
                         Expression::Field { name }
-                            if name == "random" && !self.field_known(scope, "random") =>
+                            if name == "random" && !self.may_have_field(scope, "random") =>
                         {
                             key.expression = Expression::Function {
                                 name: "random".into(),
@@ -128,7 +128,7 @@ impl Checker<'_> {
                             };
                         }
                         Expression::Field { name }
-                            if name == "rank" && !self.field_known(scope, "rank") => {}
+                            if name == "rank" && !self.may_have_field(scope, "rank") => {}
                         _ => self.expression(&mut key.expression, scope, Place::Condition, at)?,
                     }
                 }
@@ -344,11 +344,7 @@ impl Checker<'_> {
             match expression {
                 Expression::Value { .. } => {}
                 Expression::Field { name } => {
-                    if self.reads_as_value(scope, name, place) {
-                        *expression = Expression::value(crate::parse::value_token(name, false));
-                    } else {
-                        self.check_field(scope, name, at)?;
-                    }
+                    *expression = self.word(scope, std::mem::take(name), place, at)?;
                 }
                 Expression::Function { name, .. } if name == "random" => {}
                 Expression::Function { name, arguments } => {

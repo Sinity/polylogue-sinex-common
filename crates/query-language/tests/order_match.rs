@@ -11,6 +11,64 @@ use query_language::{
 use std::collections::BTreeMap;
 
 #[test]
+fn named_match_projection_keeps_selection_and_pair_multiplicity_after_expansion() {
+    let catalog = support::polylogue();
+    let call = |id, order, code| {
+        let mut row = Row::new(id).with("exit_code", code);
+        row.order = order;
+        row.parent = Some("session".into());
+        row
+    };
+    let data = BTreeMap::from([(
+        "tool_calls".into(),
+        vec![
+            call("outer", 0, 0.),
+            call("nearest", 1, 1.),
+            call("farthest", 2, 2.),
+        ],
+    )]);
+    let evaluator = ReferenceEvaluator::new(&data);
+    for (clause, expected) in [
+        (
+            "where near(query:failed) within 2 steps",
+            vec![("nearest", 1.)],
+        ),
+        (
+            "where near(query:failed) within 2 steps pick first by exit_code desc",
+            vec![("farthest", 2.)],
+        ),
+        (
+            "join near (query:failed) within 2 steps",
+            vec![("nearest", 1.), ("farthest", 2.)],
+        ),
+    ] {
+        let text = format!(
+            "tool_calls where id = outer | {clause} | sort by match.distance | fields match.id as selected, match.distance"
+        );
+        let mut syntax = parse(&text, &catalog).unwrap();
+        let inner = match &mut syntax.transforms[0].kind {
+            TransformKind::Where {
+                condition:
+                    Condition {
+                        kind: ConditionKind::Order { query, .. },
+                        ..
+                    },
+            }
+            | TransformKind::Join { query, .. } => query,
+            _ => panic!("expected an order condition or join"),
+        };
+        **inner = parse("tool_calls where exit_code > 0", &catalog).unwrap();
+        let bound = bind(&syntax, &catalog).unwrap();
+        let rows = evaluator.execute(bound.query()).unwrap().rows;
+        assert_eq!(rows.len(), expected.len(), "{text}");
+        for (row, (id, distance)) in rows.iter().zip(expected) {
+            assert_eq!(row.value("selected"), Scalar::from(id));
+            assert_eq!(row.value("match.distance"), Scalar::Number(distance));
+        }
+    }
+}
+
+#[test]
 fn explicit_pick_keys_bind_inner_output_and_local_candidate_metadata() {
     for (catalog, unit, time) in [
         (support::polylogue(), "tool_calls", "at"),

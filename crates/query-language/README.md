@@ -293,6 +293,12 @@ DISTANCE := DURATION | N steps
   retain any prior match namespace instead of replacing it.
 - **As a transform,** `| join REL (QUERY) within D` returns one row per
   matching pair; the change of grain shows in the query and in its reading.
+- The exposed `match.F` fields come from the inner query's final output.
+  For example, `events | join near (query:failed) within 5m | fields
+  match.exit_code` can be parsed before the product resolves `failed`.
+  Binding requires its output to include `exit_code`. If the inner query
+  instead reads `query:failed | fields exit_code as code`, only
+  `match.code` and the generated `match.distance` are exposed by that join.
 - **Steps** count positions in a unit's declared **order scope**: the
   sequence its rows have steps in (Polylogue's session timeline of messages
   and tool calls; a Sinex shell session's commands), set in
@@ -415,6 +421,12 @@ remain part of the query.
 Before execution a product binds the parsed tree: it supplies the output
 schema of every saved and kept source it uses (their fields, main time and
 row unit), and binding checks fields, types and closed sets against them.
+The product may also expand a saved source in the tree before binding.
+While an inner source is unresolved, only names it could supply and types
+that depend on it wait for binding. Outer fields, generated fields such as
+`match.distance`, and the names left by a projection, grouping or aggregate
+are checked as soon as they are known. A possible field in a function call
+stays a field until the checker can distinguish it from a literal.
 Binding returns the typing of every scope, before and after each transform,
 so a compiler never reconstructs types from names. The parser and binding
 apply one checker: the parser runs each rule on a node as it builds it, and

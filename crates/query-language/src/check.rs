@@ -10,9 +10,9 @@
 //! condition, transform or attachment that holds it, since a tree carries
 //! spans only on those nodes.
 use crate::ast::*;
-use crate::catalog::{Catalog, Field, FieldKind, OutputSchema};
+use crate::catalog::{Catalog, Field, FieldKind, OutputSource};
 use crate::parse::{closest, is_duration, is_literal, kind_name, patterns};
-use crate::scope::Origin;
+use crate::scope::{FieldInfo, Origin};
 use crate::{Error, ErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -21,24 +21,55 @@ pub(crate) mod ranking;
 pub(crate) mod typing;
 mod walk;
 
+/// A projection fixes names even when some of their types still depend on
+/// a saved or kept source. Only unprojected sources can supply more names,
+/// under their own prefix (empty for the source itself, `match.` for a join).
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Columns {
+    include_unit: bool,
+    fields: BTreeMap<String, Option<FieldInfo>>,
+    open: BTreeSet<String>,
+}
+
+impl Columns {
+    fn insert(&mut self, name: String, mut info: Option<FieldInfo>) -> bool {
+        if let Some(info) = &mut info {
+            info.field.name.clone_from(&name);
+        }
+        self.fields.insert(name, info).is_none()
+    }
+    fn may_supply(&self, name: &str) -> bool {
+        self.open
+            .iter()
+            .any(|prefix| name.len() > prefix.len() && name.starts_with(prefix))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum SourceSchema {
+    Unit,
+    Output { main_time: Option<Arc<FieldInfo>> },
+    Unresolved,
+}
+
+enum Lookup<'a> {
+    Native(&'a Field),
+    Column(&'a FieldInfo),
+    Deferred,
+    Missing,
+}
+
 /// The rows a query reads at one point, and the fields it shows there.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub unit: String,
-    // Native field ownership survives grouping; the resulting row domain does not.
-    pub row_domain: Option<String>,
-    /// The visible columns after a grouping, projection or aggregate; None
-    /// means every field of the unit or output, plus `extra`.
-    pub columns: Option<BTreeSet<String>>,
-    /// Generated names visible beside the unit's own fields.
-    pub extra: BTreeSet<String>,
+    // Projection keeps the source's row identity even when its fields are hidden.
+    // Grouping removes it even if the source has yet to be resolved.
+    keeps_domain: bool,
+    source: SourceSchema,
+    columns: Arc<Columns>,
     pub bucketed: bool,
-    pub output: Option<Arc<OutputSchema>>,
-    pub columns_unknown: bool,
-    pub typed_extra: Arc<Vec<Field>>,
-    pub origins: Arc<BTreeMap<String, Origin>>,
     pub group_input: Option<Arc<Scope>>,
-    pub output_source: Option<crate::catalog::OutputSource>,
     /// The step units of the relation's top-level `exists` and `seq`
     /// patterns, which `matches` expands; None when a saved or kept source
     /// hides them.
@@ -47,19 +78,33 @@ pub(crate) struct Scope {
 impl Scope {
     pub fn new(unit: String) -> Self {
         Self {
-            row_domain: Some(unit.clone()),
+            keeps_domain: true,
             unit,
-            columns: None,
-            extra: BTreeSet::new(),
+            source: SourceSchema::Unit,
+            columns: Arc::new(Columns {
+                include_unit: true,
+                ..Default::default()
+            }),
             bucketed: false,
-            output: None,
-            columns_unknown: false,
-            typed_extra: Arc::new(Vec::new()),
-            origins: Arc::new(BTreeMap::new()),
             group_input: None,
-            output_source: None,
             patterns: Some(Vec::new()),
         }
+    }
+    fn unresolved(unit: String) -> Self {
+        Self {
+            source: SourceSchema::Unresolved,
+            columns: Arc::new(Columns {
+                open: BTreeSet::from([String::new()]),
+                ..Default::default()
+            }),
+            ..Self::new(unit)
+        }
+    }
+    fn insert(&mut self, name: String, info: Option<FieldInfo>) {
+        Arc::make_mut(&mut self.columns).insert(name, info);
+    }
+    fn add(&mut self, field: Field, origin: Origin) {
+        self.insert(field.name.clone(), Some(FieldInfo { field, origin }));
     }
 }
 /// Where an expression stands: the left side of a condition holds fields and
@@ -170,56 +215,76 @@ impl<'a> Checker<'a> {
     /// row domain, rather than the enclosing grouping/projection's visible
     /// output columns; a top-level one reads the default unit.
     pub fn relation_scope(&self, inherited: Option<&Scope>) -> Scope {
-        if let Some(parent) = inherited {
-            let mut rows = Scope::new(parent.unit.clone());
-            rows.columns_unknown = self.catalog.unit(&parent.unit).is_none();
-            rows
-        } else {
-            Scope::new(self.catalog.default_unit.clone())
+        match inherited {
+            Some(parent) if self.catalog.unit(&parent.unit).is_none() => {
+                Scope::unresolved(parent.unit.clone())
+            }
+            Some(parent) => Scope::new(parent.unit.clone()),
+            None => Scope::new(self.catalog.default_unit.clone()),
         }
     }
     pub fn output_scope(&self, source: &mut Source, scope: &mut Scope) {
-        scope.unit = match source {
-            Source::Saved { name, .. } => format!("query:{name}"),
-            Source::Result { reference, .. } => reference.clone(),
-            _ => return,
-        };
-        scope.output_source = match source {
+        let schema = self.catalog.source_output(source);
+        let (unit, key, output) = match source {
             Source::Saved {
-                name, arguments, ..
-            } => Some(crate::catalog::OutputSource::Saved {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            }),
+                name,
+                arguments,
+                output,
+                ..
+            } => (
+                format!("query:{name}"),
+                OutputSource::Saved {
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                },
+                output,
+            ),
             Source::Result {
-                reference, part, ..
-            } => Some(crate::catalog::OutputSource::Result {
-                reference: reference.clone(),
-                part: *part,
-            }),
-            _ => None,
+                reference,
+                part,
+                output,
+                ..
+            } => (
+                reference.clone(),
+                OutputSource::Result {
+                    reference: reference.clone(),
+                    part: *part,
+                },
+                output,
+            ),
+            Source::Unit { .. } => return,
         };
-        scope.output = self.catalog.source_output(source).cloned().map(Arc::new);
-        scope.row_domain = scope.output.as_ref().and_then(|output| output.unit.clone());
-        if let Some(unit) = scope
-            .output
-            .as_ref()
-            .and_then(|output| output.unit.as_ref())
-        {
-            scope.unit = unit.clone();
+        let Some(schema) = schema else {
+            *output = SourceColumns::Unknown;
+            *scope = Scope::unresolved(unit);
+            return;
+        };
+        *output = SourceColumns::Known;
+        let mut columns = Columns::default();
+        for field in &schema.fields {
+            columns.insert(
+                field.name.clone(),
+                Some(FieldInfo {
+                    field: field.clone(),
+                    origin: Origin::Output {
+                        source: key.clone(),
+                        field: field.name.clone(),
+                    },
+                }),
+            );
         }
-        scope.columns_unknown = scope.output.is_none();
-        scope.columns = scope
-            .output
+        let main_time = schema
+            .main_time
             .as_ref()
-            .map(|output| output.fields.iter().map(|f| f.name.clone()).collect());
-        if let Source::Saved { output, .. } | Source::Result { output, .. } = source {
-            *output = if scope.columns_unknown {
-                SourceColumns::Unknown
-            } else {
-                SourceColumns::Known
-            };
-        }
+            .and_then(|name| columns.fields.get(name)?.as_ref())
+            .cloned()
+            .map(Arc::new);
+        *scope = Scope {
+            source: SourceSchema::Output { main_time },
+            keeps_domain: schema.unit.is_some(),
+            columns: Arc::new(columns),
+            ..Scope::new(schema.unit.clone().unwrap_or(unit))
+        };
     }
     /// The step patterns a relation's source exposes to `matches`.
     pub(crate) fn source_patterns(&self, source: &Source) -> Option<Vec<String>> {
@@ -236,32 +301,40 @@ impl<'a> Checker<'a> {
             Source::Result { .. } => None,
         }
     }
+    fn lookup<'s>(&'s self, scope: &'s Scope, name: &str) -> Lookup<'s> {
+        let columns = &scope.columns;
+        if let Some(info) = columns.fields.get(name) {
+            return info.as_ref().map_or(Lookup::Deferred, Lookup::Column);
+        }
+        if columns.include_unit
+            && let Some(field) = self.catalog.field(&scope.unit, name)
+        {
+            return Lookup::Native(field);
+        }
+        if columns.may_supply(name) {
+            Lookup::Deferred
+        } else {
+            Lookup::Missing
+        }
+    }
     pub(crate) fn scope_field<'s>(&'s self, scope: &'s Scope, name: &str) -> Option<&'s Field> {
-        scope
-            .typed_extra
-            .iter()
-            .find(|field| field.name == name)
-            .or_else(|| {
-                if let Some(output) = &scope.output {
-                    output.fields.iter().find(|field| field.name == name)
-                } else if scope.columns_unknown {
-                    None
-                } else {
-                    self.catalog.field(&scope.unit, name)
-                }
-            })
+        match self.lookup(scope, name) {
+            Lookup::Native(field) => Some(field),
+            Lookup::Column(info) => Some(&info.field),
+            Lookup::Missing | Lookup::Deferred => None,
+        }
     }
     pub fn main_time(&self, scope: &Scope) -> Option<String> {
-        if let Some(output) = &scope.output {
-            output.main_time.clone()
-        } else if scope.columns_unknown {
-            Some("$unknown_main_time".into())
-        } else if scope.row_domain.is_none() {
-            None
-        } else {
-            self.catalog
+        match &scope.source {
+            SourceSchema::Output { main_time } => {
+                main_time.as_ref().map(|time| time.field.name.clone())
+            }
+            SourceSchema::Unresolved => Some("$unknown_main_time".into()),
+            SourceSchema::Unit if scope.keeps_domain => self
+                .catalog
                 .unit(&scope.unit)
-                .and_then(|unit| unit.main_time.clone())
+                .and_then(|unit| unit.main_time.clone()),
+            SourceSchema::Unit => None,
         }
     }
     /// `since:` and `until:` bound the scope's main time.
@@ -292,19 +365,25 @@ impl<'a> Checker<'a> {
             .and_then(|unit| unit.sequence_unit.clone())
             .unwrap_or_else(|| scope.unit.clone())
     }
-    pub(crate) fn field_known(&self, scope: &Scope, field: &str) -> bool {
-        if (scope.columns_unknown && scope.columns.is_none()) || scope.extra.contains(field) {
-            return true;
-        }
-        scope.columns.as_ref().map_or_else(
-            || self.scope_field(scope, field).is_some(),
-            |c| c.contains(field),
-        )
+    pub(crate) fn may_have_field(&self, scope: &Scope, field: &str) -> bool {
+        !matches!(self.lookup(scope, field), Lookup::Missing)
     }
     /// A word that is not a field reads as a value inside a function call,
     /// and anywhere when it is a literal.
-    pub(crate) fn reads_as_value(&self, scope: &Scope, word: &str, place: Place) -> bool {
-        !self.field_known(scope, word) && (place == Place::Argument || is_literal(word))
+    pub(crate) fn word(
+        &self,
+        scope: &Scope,
+        word: String,
+        place: Place,
+        at: usize,
+    ) -> Result<Expression, Error> {
+        if self.may_have_field(scope, &word) {
+            Ok(Expression::Field { name: word })
+        } else if place == Place::Argument || is_literal(&word) {
+            Ok(Expression::value(crate::parse::value_token(&word, false)))
+        } else {
+            Err(self.unknown_field(scope, &word, at))
+        }
     }
     /// A word the catalog declares a reference reads as that reference;
     /// `field:value` does so only when the scope has no such field or the
@@ -322,22 +401,17 @@ impl<'a> Checker<'a> {
         field: &str,
         position: usize,
     ) -> Result<(), Error> {
-        if self.field_known(scope, field) {
-            return Ok(());
-        }
-        let names: Vec<String> = if let Some(columns) = &scope.columns {
-            columns.iter().cloned().collect()
+        if self.may_have_field(scope, field) {
+            Ok(())
         } else {
-            self.catalog
-                .unit(&scope.unit)
-                .into_iter()
-                .flat_map(|u| u.fields.iter().map(|f| f.name.clone()))
-                .chain(scope.extra.iter().cloned())
-                .collect()
-        };
+            Err(self.unknown_field(scope, field, position))
+        }
+    }
+    fn unknown_field(&self, scope: &Scope, field: &str, position: usize) -> Error {
+        let names = self.visible_names(scope);
         let message = format!(
             "unknown {}field `{field}` on `{}`; fields: {}",
-            if scope.columns.is_some() {
+            if !scope.columns.include_unit {
                 "grouped "
             } else {
                 ""
@@ -345,7 +419,7 @@ impl<'a> Checker<'a> {
             scope.unit,
             names.join(", ")
         );
-        Err(self.near_miss(
+        self.near_miss(
             field,
             Span {
                 start: position,
@@ -353,8 +427,8 @@ impl<'a> Checker<'a> {
             },
             message,
             ErrorKind::UnknownField,
-            names.iter().map(String::as_str).collect(),
-        ))
+            names,
+        )
     }
     pub(crate) fn normalize_expression_value(
         &self,
@@ -455,7 +529,7 @@ impl<'a> Checker<'a> {
         if let Expression::Field { name } = left {
             return self.check_value(scope, name, value, position);
         }
-        let left_kind = self.expression_info(scope, left).field.kind;
+        let left_kind = self.expression_kind(scope, left);
         let values = match value {
             Value::Set { values } => values.as_slice(),
             other => std::slice::from_ref(other),
@@ -559,8 +633,8 @@ impl<'a> Checker<'a> {
         position: usize,
     ) -> Result<(), Error> {
         self.check_comparable(
-            &self.expression_info(scope, left).field.kind,
-            &self.expression_info(scope, right).field.kind,
+            &self.expression_kind(scope, left),
+            &self.expression_kind(scope, right),
             position,
         )
     }
@@ -573,8 +647,8 @@ impl<'a> Checker<'a> {
         right: &Expression,
         at: usize,
     ) -> Result<(), Error> {
-        let l = self.expression_info(scope, left).field.kind;
-        let r = self.expression_info(scope, right).field.kind;
+        let l = self.expression_kind(scope, left);
+        let r = self.expression_kind(scope, right);
         let (l, r) = (
             typing::operand_kind_in(operator, left, &l, &r),
             typing::operand_kind_in(operator, right, &r, &l),
@@ -617,7 +691,7 @@ impl<'a> Checker<'a> {
         }
         if function.name == "abs"
             && !matches!(
-                self.expression_info(scope, &arguments[0]).field.kind,
+                self.expression_kind(scope, &arguments[0]),
                 FieldKind::Integer
                     | FieldKind::Number
                     | FieldKind::Money
@@ -640,7 +714,7 @@ impl<'a> Checker<'a> {
         if matches!(function.name.as_str(), "glob" | "text") {
             for argument in arguments.iter() {
                 if !matches!(
-                    self.expression_info(scope, argument).field.kind,
+                    self.expression_kind(scope, argument),
                     FieldKind::Text
                         | FieldKind::Exact
                         | FieldKind::Substring
@@ -673,8 +747,8 @@ impl<'a> Checker<'a> {
             }
             let left = &arguments[0];
             let right = &arguments[1];
-            let left_kind = self.expression_info(scope, left).field.kind;
-            let right_kind = self.expression_info(scope, right).field.kind;
+            let left_kind = self.expression_kind(scope, left);
+            let right_kind = self.expression_kind(scope, right);
             let contextual = |expression: &Expression, own: &FieldKind, other: &FieldKind| {
                 if let Expression::Value { value } = expression {
                     if matches!(value, Value::Unknown) {
@@ -806,8 +880,7 @@ impl<'a> Checker<'a> {
                 },
             ),
         ] {
-            self.add_generated(
-                &mut candidate,
+            candidate.add(
                 Field {
                     name: name.into(),
                     kind,
@@ -829,20 +902,13 @@ impl<'a> Checker<'a> {
         }
     }
     pub(crate) fn expose_inner(&self, scope: &mut Scope, inner: &Scope, within: Option<&Distance>) {
-        for info in self.visible(inner) {
-            let mut field = info.field.clone();
-            field.name = format!("match.{}", info.field.name);
-            self.add_generated(
-                scope,
-                field,
-                Origin::Matched {
-                    input: Box::new(info),
-                },
-            );
-        }
+        self.expose_columns(scope, inner, crate::catalog::MATCH_PREFIX, |info| {
+            Origin::Matched {
+                input: Box::new(info),
+            }
+        });
         if let Some(within) = within {
-            self.add_generated(
-                scope,
+            scope.add(
                 Field {
                     name: crate::catalog::MATCH_DISTANCE.into(),
                     kind: match within {
@@ -855,15 +921,32 @@ impl<'a> Checker<'a> {
             );
         }
     }
-    pub(crate) fn add_generated(&self, scope: &mut Scope, field: Field, origin: Origin) {
-        let name = field.name.clone();
-        Arc::make_mut(&mut scope.typed_extra).retain(|f| f.name != name);
-        Arc::make_mut(&mut scope.typed_extra).push(field);
-        Arc::make_mut(&mut scope.origins).insert(name.clone(), origin);
-        if let Some(columns) = &mut scope.columns {
-            columns.insert(name);
-        } else {
-            scope.extra.insert(name);
+    fn expose_columns(
+        &self,
+        scope: &mut Scope,
+        inner: &Scope,
+        prefix: &str,
+        origin: impl Fn(FieldInfo) -> Origin,
+    ) {
+        for open in &inner.columns.open {
+            let prefix = format!("{prefix}{open}");
+            // An inner column can shadow a previous match with the same name.
+            let columns = Arc::make_mut(&mut scope.columns);
+            for (name, info) in &mut columns.fields {
+                if name.starts_with(&prefix) {
+                    *info = None;
+                }
+            }
+            columns.open.insert(prefix);
+        }
+        for (name, info) in self.visible(inner) {
+            scope.insert(
+                format!("{prefix}{name}"),
+                info.map(|info| FieldInfo {
+                    field: info.field.clone(),
+                    origin: origin(info),
+                }),
+            );
         }
     }
 
@@ -883,29 +966,22 @@ impl<'a> Checker<'a> {
     }
     /// `| group by K, …`: one row per key, showing the keys and `count`.
     pub(crate) fn group_scope(&self, scope: &mut Scope, keys: &[Column]) {
-        let inputs: Vec<_> = keys
-            .iter()
-            .map(|key| self.expression_info(scope, &key.expression))
-            .collect();
         let rows = scope.clone();
-        Arc::make_mut(&mut scope.typed_extra).clear();
-        Arc::make_mut(&mut scope.origins).clear();
-        scope.extra.clear();
-        scope.columns = Some(BTreeSet::new());
-        for (index, (key, mut info)) in keys.iter().zip(inputs).enumerate() {
-            let input = info.clone();
-            info.field.name = key.column();
-            self.add_generated(
-                scope,
-                info.field,
-                Origin::Group {
-                    operand: self.transform_path().field("keys").index(index),
-                    input: Box::new(input),
-                },
+        scope.columns = Arc::default();
+        for (index, key) in keys.iter().enumerate() {
+            let info = self.expression_info(&rows, &key.expression);
+            scope.insert(
+                key.column(),
+                info.map(|input| FieldInfo {
+                    field: input.field.clone(),
+                    origin: Origin::Group {
+                        operand: self.transform_path().field("keys").index(index),
+                        input: Box::new(input),
+                    },
+                }),
             );
         }
-        self.add_generated(
-            scope,
+        scope.add(
             Field {
                 name: "count".into(),
                 kind: FieldKind::Integer,
@@ -940,8 +1016,7 @@ impl<'a> Checker<'a> {
                 position,
             ));
         }
-        self.add_generated(
-            scope,
+        scope.add(
             Field {
                 name: crate::coverage::STATE_FIELD.into(),
                 kind: FieldKind::Exact,
@@ -953,8 +1028,7 @@ impl<'a> Checker<'a> {
             },
             Origin::Generated,
         );
-        self.add_generated(
-            scope,
+        scope.add(
             Field {
                 name: crate::coverage::DETAIL_FIELD.into(),
                 kind: FieldKind::Text,
@@ -971,32 +1045,19 @@ impl<'a> Checker<'a> {
         columns: &[Column],
         start: usize,
     ) -> Result<(), Error> {
-        let infos: Vec<_> = columns
-            .iter()
-            .map(|column| {
-                let mut info = self.expression_info(scope, &column.expression);
-                info.field.name = column.column();
-                info
-            })
-            .collect();
-        let mut names = BTreeSet::new();
-        for info in &infos {
-            if !names.insert(info.field.name.clone()) {
+        let mut projected = Columns::default();
+        for column in columns {
+            let name = column.column();
+            let info = self.expression_info(scope, &column.expression);
+            if !projected.insert(name.clone(), info) {
                 return Err(Error::new(
                     ErrorKind::InvalidQuery,
-                    format!("two columns are named `{}`", info.field.name),
+                    format!("two columns are named `{name}`"),
                     start,
                 ));
             }
         }
-        *Arc::make_mut(&mut scope.typed_extra) =
-            infos.iter().map(|info| info.field.clone()).collect();
-        *Arc::make_mut(&mut scope.origins) = infos
-            .into_iter()
-            .map(|info| (info.field.name, info.origin))
-            .collect();
-        scope.extra.clear();
-        scope.columns = Some(names);
+        scope.columns = Arc::new(projected);
         Ok(())
     }
     /// `| union (Q)` and the other combinations need comparable rows.
@@ -1009,22 +1070,13 @@ impl<'a> Checker<'a> {
     ) -> Result<(), Error> {
         // Membership-only operations keep the left values. Native
         // identity survives projection, so visible columns need not match.
-        let same_native_domain = match (&scope.row_domain, &inner.row_domain) {
-            (Some(left), Some(right)) => {
-                let left = self
-                    .catalog
-                    .unit(left)
-                    .map_or(left.as_str(), |unit| unit.name.as_str());
-                let right = self
-                    .catalog
-                    .unit(right)
-                    .map_or(right.as_str(), |unit| unit.name.as_str());
-                left == right
-            }
-            _ => false,
-        };
-        let native_membership =
-            matches!(how, Combination::Intersect | Combination::Except) && same_native_domain;
+        let domain = |rows: &Scope| self.catalog.unit(&rows.unit).map(|unit| &unit.name);
+        let native_membership = matches!(how, Combination::Intersect | Combination::Except)
+            && scope.keeps_domain
+            && inner.keeps_domain
+            && (scope.source == SourceSchema::Unresolved
+                || inner.source == SourceSchema::Unresolved
+                || domain(scope) == domain(inner));
         if how != Combination::Fuse && !native_membership {
             let word = match how {
                 Combination::Union => "union",
@@ -1044,8 +1096,7 @@ impl<'a> Checker<'a> {
         start: usize,
     ) -> Result<(), Error> {
         self.check_same_rows(scope, inner, "diff", start)?;
-        self.add_generated(
-            scope,
+        scope.add(
             Field {
                 name: "change".into(),
                 kind: FieldKind::Exact,
@@ -1058,8 +1109,7 @@ impl<'a> Checker<'a> {
             Origin::Generated,
         );
         for name in ["old_rank", "new_rank"] {
-            self.add_generated(
-                scope,
+            scope.add(
                 Field {
                     name: name.into(),
                     kind: FieldKind::Integer,
@@ -1078,23 +1128,27 @@ impl<'a> Checker<'a> {
         word: &str,
         at: usize,
     ) -> Result<(), Error> {
-        if outer.columns_unknown || inner.columns_unknown {
-            return Ok(());
-        }
-        let same = match (&outer.columns, &inner.columns) {
-            (Some(a), Some(b)) => {
-                a == b
-                    && a.iter().all(|name| {
-                        let left = self.field_info(outer, name).field;
-                        let right = self.field_info(inner, name).field;
-                        self.same_projected_type(&left, &right)
-                    })
+        let compatible = |left: &Columns, right: &Columns| {
+            left.fields
+                .iter()
+                .all(|(name, info)| match right.fields.get(name) {
+                    None => right.may_supply(name),
+                    Some(other) => info
+                        .as_ref()
+                        .zip(other.as_ref())
+                        .is_none_or(|(a, b)| self.same_projected_type(&a.field, &b.field)),
+                })
+        };
+        let same = match (outer.columns.include_unit, inner.columns.include_unit) {
+            (false, false) => {
+                compatible(&outer.columns, &inner.columns)
+                    && compatible(&inner.columns, &outer.columns)
             }
-            (None, None) => {
+            (true, true) => {
                 self.catalog.unit(&outer.unit).map(|u| &u.name)
                     == self.catalog.unit(&inner.unit).map(|u| &u.name)
             }
-            _ => false,
+            _ => outer.columns.open.contains("") || inner.columns.open.contains(""),
         };
         if same {
             return Ok(());
@@ -1142,31 +1196,16 @@ impl<'a> Checker<'a> {
     /// One row per step of each match: `parent`, `match`, `position`, `step`,
     /// and the step row's fields as `step.F`.
     pub(crate) fn matches_scope(&self, scope: &mut Scope, start: usize) -> Result<(), Error> {
-        let Some(patterns) = scope.patterns.clone() else {
-            // Unknown saved outputs are syntax until the caller supplies their
-            // immutable schema; binding checks the actual steps.
-            if scope.columns_unknown {
-                *scope = Scope::new("$matches".into());
-                scope.columns_unknown = true;
-                scope.patterns = None;
-                return Ok(());
-            }
-            return Err(Error::new(
-                ErrorKind::InvalidQuery,
-                "matches expands an exists or seq written in this query; a saved or kept source hides its own",
-                start,
-            ));
-        };
-        let unit = match patterns.as_slice() {
-            [unit] => unit.clone(),
-            [] => {
+        let unit = match scope.patterns.as_deref() {
+            Some([unit]) => Some(unit.clone()),
+            Some([]) => {
                 return Err(Error::new(
                     ErrorKind::InvalidQuery,
                     "matches needs one top-level exists or seq",
                     start,
                 ));
             }
-            _ => {
+            Some(patterns) => {
                 return Err(Error::new(
                     ErrorKind::Ambiguous,
                     format!(
@@ -1176,44 +1215,49 @@ impl<'a> Checker<'a> {
                     start,
                 ));
             }
+            None if scope.source == SourceSchema::Unresolved => None,
+            None => {
+                return Err(Error::new(
+                    ErrorKind::InvalidQuery,
+                    "matches expands an exists or seq written in this query; a saved or kept source hides its own",
+                    start,
+                ));
+            }
         };
-        let parent = scope.unit.clone();
-        let parent_fields = self.visible(scope);
-        let step_fields: Vec<Field> = self
-            .catalog
-            .unit(&unit)
-            .map(|u| u.fields.clone())
-            .unwrap_or_default();
+        let parent_rows = scope.clone();
         *scope = Scope::new("$matches".into());
-        scope.columns = Some(BTreeSet::new());
-        for (name, kind, unit) in [
-            ("parent", FieldKind::Reference, Some(parent)),
-            ("match", FieldKind::Integer, None),
-            ("position", FieldKind::Integer, None),
-            ("step", FieldKind::Reference, Some(unit.clone())),
-        ] {
-            self.add_generated(
-                scope,
+        scope.columns = Arc::default();
+        for name in ["match", "position"] {
+            scope.add(
                 Field {
                     name: name.into(),
-                    kind,
-                    unit,
-                    ..Field::default()
+                    kind: FieldKind::Integer,
+                    ..Default::default()
                 },
                 Origin::Generated,
             );
         }
-        for mut info in parent_fields {
-            info.field.name = format!("parent.{}", info.field.name);
-            self.add_generated(scope, info.field, info.origin);
-        }
-        for mut field in step_fields {
-            let origin = Origin::Catalog {
-                unit: unit.clone(),
-                field: field.name.clone(),
-            };
-            field.name = format!("step.{}", field.name);
-            self.add_generated(scope, field, origin);
+        self.expose_columns(scope, &parent_rows, "parent.", |info| info.origin);
+        if let Some(unit) = unit {
+            for (name, target) in [("parent", parent_rows.unit), ("step", unit.clone())] {
+                scope.add(
+                    Field {
+                        name: name.into(),
+                        kind: FieldKind::Reference,
+                        unit: Some(target),
+                        ..Field::default()
+                    },
+                    Origin::Generated,
+                );
+            }
+            self.expose_columns(scope, &Scope::new(unit), "step.", |info| info.origin);
+        } else {
+            // The step unit and the reference targets depend on the saved pattern.
+            scope.insert("parent".into(), None);
+            scope.insert("step".into(), None);
+            Arc::make_mut(&mut scope.columns)
+                .open
+                .insert("step.".into());
         }
         Ok(())
     }
@@ -1227,10 +1271,7 @@ impl<'a> Checker<'a> {
             .map(|rows| (*rows).clone())
             .unwrap_or_else(|| scope.clone());
         if !grouped {
-            scope.columns = Some(BTreeSet::new());
-            scope.extra.clear();
-            Arc::make_mut(&mut scope.typed_extra).clear();
-            Arc::make_mut(&mut scope.origins).clear();
+            scope.columns = Arc::default();
         }
         rows
     }
@@ -1257,10 +1298,9 @@ impl<'a> Checker<'a> {
             ));
         }
         if *function == AggregateFunction::Covered {
-            let kinds: Vec<_> = arguments
+            let mut kinds = arguments
                 .iter()
-                .map(|a| self.expression_info(rows, a).field.kind)
-                .collect();
+                .filter_map(|a| self.expression_info(rows, a).map(|info| info.field.kind));
             let interval = |k: &FieldKind| {
                 matches!(
                     k,
@@ -1271,7 +1311,9 @@ impl<'a> Checker<'a> {
                         | FieldKind::Json
                 )
             };
-            if kinds[0] != kinds[1] || !interval(&kinds[0]) {
+            if let Some(first) = kinds.next()
+                && (!interval(&first) || kinds.any(|kind| kind != first))
+            {
                 return Err(Error::new(
                     ErrorKind::InvalidQuery,
                     "covered takes a start and an end of one time or number kind",
@@ -1299,7 +1341,7 @@ impl<'a> Checker<'a> {
             inputs,
             self.transform_path().field("aggregates").index(index),
         );
-        self.add_generated(scope, info.field, info.origin);
+        scope.insert(aggregate.column(), info);
     }
     /// What every transform leaves: grouping and aggregation have no native
     /// row domain, and only they keep the rows a grouping was built from.
@@ -1308,7 +1350,7 @@ impl<'a> Checker<'a> {
             kind,
             TransformKind::Group { .. } | TransformKind::Aggregate { .. }
         ) {
-            scope.row_domain = None;
+            scope.keeps_domain = false;
         }
         if matches!(
             kind,

@@ -24,40 +24,40 @@ impl Checker<'_> {
             .index(transform)
             .field("kind")
     }
-    pub(crate) fn field_info(&self, scope: &Scope, name: &str) -> FieldInfo {
-        let field = self
-            .scope_field(scope, name)
-            .cloned()
-            .unwrap_or_else(|| Field {
-                name: name.into(),
-                kind: FieldKind::Json,
-                ..Field::default()
-            });
-        let origin = scope.origins.get(name).cloned().unwrap_or_else(|| {
-            scope.output_source.as_ref().map_or_else(
-                || Origin::Catalog {
+    fn field_info(&self, scope: &Scope, name: &str) -> Option<FieldInfo> {
+        match self.lookup(scope, name) {
+            Lookup::Native(field) => Some(FieldInfo {
+                field: field.clone(),
+                origin: Origin::Catalog {
                     unit: scope.unit.clone(),
                     field: name.into(),
                 },
-                |source| Origin::Output {
-                    source: source.clone(),
-                    field: name.into(),
-                },
-            )
-        });
-        FieldInfo { field, origin }
+            }),
+            Lookup::Column(info) => Some(info.clone()),
+            Lookup::Deferred | Lookup::Missing => None,
+        }
     }
-    pub(crate) fn expression_info(&self, scope: &Scope, expression: &Expression) -> FieldInfo {
+    /// An undeclared type can participate in the same dimension checks as
+    /// JSON, but must never be compared as an actual JSON output column.
+    pub(super) fn expression_kind(&self, scope: &Scope, expression: &Expression) -> FieldKind {
+        self.expression_info(scope, expression)
+            .map_or(FieldKind::Json, |info| info.field.kind)
+    }
+    pub(super) fn expression_info(
+        &self,
+        scope: &Scope,
+        expression: &Expression,
+    ) -> Option<FieldInfo> {
         crate::depth::deeper(|| match expression {
             Expression::Field { name } => self.field_info(scope, name),
-            Expression::Value { value } => FieldInfo {
+            Expression::Value { value } => Some(FieldInfo {
                 field: Field {
                     name: expression.column(),
                     kind: literal_kind(value),
                     ..Field::default()
                 },
                 origin: Origin::Generated,
-            },
+            }),
             Expression::Function { name, arguments } => {
                 let arguments: Vec<_> = if name == "random" {
                     Vec::new()
@@ -75,10 +75,7 @@ impl Checker<'_> {
                     TypeRule::Fixed
                 };
                 let mut field = match rule {
-                    TypeRule::Input(index) => arguments
-                        .get(index)
-                        .map(|input| input.field.clone())
-                        .unwrap_or_default(),
+                    TypeRule::Input(index) => arguments.get(index)?.as_ref()?.field.clone(),
                     TypeRule::Fixed => Field::default(),
                 };
                 field.name = expression.column();
@@ -93,14 +90,15 @@ impl Checker<'_> {
                             .map_or(FieldKind::Json, |function| function.result)
                     };
                 }
-                FieldInfo {
-                    field,
-                    origin: Origin::Function {
+                let origin = match arguments.into_iter().collect::<Option<_>>() {
+                    Some(arguments) => Origin::Function {
                         name: name.clone(),
                         arguments,
                         rule,
                     },
-                }
+                    None => Origin::Generated,
+                };
+                Some(FieldInfo { field, origin })
             }
             Expression::Arithmetic {
                 operator,
@@ -109,8 +107,8 @@ impl Checker<'_> {
             } => {
                 let left_expression = left;
                 let right_expression = right;
-                let left = self.expression_info(scope, left_expression);
-                let right = self.expression_info(scope, right_expression);
+                let left = self.expression_info(scope, left_expression)?;
+                let right = self.expression_info(scope, right_expression)?;
                 let kind = crate::scope::arithmetic_kind(
                     *operator,
                     &operand_kind_in(
@@ -125,9 +123,8 @@ impl Checker<'_> {
                         &right.field.kind,
                         &left.field.kind,
                     ),
-                )
-                .unwrap_or(FieldKind::Json);
-                FieldInfo {
+                )?;
+                Some(FieldInfo {
                     field: Field {
                         name: expression.column(),
                         kind,
@@ -138,27 +135,30 @@ impl Checker<'_> {
                         arguments: vec![left, right],
                         rule: TypeRule::Fixed,
                     },
-                }
+                })
             }
         })
     }
     pub(crate) fn aggregate_info(
         &self,
         aggregate: &Aggregate,
-        inputs: Vec<FieldInfo>,
+        inputs: Vec<Option<FieldInfo>>,
         at: NodePath,
-    ) -> FieldInfo {
-        let (kind, rule) = crate::scope::aggregate_kind(
-            &aggregate.function,
-            inputs.first().map(|input| &input.field.kind),
-        );
-        let mut field = if let TypeRule::Input(index) = rule {
-            inputs
-                .get(index)
-                .map(|input| input.field.clone())
-                .unwrap_or_default()
-        } else {
-            Field::default()
+    ) -> Option<FieldInfo> {
+        let first = inputs.first().and_then(Option::as_ref);
+        if first.is_none()
+            && matches!(
+                aggregate.function,
+                AggregateFunction::Avg | AggregateFunction::Covered
+            )
+        {
+            return None;
+        }
+        let (kind, rule) =
+            crate::scope::aggregate_kind(&aggregate.function, first.map(|input| &input.field.kind));
+        let mut field = match rule {
+            TypeRule::Input(index) => inputs.get(index)?.as_ref()?.field.clone(),
+            TypeRule::Fixed => Field::default(),
         };
         field.name = aggregate.column();
         field.kind = kind;
@@ -169,52 +169,58 @@ impl Checker<'_> {
         ) {
             field.values.clear();
         }
-        FieldInfo {
-            field,
-            origin: Origin::Aggregate {
+        let origin = match inputs.into_iter().collect::<Option<_>>() {
+            Some(inputs) => Origin::Aggregate {
                 at,
                 function: aggregate.function.clone(),
                 inputs,
                 rule,
             },
-        }
-    }
-    /// The fields a scope shows, each with its declaration and origin.
-    pub(crate) fn visible(&self, scope: &Scope) -> Vec<FieldInfo> {
-        let mut names: BTreeSet<_> = if let Some(columns) = &scope.columns {
-            columns.clone()
-        } else if let Some(output) = &scope.output {
-            output
-                .fields
-                .iter()
-                .map(|field| field.name.clone())
-                .collect()
-        } else if scope.columns_unknown {
-            BTreeSet::new()
-        } else {
-            self.catalog
-                .unit(&scope.unit)
-                .into_iter()
-                .flat_map(|unit| unit.fields.iter().map(|field| field.name.clone()))
-                .collect()
+            None => Origin::Generated,
         };
-        names.extend(scope.extra.iter().cloned());
-        if scope.columns.is_none() {
-            names.extend(scope.typed_extra.iter().map(|field| field.name.clone()));
+        Some(FieldInfo { field, origin })
+    }
+    pub(super) fn visible_names<'s>(&'s self, scope: &'s Scope) -> Vec<&'s str> {
+        let mut names: Vec<_> = scope.columns.fields.keys().map(String::as_str).collect();
+        if scope.columns.include_unit
+            && let Some(unit) = self.catalog.unit(&scope.unit)
+        {
+            names.extend(unit.fields.iter().map(|field| field.name.as_str()));
+            names.sort_unstable();
+            names.dedup();
         }
         names
-            .iter()
-            .map(|name| self.field_info(scope, name))
-            .collect()
+    }
+    /// A name may be known before its type, e.g. `query:q | fields x as y`.
+    pub(super) fn visible<'s>(
+        &'s self,
+        scope: &'s Scope,
+    ) -> impl Iterator<Item = (&'s str, Option<FieldInfo>)> {
+        self.visible_names(scope)
+            .into_iter()
+            .map(|name| (name, self.field_info(scope, name)))
     }
     pub(crate) fn snapshot(&self, scope: &Scope) -> crate::scope::Scope {
         crate::scope::Scope {
-            unit: scope
-                .row_domain
-                .as_deref()
-                .and_then(|unit| self.catalog.unit(unit))
+            unit: self
+                .catalog
+                .unit(&scope.unit)
+                .filter(|_| scope.keeps_domain)
                 .map(|unit| unit.name.clone()),
-            fields: self.visible(scope).into(),
+            fields: self
+                .visible(scope)
+                .map(|(name, info)| {
+                    info.unwrap_or_else(|| FieldInfo {
+                        // Completion can still offer an explicit alias before binding.
+                        field: Field {
+                            name: name.into(),
+                            kind: FieldKind::Json,
+                            ..Default::default()
+                        },
+                        origin: Origin::Generated,
+                    })
+                })
+                .collect(),
             match_units: scope.patterns.clone(),
         }
     }
@@ -376,8 +382,9 @@ impl Walker<'_, '_> {
             if matches!(expression, Expression::Value { .. }) {
                 return;
             }
-            let result = self.parser.expression_info(scope, expression);
-            self.operand(scope, result);
+            if let Some(result) = self.parser.expression_info(scope, expression) {
+                self.operand(scope, result);
+            }
             match expression {
                 Expression::Function { name, arguments } if name != "random" => {
                     for (index, argument) in arguments.iter().enumerate() {
@@ -475,7 +482,7 @@ impl Walker<'_, '_> {
                 for (index, key) in keys.iter().enumerate() {
                     self.at(&[F("keys"), I(index), F("expression")], |w| {
                         if matches!(&key.expression, Expression::Field { name } if name == "rank")
-                            && !w.parser.field_known(scope, "rank")
+                            && !w.parser.may_have_field(scope, "rank")
                         {
                             w.operand(
                                 scope,
@@ -547,10 +554,16 @@ impl Walker<'_, '_> {
             ConditionKind::Not { condition } => {
                 self.at(&[F("condition")], |w| w.condition(condition, scope))
             }
-            ConditionKind::Match { field, .. }
-            | ConditionKind::Since { field, .. }
-            | ConditionKind::Until { field, .. } => {
-                self.at(&[F("field")], |w| w.field(field, scope))
+            ConditionKind::Match { field, .. } => self.at(&[F("field")], |w| w.field(field, scope)),
+            ConditionKind::Since { field, .. } | ConditionKind::Until { field, .. } => {
+                // Bounds still refer to the source's time after projection.
+                self.at(&[F("field")], |w| match &scope.source {
+                    SourceSchema::Output {
+                        main_time: Some(info),
+                    } => w.operand(scope, (**info).clone()),
+                    SourceSchema::Unit => w.field(field, &Scope::new(scope.unit.clone())),
+                    _ => {}
+                })
             }
             ConditionKind::Compare { left, right, .. } => {
                 self.at(&[F("left")], |w| w.expression(left, scope));

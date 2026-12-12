@@ -512,7 +512,6 @@ impl Parser<'_> {
                         condition: None,
                     };
                 } else {
-                    self.check.output_scope(&mut source, &mut scope);
                     consumed_source = true;
                 }
             }
@@ -536,7 +535,7 @@ impl Parser<'_> {
                         implicit: false,
                         condition,
                     };
-                } else if self.check.field_known(&scope, &first.text)
+                } else if self.check.may_have_field(&scope, &first.text)
                     && !matches!(lower.as_str(), "since" | "until")
                 {
                     return Err(self.bare_field(&first));
@@ -692,7 +691,7 @@ impl Parser<'_> {
                     && (Op::parse(&t.text).is_some()
                         || matches!(t.text.as_str(), "between" | "in" | "exists")
                         || (Arithmetic::parse(&t.text).is_some()
-                            && self.check.field_known(scope, &current.text)))
+                            && self.check.may_have_field(scope, &current.text)))
             })
     }
     fn condition_end(&self) -> bool {
@@ -761,10 +760,9 @@ impl Parser<'_> {
         crate::depth::deeper(|| {
             let start = self.pos();
             if self.peek().is_some_and(|t| !t.quoted && t.text == "not")
-                && self
-                    .tokens
-                    .get(self.at + 1)
-                    .is_some_and(|t| self.check.field_known(scope, &t.text) || t.text.contains(':'))
+                && self.tokens.get(self.at + 1).is_some_and(|t| {
+                    self.check.may_have_field(scope, &t.text) || t.text.contains(':')
+                })
             {
                 let t = self.peek().unwrap();
                 return Err(Error::new(
@@ -938,7 +936,7 @@ impl Parser<'_> {
                     },
                 ));
             }
-            if self.check.field_known(scope, &token.text) {
+            if self.check.may_have_field(scope, &token.text) {
                 return Err(self.bare_field(&token));
             }
             self.refuse_clause(scope, &token)?;
@@ -1010,7 +1008,7 @@ impl Parser<'_> {
         let next = self.peek().filter(|t| !t.quoted);
         let clause = match lower.as_str() {
             "sort" | "group" => {
-                next.is_some_and(|t| t.text == "by" || self.check.field_known(scope, &t.text))
+                next.is_some_and(|t| t.text == "by" || self.check.may_have_field(scope, &t.text))
             }
             "limit" | "offset" | "first" => {
                 next.is_some_and(|t| t.text.chars().all(|c| c.is_ascii_digit()))
@@ -1321,13 +1319,8 @@ impl Parser<'_> {
                     arguments,
                 });
             }
-            if self.check.reads_as_value(scope, &t.text, place) {
-                self.at += 1;
-                return Ok(Expression::value(value_token(&t.text, false)));
-            }
             self.at += 1;
-            self.check.check_field(scope, &t.text, t.span.start)?;
-            Ok(Expression::field(t.text))
+            self.check.word(scope, t.text, place, t.span.start)
         })
     }
     fn cond(&self, start: usize, kind: ConditionKind) -> Condition {
@@ -1793,7 +1786,7 @@ impl Parser<'_> {
                 let mut keys = Vec::new();
                 loop {
                     let expression =
-                        if self.is("random") && !self.check.field_known(scope, "random") {
+                        if self.is("random") && !self.check.may_have_field(scope, "random") {
                             self.at += 1;
                             let mut arguments = Vec::new();
                             if self.take("(") && !self.take(")") {
@@ -1805,7 +1798,7 @@ impl Parser<'_> {
                                 name: "random".into(),
                                 arguments,
                             }
-                        } else if self.is("rank") && !self.check.field_known(scope, "rank") {
+                        } else if self.is("rank") && !self.check.may_have_field(scope, "rank") {
                             self.at += 1;
                             Expression::field("rank")
                         } else {
@@ -1857,7 +1850,7 @@ impl Parser<'_> {
                 count: self.number()?,
             },
             "offset" => {
-                if self.query_end() && self.check.field_known(scope, &t.text) {
+                if self.query_end() && self.check.may_have_field(scope, &t.text) {
                     return Err(Error::new(
                         ErrorKind::InvalidQuery,
                         "`offset` is a field and a transform; supply a count or quote it to search",

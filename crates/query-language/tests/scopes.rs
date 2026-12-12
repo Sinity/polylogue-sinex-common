@@ -1,5 +1,6 @@
 use crate::support;
 use query_language::{
+    ErrorKind,
     ast::*,
     bind::{BoundQuery, bind},
     catalog::*,
@@ -322,6 +323,196 @@ fn joined_fields_and_nested_group_types_come_from_the_checker() {
         FieldKind::Text
     );
 }
+#[test]
+fn named_match_binds_the_actual_inner_output_in_both_catalogs() {
+    for (mut catalog, unit, prefix, field_name, kind, distance) in [
+        (
+            support::sinex(),
+            "commands",
+            "events | join near (query:chosen) within 5m",
+            "exit_code",
+            FieldKind::Integer,
+            FieldKind::Duration,
+        ),
+        (
+            support::polylogue(),
+            "tool_calls",
+            "messages where after(query:chosen) within 2 steps",
+            "outcome",
+            FieldKind::Text,
+            FieldKind::Integer,
+        ),
+    ] {
+        let text = format!("{prefix} | fields id, match.{field_name} as selected, match.distance");
+        let parsed = parse(&text, &catalog).unwrap();
+        assert_eq!(
+            bind(&parsed, &catalog).unwrap_err().kind,
+            ErrorKind::BadValue
+        );
+        let source = OutputSource::Saved {
+            name: "chosen".into(),
+            arguments: vec![],
+        };
+        let inner = catalog.field(unit, field_name).unwrap().clone();
+        catalog.source_outputs.push(SourceOutput {
+            source: source.clone(),
+            schema: OutputSchema {
+                unit: Some(unit.into()),
+                fields: vec![inner.clone()],
+                ..Default::default()
+            },
+        });
+        let bound = bind(&parsed, &catalog).unwrap();
+        assert_eq!(bound, checked(&text, &catalog));
+        let output = &bound.typing().queries[0].transforms.last().unwrap().after;
+        assert_eq!(output.fields.len(), 3);
+        assert_eq!(output.field("id").unwrap().field.kind, FieldKind::Reference);
+        assert_eq!(output.field("match.distance").unwrap().field.kind, distance);
+        let selected = output.field("selected").unwrap();
+        assert_eq!(selected.field.kind, kind);
+        assert!(matches!(&selected.origin, Origin::Matched { input }
+            if input.field == inner && matches!(&input.origin, Origin::Output { source: actual, field }
+                if *actual == source && field == field_name)));
+    }
+}
+
+#[test]
+fn named_match_survives_expansion_before_binding() {
+    let catalog = support::sinex();
+    let text = "events | join (query:chosen) on id = id | fields id, abs(match.exit_code) as code";
+    let mut parsed = parse(text, &catalog).unwrap();
+    let TransformKind::Join { query, .. } = &mut parsed.transforms[0].kind else {
+        panic!("key join")
+    };
+    **query = parse("commands | fields id, exit_code", &catalog).unwrap();
+    let bound = bind(&parsed, &catalog).unwrap();
+    let output = &bound.typing().queries[0].transforms[1].after;
+    let code = output.field("code").unwrap();
+    assert_eq!(code.field.kind, FieldKind::Integer);
+    assert!(matches!(&code.origin, Origin::Function { arguments, .. }
+        if matches!(&arguments[0].origin, Origin::Matched { input }
+            if matches!(&input.origin, Origin::Catalog { unit, field }
+                if unit == "commands" && field == "exit_code"))));
+}
+
+#[test]
+fn named_match_defers_only_fields_the_inner_can_still_supply() {
+    let catalog = catalog("events");
+    let prefix = "events | where near(result:kept) within 5m";
+    for (suffix, expected) in [
+        ("where state:absent", ErrorKind::BadValue),
+        ("fields missing", ErrorKind::UnknownField),
+        ("fields match.distance + cost", ErrorKind::InvalidQuery),
+        ("fields id | fields match.state", ErrorKind::UnknownField),
+        ("group by id | fields match.state", ErrorKind::UnknownField),
+        ("count | fields match.state", ErrorKind::UnknownField),
+        ("fields match.state as s, id as s", ErrorKind::InvalidQuery),
+        ("agg covered(cwd, match.when)", ErrorKind::InvalidQuery),
+    ] {
+        let text = format!("{prefix} | {suffix}");
+        assert_eq!(parse(&text, &catalog).unwrap_err().kind, expected, "{text}");
+    }
+    for text in [
+        "events | join near (query:q | fields state as s) within 5m | fields match.state",
+        "events | join near (query:q | matches) within 5m | fields match.state",
+        "events where NOT near(query:q) within 5m | fields match.state",
+        "events where near(query:q) within 5m OR n:1 | fields match.state",
+        "events where near(query:q) within 5m AND near(events) within 1h | fields match.state",
+        "events where near(query:q) within 5m AND match.state:open",
+    ] {
+        assert_eq!(
+            parse(text, &catalog).unwrap_err().kind,
+            ErrorKind::UnknownField,
+            "{text}"
+        );
+    }
+
+    let mut known = catalog.clone();
+    known.source_outputs.push(SourceOutput {
+        source: OutputSource::Result {
+            reference: "result:kept".into(),
+            part: ResultPart::Rows,
+        },
+        schema: OutputSchema {
+            fields: vec![
+                catalog.field("events", "state").unwrap().clone(),
+                field("when", FieldKind::Time),
+            ],
+            ..Default::default()
+        },
+    });
+    for (suffix, expected) in [
+        ("fields match.id", ErrorKind::UnknownField),
+        ("where match.state:absent", ErrorKind::BadValue),
+        (
+            "fields match.state as s | where s:absent",
+            ErrorKind::BadValue,
+        ),
+        ("fields match.state + 1", ErrorKind::InvalidQuery),
+        ("agg covered(when, match.state)", ErrorKind::InvalidQuery),
+        (
+            "group by match.state as s | where s:absent",
+            ErrorKind::BadValue,
+        ),
+    ] {
+        let text = format!("{prefix} | {suffix}");
+        let parsed = parse(&text, &catalog).unwrap();
+        assert_eq!(bind(&parsed, &known).unwrap_err().kind, expected, "{text}");
+        assert_eq!(parse(&text, &known).unwrap_err().kind, expected, "{text}");
+    }
+    let text = format!("{prefix} | where match.state:OPEN | fields match.state");
+    let bound = bind(&parse(&text, &catalog).unwrap(), &known).unwrap();
+    assert_eq!(bound, checked(&text, &known));
+    let TransformKind::Where { condition } = &bound.query().transforms[1].kind else {
+        panic!("condition on matched state")
+    };
+    assert!(
+        matches!(&condition.kind, ConditionKind::Match { value, .. } if value == &Value::scalar("open"))
+    );
+    let text = format!("{prefix} | agg covered(when, match.when) as span");
+    let bound = bind(&parse(&text, &catalog).unwrap(), &known).unwrap();
+    let output = &bound.typing().queries[0].transforms[1].after;
+    assert_eq!(
+        output.field("span").unwrap().field.kind,
+        FieldKind::Duration
+    );
+}
+
+#[test]
+fn named_match_preserves_partial_types_through_nested_outputs() {
+    let mut catalog = catalog("events");
+    let nested = "events | join near (events where near(query:q) within 5m) within 1h";
+    let projected = format!("{nested} | fields match.match.n as value, state");
+    let text = format!("{projected} | union (events | fields n as value, state)");
+    let parsed = parse(&text, &catalog).unwrap();
+    for text in [
+        format!("{nested} | fields match.missing"),
+        format!("{projected} | union (events | fields n as other, state)"),
+        format!("{projected} | union (events | fields n as value, cwd as state)"),
+        format!("{projected} | where state:absent"),
+        format!("{projected} | fields match.match.n"),
+    ] {
+        assert!(parse(&text, &catalog).is_err(), "{text}");
+    }
+    catalog.source_outputs.push(SourceOutput {
+        source: OutputSource::Saved {
+            name: "q".into(),
+            arguments: vec![],
+        },
+        schema: OutputSchema {
+            fields: vec![field("n", FieldKind::Integer)],
+            ..Default::default()
+        },
+    });
+    assert_eq!(bind(&parsed, &catalog).unwrap(), checked(&text, &catalog));
+    // A declared JSON column is a real type, even when the product may refine it.
+    catalog.source_outputs[0].schema.fields[0].kind = FieldKind::Json;
+    assert_eq!(
+        bind(&parsed, &catalog).unwrap_err().kind,
+        ErrorKind::InvalidQuery
+    );
+}
+
 #[test]
 fn expressions_carry_their_dimension() {
     let catalog = catalog("events");
