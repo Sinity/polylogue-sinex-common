@@ -93,6 +93,65 @@ fn words(line: &str) -> Vec<String> {
 }
 
 #[test]
+fn stdin_keeps_typed_bodies_out_of_command_arguments() {
+    let mut table = table();
+    let spec = OperationSpec {
+        kind: OperationKind::Request { tool: None },
+        http_route: None,
+        ..OperationSpec::request(
+            "admit",
+            &["admit"],
+            "act",
+            "Admit one record from standard input",
+            "Record it durably",
+        )
+    };
+    table
+        .declare_stdin::<ReadRequest, Value>(spec, |value, _style| format!("{value}\n"))
+        .unwrap();
+    let table = table.finish();
+    let description = table
+        .descriptions()
+        .iter()
+        .find(|row| row.spec.name == "admit")
+        .unwrap();
+    assert_eq!(
+        description.input_schema["properties"]["target"]["type"],
+        "string"
+    );
+    assert!(description.cli_stdin);
+    assert!(
+        !table
+            .cli_arguments("admit")
+            .unwrap()
+            .iter()
+            .any(|argument| {
+                ["request", "target", "view"].contains(&argument.spec.name.as_str())
+            })
+    );
+    let parsed = table
+        .parse_cli(&words("--json admit --request-id request-1"), "unused")
+        .unwrap();
+    assert!(parsed.json);
+    assert_eq!(parsed.request.operation, "admit");
+    assert_eq!(parsed.request.request_id, "request-1");
+    assert_eq!(parsed.request.arguments, json!({}));
+    for line in [
+        "admit --target argv",
+        r#"admit --request {"target":"argv"}"#,
+    ] {
+        assert!(table.parse_cli(&words(line), "unused").is_err(), "{line}");
+    }
+    let request = RunnableRequest {
+        arguments: json!({"target": "synthetic body"}),
+        ..parsed.request
+    };
+    assert!(table.follow_up(Via::Cli, &request).is_err());
+    assert!(table.mcp_call(&request).is_err());
+    assert!(table.parse_http_query("admit", &[], "unused").is_err());
+}
+
+#[test]
 fn structured_mcp_calls_preserve_the_canonical_request_options() {
     let table = table();
     for deadline in [

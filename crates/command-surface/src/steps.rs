@@ -110,6 +110,7 @@ impl StepDeclarations {
         spec.arguments = arguments;
         let description = OperationDescription {
             spec,
+            cli_stdin: false,
             input_schema: schema_for!(A).to_value(),
             output_schema: Value::Bool(true),
             event_schema: None,
