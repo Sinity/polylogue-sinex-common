@@ -42,12 +42,15 @@ impl Checker<'_> {
             .field("kind")
     }
     fn field_info(&self, scope: &Scope, name: &str) -> Option<FieldInfo> {
-        match self.lookup(scope, name) {
+        Self::info(scope, self.lookup(scope, name))
+    }
+    fn info(scope: &Scope, lookup: Lookup<'_>) -> Option<FieldInfo> {
+        match lookup {
             Lookup::Native(field) => Some(FieldInfo::new(
                 field.clone(),
                 Origin::Catalog {
                     unit: scope.unit.clone(),
-                    field: name.into(),
+                    field: field.name.clone(),
                 },
             )),
             Lookup::Column(info) => Some(info.clone()),
@@ -272,25 +275,43 @@ impl Checker<'_> {
         };
         Some(FieldInfo::new(field, origin))
     }
-    pub(super) fn visible_names<'s>(&'s self, scope: &'s Scope) -> Vec<&'s str> {
-        let mut names: Vec<_> = scope.columns.fields.keys().map(String::as_str).collect();
+    // Carry the borrowed fields through sorting. Looking each name up again
+    // would scan the entire unit once per visible column.
+    pub(super) fn visible_fields<'s>(&'s self, scope: &'s Scope) -> Vec<(&'s str, Lookup<'s>)> {
+        let mut fields: Vec<_> = scope
+            .columns
+            .fields
+            .iter()
+            .map(|(name, info)| {
+                (
+                    name.as_str(),
+                    info.as_ref().map_or(Lookup::Deferred, Lookup::Column),
+                )
+            })
+            .collect();
         if scope.columns.include_unit
             && let Some(unit) = self.catalog.unit(&scope.unit)
         {
-            names.extend(unit.fields.iter().map(|field| field.name.as_str()));
-            names.sort_unstable();
-            names.dedup();
+            fields.extend(
+                unit.fields
+                    .iter()
+                    .map(|field| (field.name.as_str(), Lookup::Native(field))),
+            );
+            // Stable order gives even deferred explicit columns precedence,
+            // then the first declaration, just like lookup.
+            fields.sort_by_key(|(name, _)| *name);
+            fields.dedup_by_key(|(name, _)| *name);
         }
-        names
+        fields
     }
     /// A name may be known before its type, e.g. `query:q | fields x as y`.
     pub(super) fn visible<'s>(
         &'s self,
         scope: &'s Scope,
     ) -> impl Iterator<Item = (&'s str, Option<FieldInfo>)> {
-        self.visible_names(scope)
+        self.visible_fields(scope)
             .into_iter()
-            .map(|name| (name, self.field_info(scope, name)))
+            .map(|(name, lookup)| (name, Self::info(scope, lookup)))
     }
     fn snapshot(&self, scope: &Scope, paths: &mut Paths) -> crate::scope::Scope {
         crate::scope::Scope {

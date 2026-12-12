@@ -840,3 +840,29 @@ fn arithmetic_refusals_preserve_operator_and_enclosing_span_positions() {
     );
     assert_eq!(error.suggestion, None);
 }
+
+#[test]
+fn visible_fields_keep_first_declarations_and_matched_overrides() {
+    let mut catalog = catalog("events");
+    catalog.units[0].fields.extend([
+        field("id", FieldKind::Text),
+        field("match.command", FieldKind::Bool),
+    ]);
+    let bound = checked("events | join near (children) within 1h", &catalog);
+    let scopes = &bound.typing().queries[0];
+    assert_eq!(
+        scopes.source.field("id").unwrap().field.kind,
+        FieldKind::Reference
+    );
+    let after = &scopes.transforms[0].after;
+    assert!(
+        after
+            .fields
+            .windows(2)
+            .all(|w| w[0].field.name < w[1].field.name)
+    );
+    let command = after.field("match.command").unwrap();
+    assert_eq!(command.field.kind, FieldKind::Integer);
+    assert!(matches!(&command.origin, Origin::Matched { input }
+        if matches!(&input.origin, Origin::Catalog { unit, field } if unit == "children" && field == "command")));
+}

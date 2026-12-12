@@ -408,7 +408,11 @@ impl<'a> Checker<'a> {
         }
     }
     fn unknown_field(&self, scope: &Scope, field: &str, position: usize) -> Error {
-        let names = self.visible_names(scope);
+        let names: Vec<_> = self
+            .visible_fields(scope)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         let message = format!(
             "unknown {}field `{field}` on `{}`; fields: {}",
             if !scope.columns.include_unit {

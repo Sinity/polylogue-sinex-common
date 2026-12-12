@@ -2305,9 +2305,15 @@ pub(crate) fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>)
     } else {
         2
     };
+    let word: Vec<_> = word.to_lowercase().chars().collect();
     let mut found: Vec<(usize, &str)> = candidates
         .filter_map(|candidate| {
-            let distance = distance(&word.to_lowercase(), &candidate.to_lowercase());
+            let lower = candidate.to_lowercase();
+            // Lowercasing can change the number of Unicode scalar values.
+            if word.len().abs_diff(lower.chars().count()) > bound {
+                return None;
+            }
+            let distance = distance(&word, &lower.chars().collect::<Vec<_>>(), bound);
             (distance <= bound).then_some((distance, candidate))
         })
         .collect();
@@ -2318,23 +2324,29 @@ pub(crate) fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>)
         .map(|(_, word)| word.to_string())
         .collect()
 }
-fn distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
+// Only distances up to the correction threshold matter. Any edit path
+// within it stays in this band, including an adjacent transposition.
+fn distance(a: &[char], b: &[char], bound: usize) -> usize {
     let mut previous: Vec<usize> = (0..=b.len()).collect();
     let mut before = previous.clone();
+    let mut row = vec![bound + 1; b.len() + 1];
     for (i, ac) in a.iter().enumerate() {
-        let mut row = vec![i + 1; b.len() + 1];
-        for (j, bc) in b.iter().enumerate() {
+        let start = i.saturating_sub(bound);
+        let end = b.len().min(i + bound + 1);
+        row[start] = if start == 0 { i + 1 } else { bound + 1 };
+        for j in start..end {
             row[j + 1] = (previous[j + 1] + 1)
                 .min(row[j] + 1)
-                .min(previous[j] + usize::from(ac != bc));
-            if i > 0 && j > 0 && *ac == b[j - 1] && a[i - 1] == *bc {
+                .min(previous[j] + usize::from(*ac != b[j]));
+            if i > 0 && j > 0 && *ac == b[j - 1] && a[i - 1] == b[j] {
                 row[j + 1] = row[j + 1].min(before[j - 1] + 1);
             }
         }
-        before = previous;
-        previous = row;
+        if end < b.len() {
+            row[end + 1] = bound + 1;
+        }
+        std::mem::swap(&mut before, &mut previous);
+        std::mem::swap(&mut previous, &mut row);
     }
     previous[b.len()]
 }
