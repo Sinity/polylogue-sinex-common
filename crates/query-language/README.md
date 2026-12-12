@@ -451,6 +451,15 @@ the snapshot. A literal can contribute to an origin without being a separate
 operand. A reference to a projected field retains its origin without exposing
 the original expression as children at the reference site.
 
+A `FieldInfo` shares an immutable result with its uses. Follow the ordered
+inputs of its `Origin` for physical lineage, including all arguments of a
+conditional. Follow its `TypeRule` to propagate a selected input's physical
+type. Scope columns and field references retain their actual names. Arithmetic
+roots (including function arguments) carry their generated column name.
+An arithmetic operation directly inside another has an empty name. Use
+`Expression::column()` on that subtree if a display name is needed.
+Incomplete scopes still expose known operands below unresolved inputs.
+
 `format::canonicalize` puts a tree in the order its formatted text parses
 to, without printing it: the operands of each AND and OR ordered by their
 text, a repeated operand kept once (under AND only when it bears no order

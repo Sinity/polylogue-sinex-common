@@ -269,3 +269,51 @@ fn partial_call_lineage_keeps_known_inputs_for_completion() {
         [(root, "abs"), (call, "case_eq"), (length, "len")],
     );
 }
+
+#[test]
+fn deep_partial_calls_keep_known_paths_through_unknown_inputs() {
+    use crate::scope::{NodePath, Origin, PathElement};
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let depth = 1000;
+            let catalog = support::sinex();
+            let text = format!(
+                "query:recent | fields {}case_eq(x,1,len(y)){} as size",
+                "abs(".repeat(depth),
+                ")".repeat(depth)
+            );
+            let typed = || crate::parse::parse_typed(&text, &catalog).unwrap().typing;
+            let typing = typed();
+            assert_eq!(typing, typed());
+            let mut path = NodePath::default()
+                .field("transforms")
+                .index(0)
+                .field("kind")
+                .field("columns")
+                .index(0)
+                .field("expression");
+            for _ in 0..depth {
+                path.0.extend([
+                    PathElement::Field("arguments".into()),
+                    PathElement::Index(0),
+                ]);
+            }
+            let conditional = typing.operand(&path).unwrap();
+            assert!(matches!(conditional.result.origin, Origin::Generated));
+            assert!(typing.operand(&path.field("arguments").index(0)).is_none());
+            assert_eq!(
+                typing
+                    .operand(&path.field("arguments").index(2))
+                    .unwrap()
+                    .result
+                    .field
+                    .name,
+                "len"
+            );
+            assert_eq!(typing.operands().count(), depth + 2);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

@@ -24,7 +24,7 @@ mod walk;
 /// A projection fixes names even when some of their types still depend on
 /// a saved or kept source. Only unprojected sources can supply more names,
 /// under their own prefix (empty for the source itself, `match.` for a join).
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 struct Columns {
     include_unit: bool,
     fields: BTreeMap<String, Option<FieldInfo>>,
@@ -34,7 +34,7 @@ struct Columns {
 impl Columns {
     fn insert(&mut self, name: String, mut info: Option<FieldInfo>) -> bool {
         if let Some(info) = &mut info {
-            info.field.name.clone_from(&name);
+            info.rename(&name);
         }
         self.fields.insert(name, info).is_none()
     }
@@ -60,7 +60,7 @@ enum Lookup<'a> {
 }
 
 /// The rows a query reads at one point, and the fields it shows there.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) struct Scope {
     pub unit: String,
     // Projection keeps the source's row identity even when its fields are hidden.
@@ -104,7 +104,7 @@ impl Scope {
         Arc::make_mut(&mut self.columns).insert(name, info);
     }
     fn add(&mut self, field: Field, origin: Origin) {
-        self.insert(field.name.clone(), Some(FieldInfo { field, origin }));
+        self.insert(field.name.clone(), Some(FieldInfo::new(field, origin)));
     }
 }
 /// Where an expression stands: the left side of a condition holds fields and
@@ -122,8 +122,8 @@ pub(crate) struct Checker<'a> {
     /// The text being parsed; a refusal of a tree without text carries no
     /// corrected query.
     text: Option<&'a str>,
-    pub captures: Vec<Option<typing::Capture>>,
-    pub query_stack: Vec<(usize, usize)>,
+    pub captures: Vec<Vec<typing::Stage>>,
+    pub query_stack: Vec<usize>,
     pub capture_types: bool,
     /// The final scope of each order relation's inner query, by
     /// [`Checker::order_key`].
@@ -264,13 +264,13 @@ impl<'a> Checker<'a> {
         for field in &schema.fields {
             columns.insert(
                 field.name.clone(),
-                Some(FieldInfo {
-                    field: field.clone(),
-                    origin: Origin::Output {
+                Some(FieldInfo::new(
+                    field.clone(),
+                    Origin::Output {
                         source: key.clone(),
                         field: field.name.clone(),
                     },
-                }),
+                )),
             );
         }
         let main_time = schema
@@ -645,8 +645,9 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         function: &crate::catalog::Function,
         arguments: &mut [Expression],
+        kinds: &[FieldKind],
         at: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<FieldKind, Error> {
         if arguments.len() != function.arguments {
             return Err(Error::new(
                 ErrorKind::BadValue,
@@ -661,7 +662,7 @@ impl<'a> Checker<'a> {
         }
         if function.name == "abs"
             && !matches!(
-                self.expression_kind(scope, &arguments[0]),
+                kinds[0],
                 FieldKind::Integer
                     | FieldKind::Number
                     | FieldKind::Money
@@ -682,9 +683,9 @@ impl<'a> Checker<'a> {
             ));
         }
         if matches!(function.name.as_str(), "glob" | "text") {
-            for argument in arguments.iter() {
+            for kind in kinds {
                 if !matches!(
-                    self.expression_kind(scope, argument),
+                    kind,
                     FieldKind::Text
                         | FieldKind::Exact
                         | FieldKind::Substring
@@ -745,7 +746,11 @@ impl<'a> Checker<'a> {
                 at,
             )?;
         }
-        Ok(())
+        Ok(match typing::function_rule(&function.name) {
+            crate::scope::TypeRule::Input(i) => kinds[i].clone(),
+            crate::scope::TypeRule::Fixed if function.name == "random" => FieldKind::Number,
+            crate::scope::TypeRule::Fixed => function.result.clone(),
+        })
     }
 
     pub fn order_scope(&self, unit: &str) -> Option<String> {
@@ -873,9 +878,7 @@ impl<'a> Checker<'a> {
     }
     pub(crate) fn expose_inner(&self, scope: &mut Scope, inner: &Scope, within: Option<&Distance>) {
         self.expose_columns(scope, inner, crate::catalog::MATCH_PREFIX, |info| {
-            Origin::Matched {
-                input: Box::new(info),
-            }
+            Origin::Matched { input: info }
         });
         if let Some(within) = within {
             scope.add(
@@ -912,10 +915,7 @@ impl<'a> Checker<'a> {
         for (name, info) in self.visible(inner) {
             scope.insert(
                 format!("{prefix}{name}"),
-                info.map(|info| FieldInfo {
-                    field: info.field.clone(),
-                    origin: origin(info),
-                }),
+                info.map(|info| FieldInfo::new(info.field.clone(), origin(info))),
             );
         }
     }
@@ -935,19 +935,21 @@ impl<'a> Checker<'a> {
         }
     }
     /// `| group by K, …`: one row per key, showing the keys and `count`.
-    pub(crate) fn group_scope(&self, scope: &mut Scope, keys: &[Column]) {
+    pub(crate) fn group_scope(&mut self, scope: &mut Scope, keys: &[Column]) {
         let rows = scope.clone();
         scope.columns = Arc::default();
         for (index, key) in keys.iter().enumerate() {
             let info = self.expression_info(&rows, &key.expression);
             scope.insert(
                 key.column(),
-                info.map(|input| FieldInfo {
-                    field: input.field.clone(),
-                    origin: Origin::Group {
-                        operand: self.transform_path().field("keys").index(index),
-                        input: Box::new(input),
-                    },
+                info.map(|input| {
+                    FieldInfo::new(
+                        input.field.clone(),
+                        Origin::Group {
+                            operand: self.transform_path().field("keys").index(index),
+                            input,
+                        },
+                    )
                 }),
             );
         }
@@ -1010,7 +1012,7 @@ impl<'a> Checker<'a> {
     }
     /// `| fields C, …` shows exactly the named columns.
     pub(crate) fn fields_scope(
-        &self,
+        &mut self,
         scope: &mut Scope,
         columns: &[Column],
         start: usize,
@@ -1207,7 +1209,7 @@ impl<'a> Checker<'a> {
                 Origin::Generated,
             );
         }
-        self.expose_columns(scope, &parent_rows, "parent.", |info| info.origin);
+        self.expose_columns(scope, &parent_rows, "parent.", |info| info.origin.clone());
         if let Some(unit) = unit {
             for (name, target) in [("parent", parent_rows.unit), ("step", unit.clone())] {
                 scope.add(
@@ -1220,7 +1222,9 @@ impl<'a> Checker<'a> {
                     Origin::Generated,
                 );
             }
-            self.expose_columns(scope, &Scope::new(unit), "step.", |info| info.origin);
+            self.expose_columns(scope, &Scope::new(unit), "step.", |info| {
+                info.origin.clone()
+            });
         } else {
             // The step unit and the reference targets depend on the saved pattern.
             scope.insert("parent".into(), None);
@@ -1293,7 +1297,7 @@ impl<'a> Checker<'a> {
     }
     /// The aggregate at `index` adds its column.
     pub(crate) fn add_aggregate(
-        &self,
+        &mut self,
         scope: &mut Scope,
         rows: &Scope,
         aggregate: &Aggregate,

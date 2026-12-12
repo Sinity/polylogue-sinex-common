@@ -16,6 +16,7 @@ struct Token {
 fn tokens(text: &str, catalog: &Catalog) -> Result<Vec<Token>, Error> {
     let mut out = Vec::new();
     let mut i = 0;
+    let mut literal_end = 0;
     while i < text.len() {
         let c = text[i..].chars().next().unwrap();
         if c.is_whitespace() {
@@ -64,10 +65,17 @@ fn tokens(text: &str, catalog: &Catalog) -> Result<Vec<Token>, Error> {
         }
         // A declared reference is one literal up to whitespace or a delimiter,
         // so its own punctuation (`#`, `=`, `:`) stays inside it.
-        let literal_end = text[i..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '|' | ')' | ']' | ','))
-            .map_or(text.len(), |offset| i + offset);
-        if !text[i..literal_end].contains('"') && catalog.is_reference(&text[i..literal_end]) {
+        // Nested calls without spaces share a delimiter. Scan to it once.
+        // A quote disqualifies every candidate starting before it.
+        if i >= literal_end {
+            literal_end = text[i..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '|' | ')' | ']' | ',' | '"'))
+                .map_or(text.len(), |offset| i + offset);
+        }
+        if i < literal_end
+            && !text[literal_end..].starts_with('"')
+            && catalog.is_reference(&text[i..literal_end])
+        {
             i = literal_end;
             out.push(Token {
                 text: text[start..i].into(),
@@ -462,11 +470,7 @@ impl Parser<'_> {
     }
     fn relation(&mut self, inherited: Option<&Scope>) -> Result<(Query, Scope), Error> {
         crate::depth::deeper(|| {
-            let capture = self.check.captures.len();
-            if self.check.capture_types {
-                self.check.captures.push(None);
-            }
-            self.check.query_stack.push((capture, 0));
+            self.check.begin_query();
             let mut scope = self.check.relation_scope(inherited);
             let mut source = Source::Unit {
                 unit: scope.unit.clone(),
@@ -643,25 +647,14 @@ impl Parser<'_> {
                 } => self.check.expose_order_match(&mut scope, condition),
                 _ => {}
             }
-            let source_scope = self.check.capture_types.then(|| scope.clone());
-            let mut transform_scopes = Vec::new();
+            self.check.capture_scope(&scope);
             let mut transforms = Vec::new();
             while !self.query_end() {
                 if !self.take("|") {
                     return Err(self.error("expected `|` before a transform"));
                 }
-                self.check.query_stack.last_mut().unwrap().1 = transforms.len();
-                let before = self.check.capture_types.then(|| scope.clone());
                 transforms.push(self.transform(&mut scope)?);
-                if let Some(before) = before {
-                    transform_scopes.push((before, scope.clone()));
-                }
-            }
-            if let Some(source) = source_scope {
-                self.check.captures[capture] = Some(crate::check::typing::Capture {
-                    source,
-                    transforms: transform_scopes,
-                });
+                self.check.capture_scope(&scope);
             }
             self.check.query_stack.pop();
             Ok((
@@ -1213,7 +1206,7 @@ impl Parser<'_> {
             && self.next_is(1, "(")
             && self.catalog.function(&t.text)?.is_some()
         {
-            let right = self.primary(scope, Place::Argument)?;
+            let (right, _) = self.primary(scope, Place::Argument)?;
             self.check
                 .check_compare_expressions(scope, &left, &right, start)?;
             right
@@ -1244,9 +1237,7 @@ impl Parser<'_> {
     ) -> Result<(Expression, FieldKind), Error> {
         let next = |parser: &mut Self| {
             if tight {
-                let expr = parser.primary(scope, place)?;
-                let kind = parser.check.expression_kind(scope, &expr);
-                Ok((expr, kind))
+                parser.primary(scope, place)
             } else {
                 parser.arithmetic(scope, place, true)
             }
@@ -1274,7 +1265,7 @@ impl Parser<'_> {
         let t = self.peek().filter(|t| !t.quoted)?;
         Arithmetic::parse(&t.text).filter(|operator| operator.binds_tightly() == tight)
     }
-    fn primary(&mut self, scope: &Scope, place: Place) -> Result<Expression, Error> {
+    fn primary(&mut self, scope: &Scope, place: Place) -> Result<(Expression, FieldKind), Error> {
         crate::depth::deeper(|| {
             let t = self
                 .peek()
@@ -1289,10 +1280,13 @@ impl Parser<'_> {
                     ));
                 }
                 self.at += 1;
-                return Ok(Expression::value(Value::Scalar {
-                    text: t.text,
-                    quoted: true,
-                }));
+                return Ok((
+                    Expression::value(Value::Scalar {
+                        text: t.text,
+                        quoted: true,
+                    }),
+                    FieldKind::Text,
+                ));
             }
             if is_symbol(&t.text) {
                 return Err(Error::new(
@@ -1306,24 +1300,37 @@ impl Parser<'_> {
             {
                 self.at += 2;
                 let mut arguments = Vec::new();
+                let mut kinds = Vec::new();
                 if !self.is(")") {
                     loop {
-                        arguments.push(self.expression(scope, Place::Argument)?);
+                        let (expr, kind) = self.arithmetic(scope, Place::Argument, false)?;
+                        arguments.push(expr);
+                        kinds.push(kind);
                         if !self.take(",") {
                             break;
                         }
                     }
                 }
                 self.expect(")")?;
-                self.check
-                    .check_function(scope, &function, &mut arguments, t.span.start)?;
-                return Ok(Expression::Function {
-                    name: function.name,
-                    arguments,
-                });
+                let kind = self.check.check_function(
+                    scope,
+                    &function,
+                    &mut arguments,
+                    &kinds,
+                    t.span.start,
+                )?;
+                return Ok((
+                    Expression::Function {
+                        name: function.name,
+                        arguments,
+                    },
+                    kind,
+                ));
             }
             self.at += 1;
-            self.check.word(scope, t.text, place, t.span.start)
+            let expr = self.check.word(scope, t.text, place, t.span.start)?;
+            let kind = self.check.expression_kind(scope, &expr);
+            Ok((expr, kind))
         })
     }
     fn cond(&self, start: usize, kind: ConditionKind) -> Condition {

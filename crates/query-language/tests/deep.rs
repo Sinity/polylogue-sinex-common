@@ -160,6 +160,9 @@ fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
                     .unwrap()
                     .origin
             );
+            let prefix = typing.operand(&path.field("left")).unwrap();
+            assert!(prefix.result.field.name.is_empty());
+            assert_eq!(prefix.result.field.kind, FieldKind::Integer);
             path.0
                 .extend((1..terms).map(|_| PathElement::Field("left".into())));
             let first = typing.operand(&path).unwrap();
@@ -168,6 +171,62 @@ fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
                 if unit == "commands" && field == "exit_code")
             );
             assert_eq!(typing.operands().count(), 2 * terms - 1);
+        }
+    });
+}
+
+#[test]
+fn repeated_projections_keep_all_inputs_without_unfolding_them() {
+    use query_language::scope::{Origin, TypeRule};
+    on_small_stack(|| {
+        for (catalog, unit, name) in [
+            (support::polylogue(), "sessions", "words"),
+            (support::sinex(), "commands", "exit_code"),
+        ] {
+            let text = format!(
+                "{unit} | fields {name} as n{}",
+                " | fields case_eq(n,n,n) as n".repeat(DEPTH)
+            );
+            let query = parse(&text, &catalog).unwrap();
+            let bound = bind(&query, &catalog).unwrap();
+            assert_eq!(bound, bind(&query, &catalog).unwrap());
+            assert_eq!(bound.typing().operands().count(), 1 + DEPTH * 4);
+            let last = bound.typing().queries[0].transforms[DEPTH]
+                .after
+                .field("n")
+                .unwrap()
+                .clone();
+            drop(bound);
+            // Only the first comparison changes. The selected value and all
+            // outer calls have identical types, names and input rules.
+            let other = text.replacen("case_eq(n,n,n)", "case_eq(n,1,n)", 1);
+            let changed = bind(&parse(&other, &catalog).unwrap(), &catalog).unwrap();
+            let different = changed.typing().queries[0].transforms[DEPTH]
+                .after
+                .field("n")
+                .unwrap();
+            assert_eq!(last.field, different.field);
+            assert_ne!(&last, different);
+            let mut info = &last;
+            for _ in 0..DEPTH {
+                let Origin::Function {
+                    name,
+                    arguments,
+                    rule: TypeRule::Input(2),
+                } = &info.origin
+                else {
+                    panic!("expected conditional")
+                };
+                assert_eq!(name, "case_eq");
+                let [a, b, c] = arguments.as_slice() else {
+                    panic!("expected three inputs")
+                };
+                assert!(std::ptr::eq(&**a, &**b) && std::ptr::eq(&**b, &**c));
+                info = c;
+            }
+            assert!(
+                matches!(&info.origin, Origin::Catalog { unit: u, field } if u == unit && field == name)
+            );
         }
     });
 }
