@@ -60,6 +60,13 @@ It declares tool families, request options, precise failure codes and typed
 rows. `declare::<Request, Response>(spec, render)` and
 `declare_stream::<Request, Event>(spec, render)` take a pure
 `fn(&ValueType, TextStyle) -> String` rendering function.
+Use `declare_stdin::<Request, Response>(spec, render)` for a CLI request
+whose argument object the product reads from standard input. The request
+keeps its typed schema. Only caller-local switches are allowed on the
+command line. Help and completion omit body fields, and the CLI rejects
+both `--request` and attempts to print the body as a runnable command.
+A stdin declaration has no HTTP route or MCP tool.
+
 `declare_local::<Request>(spec)` declares a caller-local row.
 `finish()` returns an immutable `Arc<OperationDeclarations>`.
 The builder checks each row before appending it to its owned declarations;
