@@ -10,6 +10,10 @@ description = "Plackett-Luce fit with intervals, components, warm starts and nex
 autotests = false
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
 
 # One integration-test binary per crate: each test file is a module of
 # tests/main.rs, so the crate and its dependencies link once.

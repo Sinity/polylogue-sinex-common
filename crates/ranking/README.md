@@ -92,7 +92,10 @@ fit, so any arrangement of the same input gives the same fit, bit for bit
 
 `next_set` proposes `k` targets from a fit's candidates under one of three
 rules. A proposal is a list of chosen targets (`Choice` in code: a target and
-the `ChoiceReason` it was chosen). Every rule first chooses the targets no judgment in
+the `ChoiceReason` it was chosen). A `Proposal`, its `SelectionRule` and each
+`ChoiceReason` serialize as JSON objects tagged by a snake_case `kind`
+(`{"kind": "nearest_score", "anchor": "a"}`), so products emit them
+structurally. Every rule first chooses the targets no judgment in
 the judge set names yet, in the rule's own order, so an uncompared target appears in the first
 proposal and each proposal takes `min(k, uncompared)` of them
 (test `next_includes_unseen`). The rules then choose the rest:

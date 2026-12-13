@@ -5,3 +5,4 @@ mod common;
 
 mod fit_checks;
 mod select_checks;
+mod wire;

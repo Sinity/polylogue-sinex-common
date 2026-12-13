@@ -21,16 +21,24 @@
 
 use crate::fit::{Fit, FitItem};
 use crate::judgment::RankError;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Serialized as `{"kind": "information"}`, `{"kind": "random", "seed": 7}`
+/// or `{"kind": "uncompared_first"}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SelectionRule {
     Information,
     Random { seed: u64 },
     UncomparedFirst,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Serialized as `{"kind": "uncompared"}`, `{"kind": "information",
+/// "reduction": 0.25}`, `{"kind": "random"}`, `{"kind": "anchor"}` or
+/// `{"kind": "nearest_score", "anchor": "a"}`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChoiceReason {
     /// No judgment in the judge set names this item yet.
     Uncompared,
@@ -49,14 +57,14 @@ pub enum ChoiceReason {
 }
 
 /// One chosen item of a proposal and the reason it was chosen.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Choice {
     pub item: String,
     pub why: ChoiceReason,
 }
 
 /// A proposed set, chosen items in selection order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Proposal {
     pub rule: SelectionRule,
     pub choices: Vec<Choice>,
