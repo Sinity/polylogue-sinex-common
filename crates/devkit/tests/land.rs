@@ -234,3 +234,57 @@ fn a_red_staging_run_marks_only_a_pull_request_staged_alone_after_its_rerun() {
         )]
     );
 }
+
+/// Runs the queue's `counterexamples` function alone, with a `gh` whose
+/// `run view --log-failed` prints `log`.
+fn counterexamples(log: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    fs::write(&gh, "#!/usr/bin/env bash\ncat \"$FAKE_LOG\"\n").unwrap();
+    Command::new("chmod").arg("+x").arg(&gh).status().unwrap();
+    let log_file = dir.path().join("log");
+    fs::write(&log_file, log).unwrap();
+    let script = fs::read_to_string(SCRIPT).unwrap();
+    let start = script.find("\ncounterexamples() {").unwrap();
+    let end = start + script[start..].find("\n}\n").unwrap() + 3;
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\nrun=36 owner=owner name=archives\n{}\ncounterexamples",
+            &script[start..end]
+        ))
+        .env("PATH", path)
+        .env("FAKE_LOG", log_file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_property_counterexample_in_the_failed_logs_is_found_and_a_plain_failure_is_not() {
+    let proptest = "test\tRun\tthread 'parse' panicked at src/lib.rs:9:5:\n\
+        test\tRun\tTest failed: assertion failed: x < 10; minimal failing input: x = 10\n\
+        test\tRun\t\tsuccesses: 3\n";
+    assert_eq!(
+        counterexamples(proptest),
+        "test\tRun\tTest failed: assertion failed: x < 10; minimal failing input: x = 10\n"
+    );
+    assert_eq!(
+        counterexamples("test\tRun\tFalsifying example: test_round_trip(text='')\n"),
+        "test\tRun\tFalsifying example: test_round_trip(text='')\n"
+    );
+    assert_eq!(
+        counterexamples("test\tRun\terror: connection reset by peer\n"),
+        ""
+    );
+}

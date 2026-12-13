@@ -192,7 +192,10 @@ queue: each cycle it puts the ready pull requests, oldest first, as squash
 commits on one staging commit on the default branch's tip, dispatches the
 `check` workflow on it (input `rev`, run titled `Staging <rev>`), and merges
 the batch in order when that run is green on an unmoved default branch; when
-red it splits the batch in half. The staging run's last step, `land.sh --mark
+red it splits the batch in half. A pull request red alone has its failed
+jobs run once more, unless their logs show a property-test counterexample
+(proptest's "minimal failing input", Hypothesis's "Falsifying example"):
+then it is sent back at once with the counterexample in the comment. The staging run's last step, `land.sh --mark
 success|failure` at the revision the product's lock pins, posts the commit
 status `check` with the run's own token on each member's head, naming the
 merged tree and the run (a failure only on a pull request staged alone,

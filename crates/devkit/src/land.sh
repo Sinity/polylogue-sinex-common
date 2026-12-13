@@ -21,7 +21,10 @@
 # tree with the staging commit's. When the run is red it splits the
 # unchanged ready members in half, oldest half first. A pull request red
 # alone has its failed jobs run once more, and is merged if they pass or
-# sent back with a comment if they fail again. The queue dispatches
+# sent back with a comment if they fail again. A failure that printed a
+# property-test counterexample is never rerun: the pull request is sent
+# back at once with the counterexample, since a passing rerun only drew
+# other random inputs. The queue dispatches
 # the `check` workflow (.github/workflows/check.yml) on its staging branch
 # with the input `rev`, and the workflow titles that run `Staging <rev>`.
 # --once runs one cycle; --dry-run prints
@@ -626,6 +629,14 @@ failed_jobs() {
         --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name] | join(", ")'
 }
 
+# The property-test counterexamples in the failed jobs' logs of attempt 1:
+# proptest's "minimal failing input" and Hypothesis's "Falsifying example"
+# lines, at most twenty.
+counterexamples() {
+    gh run view "$run" -R "$owner/$name" --attempt 1 --log-failed 2>/dev/null |
+        grep -E 'minimal failing input|Falsifying example' | cut -c1-400 | head -n 20 || true
+}
+
 # The tests that failed in the run, from its JUnit reports, one per line.
 failed_tests() {
     local dir
@@ -684,17 +695,29 @@ merge_members() {
 # Sends pull request $1 back: it passes on its own head but fails combined
 # with master. The marker names the head; a new head requeues it.
 send_back() {
-    local n=$1 jobs=$2 tests=$3 base=$4 also=
+    local n=$1 jobs=$2 tests=$3 base=$4 found=${5-} also= attempts
     parse_row "${row_of[$n]}"
     [ ${#merged_this_cycle[@]} -eq 0 ] ||
         also=", which includes $(printf '#%s ' "${merged_this_cycle[@]}")merged from the same batch"
+    if [ -n "$found" ]; then
+        attempts="- Failure: https://github.com/$owner/$name/actions/runs/$run/attempts/1
+- Failed jobs: $jobs
+- Failed tests: ${tests:-(none recorded)}
+- Not rerun: a property test found a counterexample, which a rerun with other random inputs would not refute:
+
+\`\`\`
+$found
+\`\`\`"
+    else
+        attempts="- First failure: https://github.com/$owner/$name/actions/runs/$run/attempts/1
+- Failed rerun: https://github.com/$owner/$name/actions/runs/$run/attempts/$run_attempt
+- Failed jobs on the rerun: $jobs
+- Failed tests observed before the rerun: ${tests:-(none recorded)}"
+    fi
     gh pr comment "$n" -R "$owner/$name" --body "<!-- land-queue sent back $head -->
 The landing queue sent this pull request back. Its head \`${head:0:10}\` passes its own checks, but the full check fails on it combined with $default_branch \`${base:0:10}\`$also.
 
-- First failure: https://github.com/$owner/$name/actions/runs/$run/attempts/1
-- Failed rerun: https://github.com/$owner/$name/actions/runs/$run/attempts/$run_attempt
-- Failed jobs on the rerun: $jobs
-- Failed tests observed before the rerun: ${tests:-(none recorded)}
+$attempts
 
 Pushing a new head or updating the branch puts it back in the queue." >/dev/null
     note "sent back #$n $title: $jobs"
@@ -731,7 +754,7 @@ refresh_members() {
 # commit on master's tip, tests it, merges it when green, and when red splits
 # it in half, oldest half first, until a single pull request is red.
 land_batch() {
-    local members=("$@") base moved jobs tests n
+    local members=("$@") base moved jobs tests found n
     while [ ${#members[@]} -gt 0 ]; do
         base=$(tip_of "$default_branch")
         git fetch -q --no-tags origin "$base"
@@ -748,9 +771,15 @@ land_batch() {
         refresh_members members "${included[@]}" || return 0
         [ ${#members[@]} -eq ${#included[@]} ] || continue
         if [ "$conclusion" != success ] && [ ${#included[@]} -eq 1 ]; then
-            tests=
+            tests= found=
             if [ "$run_attempt" -eq 1 ]; then
-                jobs=$(failed_jobs) tests=$(failed_tests)
+                jobs=$(failed_jobs) tests=$(failed_tests) found=$(counterexamples)
+            fi
+            if [ -n "$found" ]; then
+                send_back "${included[0]}" "$jobs" "$(paste -sd',' <<<"$tests" | sed 's/,/, /g')" "$base" "$found"
+                return 0
+            fi
+            if [ "$run_attempt" -eq 1 ]; then
                 note "red alone on $default_branch: $jobs; running the failed jobs once more"
                 unset "finished_staging_branches[$staging_branch]"
                 gh run rerun "$run" -R "$owner/$name" --failed >/dev/null 2>&1 || return 0
