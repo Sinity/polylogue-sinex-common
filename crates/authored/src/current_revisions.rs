@@ -30,10 +30,10 @@ pub trait Links {
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum CurrencyError<E> {
+pub enum CurrentRevisionsError<E> {
     #[error("reading links failed")]
     Source(E),
-    /// Withdrawals that withdraw each other have no meaning; `Currency` reports
+    /// Withdrawals that withdraw each other have no meaning; `CurrentRevisions` reports
     /// the cycle instead of letting evaluation order choose a winner.
     #[error("withdrawals of {0} form a cycle")]
     Cycle(Revision),
@@ -72,12 +72,12 @@ impl RootState {
 /// Decides which revisions are current over one consistent view of the links, remembering
 /// withdrawal states it has already computed. Make a new one after the links
 /// change.
-pub struct Currency<'a, L: Links> {
+pub struct CurrentRevisions<'a, L: Links> {
     links: &'a mut L,
     withdrawn: HashMap<Revision, bool>,
 }
 
-impl<'a, L: Links> Currency<'a, L> {
+impl<'a, L: Links> CurrentRevisions<'a, L> {
     pub fn new(links: &'a mut L) -> Self {
         Self {
             links,
@@ -88,7 +88,10 @@ impl<'a, L: Links> Currency<'a, L> {
     /// Whether a withdrawal that is not itself withdrawn names this revision
     /// or its root. Iterative, so a long chain of withdrawals of withdrawals
     /// has no depth limit.
-    pub fn withdrawn(&mut self, revision: &Revision) -> Result<bool, CurrencyError<L::Error>> {
+    pub fn withdrawn(
+        &mut self,
+        revision: &Revision,
+    ) -> Result<bool, CurrentRevisionsError<L::Error>> {
         enum Step {
             Enter(Revision),
             Finish(Revision, Vec<Revision>),
@@ -105,16 +108,16 @@ impl<'a, L: Links> Currency<'a, L> {
                         continue;
                     }
                     if !on_path.insert(revision.clone()) {
-                        return Err(CurrencyError::Cycle(revision));
+                        return Err(CurrentRevisionsError::Cycle(revision));
                     }
                     let mut withdrawers = self
                         .links
                         .withdrawers(&Target::Revision(revision.clone()))
-                        .map_err(CurrencyError::Source)?;
+                        .map_err(CurrentRevisionsError::Source)?;
                     withdrawers.extend(
                         self.links
                             .withdrawers(&Target::Root(revision.root.clone()))
-                            .map_err(CurrencyError::Source)?,
+                            .map_err(CurrentRevisionsError::Source)?,
                     );
                     withdrawers.sort();
                     withdrawers.dedup();
@@ -138,7 +141,10 @@ impl<'a, L: Links> Currency<'a, L> {
 
     /// Whether the revision is current: not withdrawn, and no descendant
     /// through `revises` is not withdrawn.
-    pub fn current(&mut self, revision: &Revision) -> Result<bool, CurrencyError<L::Error>> {
+    pub fn current(
+        &mut self,
+        revision: &Revision,
+    ) -> Result<bool, CurrentRevisionsError<L::Error>> {
         if self.withdrawn(revision)? {
             return Ok(false);
         }
@@ -146,7 +152,7 @@ impl<'a, L: Links> Currency<'a, L> {
         let mut queue: VecDeque<Revision> = self
             .links
             .revisers(revision)
-            .map_err(CurrencyError::Source)?
+            .map_err(CurrentRevisionsError::Source)?
             .into();
         while let Some(descendant) = queue.pop_front() {
             if !seen.insert(descendant.clone()) {
@@ -158,7 +164,7 @@ impl<'a, L: Links> Currency<'a, L> {
             queue.extend(
                 self.links
                     .revisers(&descendant)
-                    .map_err(CurrencyError::Source)?,
+                    .map_err(CurrentRevisionsError::Source)?,
             );
         }
         Ok(true)
@@ -166,12 +172,15 @@ impl<'a, L: Links> Currency<'a, L> {
 
     /// Every current revision of the root, sorted. More than one is a
     /// conflict; no head is chosen by time.
-    pub fn heads(&mut self, root: &str) -> Result<Vec<Revision>, CurrencyError<L::Error>> {
+    pub fn heads(&mut self, root: &str) -> Result<Vec<Revision>, CurrentRevisionsError<L::Error>> {
         Ok(self.root_state(root)?.heads())
     }
 
-    pub fn root_state(&mut self, root: &str) -> Result<RootState, CurrencyError<L::Error>> {
-        let mut revisions = self.links.revisions(root).map_err(CurrencyError::Source)?;
+    pub fn root_state(&mut self, root: &str) -> Result<RootState, CurrentRevisionsError<L::Error>> {
+        let mut revisions = self
+            .links
+            .revisions(root)
+            .map_err(CurrentRevisionsError::Source)?;
         revisions.sort();
         revisions.dedup();
         let mut states = Vec::with_capacity(revisions.len());

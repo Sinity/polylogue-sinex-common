@@ -1,7 +1,7 @@
 //! Authored records held in memory, with the lookups that current-revision checks and requests
 //! need. Tests in both products use it as the reference store; a product may
 //! also use it where its histories are small enough to hold.
-use crate::currency::{Currency, CurrencyError, Links, RootState};
+use crate::current_revisions::{CurrentRevisions, CurrentRevisionsError, Links, RootState};
 use crate::record::{Header, Revision, Target};
 use crate::request::Planned;
 use crate::uniqueness::{Holders, UniqueSlot};
@@ -78,14 +78,14 @@ impl History {
     }
 
     /// The state of every root, in root order.
-    pub fn states(&mut self) -> Result<Vec<RootState>, CurrencyError<Infallible>> {
+    pub fn states(&mut self) -> Result<Vec<RootState>, CurrentRevisionsError<Infallible>> {
         let roots: Vec<String> = self.by_root.keys().cloned().collect();
-        let mut graph = Currency::new(self);
+        let mut graph = CurrentRevisions::new(self);
         roots.iter().map(|root| graph.root_state(root)).collect()
     }
 
     /// Every current revision across all roots.
-    pub fn current(&mut self) -> Result<BTreeSet<Revision>, CurrencyError<Infallible>> {
+    pub fn current(&mut self) -> Result<BTreeSet<Revision>, CurrentRevisionsError<Infallible>> {
         Ok(self.states()?.iter().flat_map(RootState::heads).collect())
     }
 }

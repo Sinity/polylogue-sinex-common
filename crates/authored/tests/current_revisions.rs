@@ -1,4 +1,4 @@
-use authored::{Currency, CurrencyError, Header, History, Revision, Target};
+use authored::{CurrentRevisions, CurrentRevisionsError, Header, History, Revision, Target};
 use std::collections::BTreeSet;
 
 fn record(root: &str, rev: &str, revises: &[&Revision], withdraws: &[Target]) -> Header {
@@ -28,7 +28,7 @@ fn revision(root: &str, rev: &str) -> Revision {
 /// The current revisions of record `x`; withdrawals are records too, and are
 /// current themselves.
 fn current(history: &mut History) -> BTreeSet<Revision> {
-    Currency::new(history)
+    CurrentRevisions::new(history)
         .heads("x")
         .unwrap()
         .into_iter()
@@ -57,7 +57,7 @@ fn middle_withdrawal() {
     // again and reported a false conflict.
     let (mut history, r1, r2, r3) = chain();
     withdraw(&mut history, "w2", Target::Revision(r2.clone()));
-    let mut graph = Currency::new(&mut history);
+    let mut graph = CurrentRevisions::new(&mut history);
     assert!(graph.current(&r3).unwrap());
     assert!(!graph.current(&r1).unwrap());
     assert!(!graph.current(&r2).unwrap());
@@ -84,11 +84,16 @@ fn middle_withdrawal() {
 fn withdrawing_a_root_withdraws_every_revision() {
     let (mut history, ..) = chain();
     let withdrawal = withdraw(&mut history, "w", Target::Root("x".into()));
-    assert!(Currency::new(&mut history).heads("x").unwrap().is_empty());
+    assert!(
+        CurrentRevisions::new(&mut history)
+            .heads("x")
+            .unwrap()
+            .is_empty()
+    );
     // Withdrawing that withdrawal by its root restores the record.
     withdraw(&mut history, "u", Target::Root(withdrawal.root));
     assert_eq!(
-        Currency::new(&mut history).heads("x").unwrap(),
+        CurrentRevisions::new(&mut history).heads("x").unwrap(),
         vec![revision("x", "r3")]
     );
 }
@@ -101,18 +106,18 @@ fn two_revisions_of_one_base_conflict_until_one_revises_both() {
     history.push(record("x", "x", &[], &[]), vec![]);
     history.push(record("x", "left", &[&r1], &[]), vec![]);
     history.push(record("x", "right", &[&r1], &[]), vec![]);
-    let state = Currency::new(&mut history).root_state("x").unwrap();
+    let state = CurrentRevisions::new(&mut history).root_state("x").unwrap();
     assert!(state.conflict());
     assert_eq!(state.heads(), vec![left.clone(), right.clone()]);
     history.push(record("x", "merged", &[&left, &right], &[]), vec![]);
     assert_eq!(
-        Currency::new(&mut history).heads("x").unwrap(),
+        CurrentRevisions::new(&mut history).heads("x").unwrap(),
         vec![revision("x", "merged")]
     );
     // Withdrawing one side of a resolved conflict leaves the resolution.
     withdraw(&mut history, "w", Target::Revision(left));
     assert_eq!(
-        Currency::new(&mut history).heads("x").unwrap(),
+        CurrentRevisions::new(&mut history).heads("x").unwrap(),
         vec![revision("x", "merged")]
     );
 }
@@ -131,12 +136,12 @@ fn withdrawal_cycle_is_an_error() {
         vec![],
     );
     assert!(matches!(
-        Currency::new(&mut history).withdrawn(&a),
-        Err(CurrencyError::Cycle(_))
+        CurrentRevisions::new(&mut history).withdrawn(&a),
+        Err(CurrentRevisionsError::Cycle(_))
     ));
     assert!(matches!(
-        Currency::new(&mut history).current(&b),
-        Err(CurrencyError::Cycle(_))
+        CurrentRevisions::new(&mut history).current(&b),
+        Err(CurrentRevisionsError::Cycle(_))
     ));
 }
 
@@ -153,7 +158,7 @@ fn withdrawal_chains_have_no_depth_limit() {
         history.push(record(&id, &id, &[], &[previous]), vec![]);
         previous = Target::Revision(revision(&id, &id));
     }
-    let mut graph = Currency::new(&mut history);
+    let mut graph = CurrentRevisions::new(&mut history);
     assert!(!graph.withdrawn(&revision("w19999", "w19999")).unwrap());
     assert!(graph.withdrawn(&revision("w19998", "w19998")).unwrap());
     // An even number of withdrawals above x: the one directly on x is
@@ -190,7 +195,12 @@ fn withdrawing_a_revision_recomputes_the_heads_of_its_other_base_families() {
     history.push(record("x", "merged", &[&x, &y], &[]), vec![]);
     history.push(record("x", "head", &[&merge], &[]), vec![]);
     withdraw(&mut history, "drop-merge", Target::Revision(merge));
-    assert!(Currency::new(&mut history).heads("y").unwrap().is_empty());
+    assert!(
+        CurrentRevisions::new(&mut history)
+            .heads("y")
+            .unwrap()
+            .is_empty()
+    );
 
     let withdrawal = record("drop-head", "drop-head", &[], &[Target::Revision(head)]);
     assert_eq!(
@@ -198,7 +208,10 @@ fn withdrawing_a_revision_recomputes_the_heads_of_its_other_base_families() {
         BTreeSet::from(["drop-head", "x", "y"].map(String::from)),
     );
     history.push(withdrawal, vec![]);
-    assert_eq!(Currency::new(&mut history).heads("y").unwrap(), vec![y]);
+    assert_eq!(
+        CurrentRevisions::new(&mut history).heads("y").unwrap(),
+        vec![y]
+    );
 }
 
 #[test]

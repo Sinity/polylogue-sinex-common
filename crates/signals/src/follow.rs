@@ -161,13 +161,13 @@ pub fn backtest(
     settings: HostSettings,
     budget_per_hour: usize,
     calendar: &impl Calendar,
-) -> Result<Handoffs, EvaluationError> {
+) -> Result<AdvanceOutput, EvaluationError> {
     let mut evaluator = Evaluator::new(start, rules, calendar)?;
     let mut host = HostPolicy::new(
         settings,
         InterruptBudget {
             per_hour: budget_per_hour,
-            handoffs: Vec::new(),
+            charged: Vec::new(),
         },
     );
     for evaluation in history

@@ -1,6 +1,6 @@
 //! Next-set selection: which items a judge should compare next.
 //!
-//! A proposal lists its chosen items as `Seat`s: an item and why it was
+//! A proposal lists its chosen items as `Choice`s: an item and why it was
 //! chosen. Every rule first chooses the items that no judgment in the fit's judge set names
 //! yet, in the rule's own order, so an uncompared item appears in the
 //! first proposal and every proposal takes `min(k, uncompared)` of them. The
@@ -31,7 +31,7 @@ pub enum SelectionRule {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum SeatWhy {
+pub enum ChoiceReason {
     /// No judgment in the judge set names this item yet.
     Uncompared,
     /// Chosen for its expected reduction, summed over the items chosen before
@@ -50,16 +50,16 @@ pub enum SeatWhy {
 
 /// One chosen item of a proposal and the reason it was chosen.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Seat {
+pub struct Choice {
     pub item: String,
-    pub why: SeatWhy,
+    pub why: ChoiceReason,
 }
 
 /// A proposed set, chosen items in selection order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proposal {
     pub rule: SelectionRule,
-    pub seats: Vec<Seat>,
+    pub choices: Vec<Choice>,
 }
 
 /// Proposes `size` items from `candidates`, which must all be in `fit`.
@@ -95,12 +95,12 @@ pub fn next_set(
             available: pool.len(),
         });
     }
-    let seats = match rule {
+    let choices = match rule {
         SelectionRule::Information => information(&pool, size),
         SelectionRule::Random { seed } => random(&pool, size, seed),
         SelectionRule::UncomparedFirst => uncompared_first(&pool, size),
     };
-    Ok(Proposal { rule, seats })
+    Ok(Proposal { rule, choices })
 }
 
 fn uncompared<'a>(pool: &[&'a FitItem]) -> Vec<&'a FitItem> {
@@ -110,8 +110,8 @@ fn uncompared<'a>(pool: &[&'a FitItem]) -> Vec<&'a FitItem> {
         .collect()
 }
 
-fn information(pool: &[&FitItem], size: usize) -> Vec<Seat> {
-    let mut chosen: Vec<(usize, SeatWhy)> = Vec::with_capacity(size);
+fn information(pool: &[&FitItem], size: usize) -> Vec<Choice> {
+    let mut chosen: Vec<(usize, ChoiceReason)> = Vec::with_capacity(size);
     let mut taken = vec![false; pool.len()];
     for (index, item) in pool.iter().enumerate() {
         if chosen.len() == size {
@@ -119,7 +119,7 @@ fn information(pool: &[&FitItem], size: usize) -> Vec<Seat> {
         }
         if item.support == 0 {
             taken[index] = true;
-            chosen.push((index, SeatWhy::Uncompared));
+            chosen.push((index, ChoiceReason::Uncompared));
         }
     }
     if chosen.is_empty() {
@@ -135,15 +135,15 @@ fn information(pool: &[&FitItem], size: usize) -> Vec<Seat> {
         if let Some((left, right, value)) = best {
             taken[left] = true;
             taken[right] = true;
-            chosen.push((left, SeatWhy::Information { reduction: value }));
-            chosen.push((right, SeatWhy::Information { reduction: value }));
+            chosen.push((left, ChoiceReason::Information { reduction: value }));
+            chosen.push((right, ChoiceReason::Information { reduction: value }));
         }
     }
     let mut accumulated = vec![0.0f64; pool.len()];
     for (index, item) in pool.iter().enumerate() {
         accumulated[index] = chosen
             .iter()
-            .map(|(seat, _)| reduction(item, pool[*seat]))
+            .map(|(choice, _)| reduction(item, pool[*choice]))
             .sum();
     }
     while chosen.len() < size {
@@ -158,7 +158,7 @@ fn information(pool: &[&FitItem], size: usize) -> Vec<Seat> {
         taken[next] = true;
         chosen.push((
             next,
-            SeatWhy::Information {
+            ChoiceReason::Information {
                 reduction: accumulated[next],
             },
         ));
@@ -168,50 +168,50 @@ fn information(pool: &[&FitItem], size: usize) -> Vec<Seat> {
     }
     chosen
         .into_iter()
-        .map(|(index, why)| Seat {
+        .map(|(index, why)| Choice {
             item: pool[index].item.clone(),
             why,
         })
         .collect()
 }
 
-fn random(pool: &[&FitItem], size: usize, seed: u64) -> Vec<Seat> {
+fn random(pool: &[&FitItem], size: usize, seed: u64) -> Vec<Choice> {
     let mut rng = SplitMix64(seed);
     let mut order: Vec<&FitItem> = pool.to_vec();
     for index in (1..order.len()).rev() {
         order.swap(index, rng.below(index + 1));
     }
-    let mut seats: Vec<Seat> = Vec::with_capacity(size);
+    let mut choices: Vec<Choice> = Vec::with_capacity(size);
     for item in order.iter().filter(|item| item.support == 0).take(size) {
-        seats.push(Seat {
+        choices.push(Choice {
             item: item.item.clone(),
-            why: SeatWhy::Uncompared,
+            why: ChoiceReason::Uncompared,
         });
     }
     for item in order.iter().filter(|item| item.support > 0) {
-        if seats.len() == size {
+        if choices.len() == size {
             break;
         }
-        seats.push(Seat {
+        choices.push(Choice {
             item: item.item.clone(),
-            why: SeatWhy::Random,
+            why: ChoiceReason::Random,
         });
     }
-    seats
+    choices
 }
 
-fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Seat> {
+fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Choice> {
     let unseen = uncompared(pool);
-    let mut seats: Vec<Seat> = unseen
+    let mut choices: Vec<Choice> = unseen
         .iter()
         .take(size)
-        .map(|item| Seat {
+        .map(|item| Choice {
             item: item.item.clone(),
-            why: SeatWhy::Uncompared,
+            why: ChoiceReason::Uncompared,
         })
         .collect();
-    if seats.len() == size {
-        return seats;
+    if choices.len() == size {
+        return choices;
     }
     let anchor: &FitItem = match unseen.first() {
         Some(item) => item,
@@ -225,9 +225,9 @@ fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Seat> {
                         .then_with(|| left.item.cmp(&right.item))
                 })
                 .expect("pool holds at least two items");
-            seats.push(Seat {
+            choices.push(Choice {
                 item: least.item.clone(),
-                why: SeatWhy::Anchor,
+                why: ChoiceReason::Anchor,
             });
             least
         }
@@ -235,7 +235,7 @@ fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Seat> {
     let mut neighbours: Vec<&FitItem> = pool
         .iter()
         .copied()
-        .filter(|item| !seats.iter().any(|seat| seat.item == item.item))
+        .filter(|item| !choices.iter().any(|choice| choice.item == item.item))
         .collect();
     neighbours.sort_by(|left, right| {
         let distance = |item: &FitItem| (item.score - anchor.score).abs();
@@ -243,15 +243,15 @@ fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Seat> {
             .total_cmp(&distance(right))
             .then_with(|| left.item.cmp(&right.item))
     });
-    for item in neighbours.into_iter().take(size - seats.len()) {
-        seats.push(Seat {
+    for item in neighbours.into_iter().take(size - choices.len()) {
+        choices.push(Choice {
             item: item.item.clone(),
-            why: SeatWhy::NearestScore {
+            why: ChoiceReason::NearestScore {
                 anchor: anchor.item.clone(),
             },
         });
     }
-    seats
+    choices
 }
 
 /// Expected reduction in the variance of the score difference of two items

@@ -833,7 +833,7 @@ fn partition_invariance_with_restored_shared_interrupt_budget() {
         HostSettings::default(),
         InterruptBudget {
             per_hour: 2,
-            handoffs: vec![],
+            charged: vec![],
         },
     );
     let expected = whole
@@ -857,7 +857,7 @@ fn partition_invariance_with_restored_shared_interrupt_budget() {
             HostSettings::default(),
             InterruptBudget {
                 per_hour: 2,
-                handoffs: vec![],
+                charged: vec![],
             },
         );
         let mut got = partial
@@ -946,7 +946,7 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
         },
         InterruptBudget {
             per_hour: 1,
-            handoffs: vec![],
+            charged: vec![],
         },
     );
     host.absorb(
@@ -969,7 +969,7 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
         .advance(at(23), &CalendarUtc, &mut host)
         .unwrap();
     assert!(local.deliveries.is_empty());
-    assert!(host.budget.handoffs.is_empty());
+    assert!(host.budget.charged.is_empty());
     assert_eq!(host.pending_count(), 2);
     let mut restored: HostPolicy =
         serde_json::from_str(&serde_json::to_string(&host).unwrap()).unwrap();
@@ -981,7 +981,7 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
     assert_eq!(released.deliveries.len(), 2);
     assert!(!restored.submit_fired(original.clone()));
     assert!(released.deliveries.iter().all(|d| d.at == at(32)));
-    assert_eq!(restored.budget.handoffs, vec![at(32)]);
+    assert_eq!(restored.budget.charged, vec![at(32)]);
     assert_eq!(
         released
             .deliveries
@@ -1002,7 +1002,7 @@ fn one_deliverer_per_host_forwarded_reports_use_one_quiet_policy_and_budget() {
     assert_eq!(released.deliveries[0].fired.basis[0].observed, at(23));
     restored.absorb([Report::Fired(Box::new(original))]);
     assert!(restored.advance(at(33), &CalendarUtc).deliveries.is_empty());
-    assert_eq!(restored.budget.handoffs, vec![at(32)]);
+    assert_eq!(restored.budget.charged, vec![at(32)]);
 }
 #[test]
 fn budget_spares_operator_rules_after_forwarding_and_host_rechecks_current_conditions() {
@@ -1017,7 +1017,7 @@ fn budget_spares_operator_rules_after_forwarding_and_host_rechecks_current_condi
         HostSettings::default(),
         InterruptBudget {
             per_hour: 0,
-            handoffs: vec![],
+            charged: vec![],
         },
     );
     // The firing arrives before the producer confirmed it is up to date.
@@ -1033,7 +1033,7 @@ fn budget_spares_operator_rules_after_forwarding_and_host_rechecks_current_condi
     let got = host.advance(at(11), &CalendarUtc).deliveries;
     assert_eq!(got[0].decision, Decision::Show { send_away: false });
     assert_eq!(got[0].at, at(11));
-    assert!(host.budget.handoffs.is_empty());
+    assert!(host.budget.charged.is_empty());
     let mut ended = original;
     ended.trigger.occurrence.period = "2".into();
     ended.id = ended.trigger.delivery_id();

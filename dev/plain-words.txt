@@ -6,3 +6,11 @@ breakpoint hold -> wait for the next breakpoint
 law -> tested property
 laws -> tested properties
 federation planner -> mixed-query planner (not built)
+currency -> current revisions (`CurrentRevisions`)
+seat -> choice (`Choice`, `ChoiceReason`)
+seats -> choices
+handoff -> routing (the host policy routes a notice)
+handoffs -> routings, or `AdvanceOutput` for what one advance routes
+handed off -> routed
+hand off -> route
+hands off -> routes

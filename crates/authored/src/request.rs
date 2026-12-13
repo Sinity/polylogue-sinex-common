@@ -8,7 +8,7 @@
 //! commits [`Planned::records`] in one transaction and recomputes its stored
 //! current revisions for [`Planned::affected_roots`]. A plan that refused any write
 //! never yields records.
-use crate::currency::{Currency, CurrencyError, Links, affected_roots};
+use crate::current_revisions::{CurrentRevisions, CurrentRevisionsError, Links, affected_roots};
 use crate::record::{Header, Revision, Target};
 use crate::uniqueness::{Holders, Unique, UniqueSlot, WhenHeld};
 use serde::Serialize;
@@ -119,11 +119,11 @@ fn list(revisions: &[Revision]) -> String {
         .join(", ")
 }
 
-impl<E> From<CurrencyError<E>> for Refusal<E> {
-    fn from(error: CurrencyError<E>) -> Self {
+impl<E> From<CurrentRevisionsError<E>> for Refusal<E> {
+    fn from(error: CurrentRevisionsError<E>) -> Self {
         match error {
-            CurrencyError::Source(error) => Refusal::Links(error),
-            CurrencyError::Cycle(revision) => Refusal::Cycle(revision),
+            CurrentRevisionsError::Source(error) => Refusal::Links(error),
+            CurrentRevisionsError::Cycle(revision) => Refusal::Cycle(revision),
         }
     }
 }
@@ -254,7 +254,7 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                     }
                     // Every head of the record is revised, which also
                     // resolves a conflict.
-                    let heads = Currency::new(&mut self.view).heads(&root)?;
+                    let heads = CurrentRevisions::new(&mut self.view).heads(&root)?;
                     (root, heads)
                 }
                 _ if self.arrival.on_stale == OnStale::Fork => (id.clone(), Vec::new()),
@@ -268,7 +268,7 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                             heads: holders.into_values().flatten().collect(),
                         });
                     }
-                    let mut graph = Currency::new(&mut self.view);
+                    let mut graph = CurrentRevisions::new(&mut self.view);
                     let mut heads = Vec::new();
                     for root in holders.keys() {
                         heads.extend(graph.heads(root)?);
@@ -335,7 +335,7 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
             }
         }
         if self.arrival.on_stale == OnStale::Refuse {
-            let mut graph = Currency::new(&mut self.view);
+            let mut graph = CurrentRevisions::new(&mut self.view);
             for base in bases {
                 if !graph.current(base)? {
                     return Err(Refusal::Stale {
@@ -378,7 +378,7 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
         for slot in slots {
             holders.extend(self.view.holders(slot).map_err(Refusal::Links)?);
         }
-        let mut graph = Currency::new(&mut self.view);
+        let mut graph = CurrentRevisions::new(&mut self.view);
         let mut by_root: BTreeMap<String, Vec<Revision>> = BTreeMap::new();
         for holder in holders {
             if graph.current(&holder)? {

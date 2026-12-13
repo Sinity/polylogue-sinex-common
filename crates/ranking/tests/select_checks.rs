@@ -1,6 +1,6 @@
 //! Tests of next-set selection, against the fit's public numbers.
 
-use ranking::{Fit, FitOptions, Judgment, RankError, SeatWhy, SelectionRule, fit, next_set};
+use ranking::{ChoiceReason, Fit, FitOptions, Judgment, RankError, SelectionRule, fit, next_set};
 
 fn names(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -55,20 +55,20 @@ fn next_includes_unseen() {
                 items.len()
             );
             let proposal = next_set(&current, &names(&items), size, rule).unwrap();
-            assert_eq!(proposal.seats.len(), size);
+            assert_eq!(proposal.choices.len(), size);
             let fresh = proposal
-                .seats
+                .choices
                 .iter()
-                .filter(|seat| uncompared.contains(&seat.item.as_str()))
+                .filter(|choice| uncompared.contains(&choice.item.as_str()))
                 .count();
             assert!(
                 fresh >= 1.min(uncompared.len()),
                 "{rule:?} proposed no uncompared item"
             );
             let mut ordered: Vec<String> = proposal
-                .seats
+                .choices
                 .iter()
-                .map(|seat| seat.item.clone())
+                .map(|choice| choice.item.clone())
                 .collect();
             ordered.sort();
             judgments.push(Judgment::ordering("operator", ordered));
@@ -98,14 +98,14 @@ fn next_information_max_reduction() {
         }
     }
     let chosen: Vec<&str> = proposal
-        .seats
+        .choices
         .iter()
-        .map(|seat| seat.item.as_str())
+        .map(|choice| choice.item.as_str())
         .collect();
     assert!(chosen.contains(&best.1.as_str()) && chosen.contains(&best.2.as_str()));
-    match proposal.seats[0].why {
-        SeatWhy::Information { reduction } => assert!((reduction - best.0).abs() < 1e-9),
-        ref other => panic!("expected information seat, got {other:?}"),
+    match proposal.choices[0].why {
+        ChoiceReason::Information { reduction } => assert!((reduction - best.0).abs() < 1e-9),
+        ref other => panic!("expected information choice, got {other:?}"),
     }
 }
 
@@ -137,9 +137,9 @@ fn next_random_seeded() {
             let proposal =
                 next_set(&current, &names(&items), 3, SelectionRule::Random { seed }).unwrap();
             proposal
-                .seats
+                .choices
                 .iter()
-                .map(|seat| seat.item.clone())
+                .map(|choice| choice.item.clone())
                 .collect::<Vec<_>>()
                 .join(",")
         })
@@ -156,8 +156,8 @@ fn next_uncompared_nearest() {
     ];
     let current = fitted(&items, &judgments);
     let proposal = next_set(&current, &names(&items), 2, SelectionRule::UncomparedFirst).unwrap();
-    assert_eq!(proposal.seats[0].item, "u");
-    assert_eq!(proposal.seats[0].why, SeatWhy::Uncompared);
+    assert_eq!(proposal.choices[0].item, "u");
+    assert_eq!(proposal.choices[0].why, ChoiceReason::Uncompared);
     let anchor_score = current.item("u").unwrap().score;
     let expected = ["a", "b", "c", "d"]
         .into_iter()
@@ -168,10 +168,10 @@ fn next_uncompared_nearest() {
                 .then(left.cmp(right))
         })
         .unwrap();
-    assert_eq!(proposal.seats[1].item, expected);
+    assert_eq!(proposal.choices[1].item, expected);
     assert_eq!(
-        proposal.seats[1].why,
-        SeatWhy::NearestScore { anchor: "u".into() }
+        proposal.choices[1].why,
+        ChoiceReason::NearestScore { anchor: "u".into() }
     );
 }
 

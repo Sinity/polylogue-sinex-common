@@ -86,7 +86,7 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | revision | one version of a record, `<root>@<rev>` |
 | withdrawal | a record that withdraws revisions or whole roots; withdrawing a withdrawal restores |
 | withdrawn | named by a withdrawal that is not itself withdrawn |
-| current | not withdrawn, and no descendant through `revises` is not withdrawn; `Currency` in code decides which revisions are current |
+| current | not withdrawn, and no descendant through `revises` is not withdrawn; `CurrentRevisions` in code decides which revisions are current |
 | head | a current revision; two heads of one record are a conflict |
 | conflict | two or more current revisions of one record, resolved by one revision of every head |
 | base | a revision a write revises |
@@ -191,8 +191,8 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | report | what an evaluator tells the deliverer: fired, cleared, retracted, a rule's revision, progress |
 | progress | a product's evaluation is up to date as of an instant, except the rules whose data is behind |
 | host policy | the one deliverer's holds, rechecks, rate limits, budget and routing on a host |
-| handoff | the moment the host policy decides a notice and passes it on to be shown, sent away or kept passive; `Handoffs` in code is what one advance passes on |
-| delivery | the record of one handoff: the firing, its decision, holds and the attention it was decided under; it never changes |
+| routing | the moment the host policy decides a notice and passes it on to be shown, sent away or kept passive; `AdvanceOutput` in code is what one advance routes |
+| delivery | the record of one routing: the firing, its decision, holds and the attention it was decided under; it never changes |
 | outcome | what happened to a delivery afterwards, appended to it: an attempt, shown, closed, opened, acknowledged, snoozed, released, cleared, seen |
 | route, decision | the pure function from a notice and the attention to show, send away, hold or passive, and its answer with a reason |
 | attention | the deliverer's snapshot of quiet periods, presence, focus, deep work, breakpoints and budget used |
@@ -252,7 +252,7 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | rank range | the best and worst positions the intervals allow |
 | component | targets linked by counted judgments; scores compare across components only through the prior |
 | warm start | a previous fit's scores used as the starting point of the next fit |
-| proposal | a proposed set of targets to compare; each chosen target carries the reason it was chosen (`Seat` in code) |
+| proposal | a proposed set of targets to compare; each chosen target carries the reason it was chosen (`Choice` in code) |
 | uncompared | a target that no counted judgment names yet |
 
 ## Development runs

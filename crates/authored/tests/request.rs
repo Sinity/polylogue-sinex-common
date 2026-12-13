@@ -1,6 +1,6 @@
 use authored::{
-    Arrival, Currency, History, OnStale, Placed, Plan, Refusal, RequestDigest, Revision, Target,
-    Write, write_id,
+    Arrival, CurrentRevisions, History, OnStale, Placed, Plan, Refusal, RequestDigest, Revision,
+    Target, Write, write_id,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -240,7 +240,7 @@ fn base_stale_refused() {
         OnStale::Fork,
         vec![revise(&first, "late")],
     );
-    let state = Currency::new(&mut history).root_state("a").unwrap();
+    let state = CurrentRevisions::new(&mut history).root_state("a").unwrap();
     assert!(state.conflict());
     assert_eq!(
         state.heads(),
@@ -254,7 +254,7 @@ fn base_stale_refused() {
     };
     commit(&mut history, "e", OnStale::Refuse, vec![resolve]);
     assert_eq!(
-        Currency::new(&mut history).heads("a").unwrap(),
+        CurrentRevisions::new(&mut history).heads("a").unwrap(),
         vec![Revision::new("a", "e")]
     );
 }

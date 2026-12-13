@@ -72,10 +72,10 @@ revision revises R", looks only at R's direct revisers: withdrawing R2 then
 makes R1 current again beside R3, a false conflict. The descendant rule
 replaces it in both products.
 
-`Currency` (the type's name; it decides which revisions are current) evaluates the rule over a product's `Links` (revisions of a root,
+`CurrentRevisions` evaluates the rule over a product's `Links` (revisions of a root,
 revision bases and revisers, withdrawal targets and withdrawers),
 remembering what it has computed. Withdrawals that withdraw each other have
-no meaning and are reported as `CurrencyError::Cycle`, never resolved by
+no meaning and are reported as `CurrentRevisionsError::Cycle`, never resolved by
 evaluation order; a write path cannot produce one, because a new record can
 only name records that exist.
 

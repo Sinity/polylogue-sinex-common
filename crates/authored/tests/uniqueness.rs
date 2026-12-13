@@ -1,5 +1,5 @@
 use authored::{
-    Arrival, Currency, History, OnStale, Part, Placed, Plan, Refusal, Revision, SlotValue,
+    Arrival, CurrentRevisions, History, OnStale, Part, Placed, Plan, Refusal, Revision, SlotValue,
     UniqueSlot, Uniqueness, WhenHeld, Write,
 };
 use serde_json::json;
@@ -178,7 +178,7 @@ fn uniqueness_revises_every_head_of_a_conflict() {
         place(&mut history, id, OnStale::Fork, fork);
     }
     assert!(
-        Currency::new(&mut history)
+        CurrentRevisions::new(&mut history)
             .root_state("a")
             .unwrap()
             .conflict()
@@ -197,7 +197,7 @@ fn uniqueness_revises_every_head_of_a_conflict() {
         }
     );
     assert_eq!(
-        Currency::new(&mut history).heads("a").unwrap(),
+        CurrentRevisions::new(&mut history).heads("a").unwrap(),
         vec![Revision::new("a", "d")]
     );
 }
@@ -319,7 +319,7 @@ fn revision_naming_all_slot_heads_resolves_a_multi_family_slot() {
             revised: vec![Revision::first("a"), Revision::first("b")]
         }
     );
-    let mut graph = Currency::new(&mut history);
+    let mut graph = CurrentRevisions::new(&mut history);
     assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "d")]);
     assert!(graph.heads("b").unwrap().is_empty());
 }
@@ -340,7 +340,7 @@ fn a_write_without_bases_into_a_multi_family_slot_revises_every_head() {
             revised: vec![Revision::first("a"), Revision::first("b")]
         }
     );
-    let mut graph = Currency::new(&mut history);
+    let mut graph = CurrentRevisions::new(&mut history);
     assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
     assert!(graph.heads("b").unwrap().is_empty());
 }
@@ -392,7 +392,7 @@ fn unknown_authored_times_do_not_select_a_slot_holder_or_change_its_revision_ord
             history.record(&Revision::new("a", "c")).unwrap().at,
             Some(0)
         );
-        let mut graph = Currency::new(&mut history);
+        let mut graph = CurrentRevisions::new(&mut history);
         assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
         assert!(graph.heads("b").unwrap().is_empty());
     }

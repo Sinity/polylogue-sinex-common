@@ -7,33 +7,35 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Interrupting handoffs charged in the last hour. One per host, covering
+/// Instants of interrupting deliveries charged in the last hour. One per host, covering
 /// every product and producer; the operator's and shipped rules are never
 /// charged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InterruptBudget {
     pub per_hour: usize,
-    pub handoffs: Vec<Instant>,
+    /// Stored under its earlier name; archived checkpoints keep that spelling.
+    #[serde(rename = "handoffs")] // plain-words: allow (stored field name)
+    pub charged: Vec<Instant>,
 }
 impl Default for InterruptBudget {
     fn default() -> Self {
         Self {
             per_hour: 4,
-            handoffs: Vec::new(),
+            charged: Vec::new(),
         }
     }
 }
 impl InterruptBudget {
     pub fn used(&self, at: Instant) -> usize {
-        self.handoffs
+        self.charged
             .iter()
-            .filter(|handoff| at.saturating_sub(**handoff) < HOUR)
+            .filter(|charge| at.saturating_sub(**charge) < HOUR)
             .count()
     }
     fn charge(&mut self, at: Instant) {
-        self.handoffs
-            .retain(|handoff| at.saturating_sub(*handoff) < HOUR);
-        self.handoffs.push(at);
+        self.charged
+            .retain(|charge| at.saturating_sub(*charge) < HOUR);
+        self.charged.push(at);
     }
 }
 
@@ -99,9 +101,9 @@ pub struct HoldRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "release", content = "root", rename_all = "snake_case")]
 pub enum Release {
-    /// Never handed off yet.
+    /// Never routed yet.
     First,
-    /// Handed off before and snoozed.
+    /// Routed before and snoozed.
     Snoozed,
     /// Folded into a root cause that has now cleared.
     AfterRoot(String),
@@ -117,7 +119,7 @@ pub struct Held {
     pub release: Release,
 }
 
-/// The record of one handoff. It never changes; later news is an outcome.
+/// The record of one routing. It never changes; later news is an outcome.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Delivery {
     pub fired: Fired,
@@ -225,19 +227,19 @@ impl Summary {
     }
 }
 
-/// What one advance hands off: new deliveries, outcomes of earlier ones, and
+/// What one advance routes: new deliveries, outcomes of earlier ones, and
 /// summary notifications. A product shows a desktop notification for every
 /// delivery and `Released` outcome whose decision interrupts, and for every
 /// summary.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Handoffs {
+pub struct AdvanceOutput {
     pub deliveries: Vec<Delivery>,
     pub outcomes: Vec<OutcomeRecord>,
     pub summaries: Vec<Summary>,
     pub rearmed_late: Vec<RuleVersion>,
 }
-impl Handoffs {
-    pub fn extend(&mut self, other: Handoffs) {
+impl AdvanceOutput {
+    pub fn extend(&mut self, other: AdvanceOutput) {
         self.deliveries.extend(other.deliveries);
         self.outcomes.extend(other.outcomes);
         self.summaries.extend(other.summaries);
@@ -279,7 +281,7 @@ struct Progress {
     at: Instant,
     incomplete: BTreeSet<String>,
 }
-/// A current-state delivery that has fired and not cleared, held or handed off.
+/// A current-state delivery that has fired and not cleared, held or routed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 struct OpenNotice {
     product: String,
@@ -287,7 +289,8 @@ struct OpenNotice {
     scope: Option<String>,
     inhibitor: bool,
     shipped: Shipped,
-    handed_off: bool,
+    #[serde(rename = "handed_off")] // stored field name, kept for archived checkpoints
+    routed: bool,
 }
 
 /// One value belongs to the host deliverer. Persist it atomically with the
@@ -301,12 +304,12 @@ pub struct HostPolicy {
     inputs: Vec<(Instant, AttentionInput)>,
     pending: BTreeMap<String, Held>,
     consumed: BTreeSet<String>,
-    /// Actual handoffs per rule, for rate limits.
+    /// Instants each rule was actually routed, for rate limits.
     sent: BTreeMap<String, Vec<Instant>>,
     rules: BTreeMap<String, RuleRevision>,
     progress: BTreeMap<String, Progress>,
     open: BTreeMap<String, OpenNotice>,
-    /// Current consequences handed off as passive under each root.
+    /// Current consequences routed as passive under each root.
     caused: BTreeMap<String, BTreeMap<String, Fired>>,
     away: Vec<AwayEntry>,
     budget_passive: Vec<Instant>,
@@ -416,7 +419,7 @@ impl HostPolicy {
                     scope: fired.scope.clone(),
                     inhibitor: fired.author == Author::Shipped,
                     shipped: fired.shipped.clone(),
-                    handed_off: false,
+                    routed: false,
                 },
             );
         }
@@ -463,7 +466,7 @@ impl HostPolicy {
                 self.away_state(delivery, AwayState::Cleared, true);
             }
         }
-        if open.is_some_and(|open| open.handed_off) {
+        if open.is_some_and(|open| open.routed) {
             self.news.push(OutcomeRecord {
                 delivery: delivery.to_string(),
                 at,
@@ -476,7 +479,7 @@ impl HostPolicy {
     /// The writer refused a delivery: forget it as if it never fired, so its
     /// trigger can fire again under the same identity. Consequences folded
     /// under it are routed again at once. Budget and rate-limit charges of an
-    /// earlier handoff stand.
+    /// earlier routing stand.
     fn retract(&mut self, delivery: &str, at: Instant) {
         self.pending.remove(delivery);
         self.open.remove(delivery);
@@ -589,21 +592,21 @@ impl HostPolicy {
             deferred_since: held.deferred_since,
         }
     }
-    /// Pass time without handing anything off (downtime): attention facts
+    /// Pass time without routing anything (downtime): attention facts
     /// apply, nothing is routed.
     pub fn pass(&mut self, at: Instant) {
         self.apply_inputs(at);
         self.now = self.now.max(at);
     }
     /// Route every due notice at `at`. Holds and rechecks happen here, and the
-    /// budget is charged at handoff, never at match.
-    pub fn advance(&mut self, at: Instant, calendar: &impl Calendar) -> Handoffs {
+    /// budget is charged at routing, never at match.
+    pub fn advance(&mut self, at: Instant, calendar: &impl Calendar) -> AdvanceOutput {
         self.apply_inputs(at);
         self.now = self.now.max(at);
-        let mut output = Handoffs {
+        let mut output = AdvanceOutput {
             outcomes: std::mem::take(&mut self.news),
             rearmed_late: std::mem::take(&mut self.rearmed_late),
-            ..Handoffs::default()
+            ..AdvanceOutput::default()
         };
         let mut due: Vec<Held> = self
             .pending
@@ -743,7 +746,7 @@ impl HostPolicy {
                 _ => {}
             }
             if let Some(open) = self.open.get_mut(&id) {
-                open.handed_off = true;
+                open.routed = true;
             }
             match held.release {
                 Release::First => output.deliveries.push(Delivery {
@@ -786,17 +789,17 @@ impl HostPolicy {
         }
         output
     }
-    /// The operator's act on a delivery, held or handed off. Acknowledging a
+    /// The operator's act on a delivery, held or routed. Acknowledging a
     /// held notice hands it off as passive.
-    pub fn acknowledge(&mut self, delivery: &str, at: Instant) -> Handoffs {
-        let mut output = Handoffs::default();
+    pub fn acknowledge(&mut self, delivery: &str, at: Instant) -> AdvanceOutput {
+        let mut output = AdvanceOutput::default();
         if let Some(held) = self.pending.remove(delivery) {
             if held.holds.last().map(|hold| hold.reason) == Some(HoldReason::Away) {
                 self.away_state(delivery, AwayState::Acknowledged, true);
             }
             if held.release == Release::First && self.consumed.insert(delivery.to_string()) {
                 if let Some(open) = self.open.get_mut(delivery) {
-                    open.handed_off = true;
+                    open.routed = true;
                 }
                 output.deliveries.push(Delivery {
                     attention: self.snapshot(at),
@@ -857,7 +860,7 @@ impl HostPolicy {
                     scope: None,
                     inhibitor: false,
                     shipped: Shipped::default(),
-                    handed_off: !self.pending.contains_key(&delivery),
+                    routed: !self.pending.contains_key(&delivery),
                 },
             );
             self.clear(&delivery, at);

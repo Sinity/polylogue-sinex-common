@@ -47,7 +47,7 @@ pub struct Attention {
     /// A breakpoint happens at `at`: an app or work-episode switch, the end of an
     /// input bout, an unlock.
     pub breakpoint: bool,
-    /// Interrupting handoffs charged to the host budget in the last hour.
+    /// Interrupting deliveries charged to the host budget in the last hour.
     pub budget_used: usize,
     pub budget_per_hour: usize,
     /// The deployment configures a command that sends notices away.

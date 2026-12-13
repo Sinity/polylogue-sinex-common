@@ -90,10 +90,10 @@ each product runs against its own catalog and occurrence keys.
   sees the row. A `for` duration begins at eligibility, and an end at or before
   the deadline prevents a present-state reminder.
 - **Current and historical.** A current-state rule (any rule with `for`, and
-  any rule over live state) rechecks at handoff (the moment the host policy
-  decides a notice and passes it on; `Handoffs` in code is what one advance
-  passes on) that the row still matches; a
-  reminder whose condition stopped being true before handoff is cancelled. A
+  any rule over live state) rechecks at routing (the moment the host policy
+  decides a notice and passes it on; `AdvanceOutput` in code is what one advance
+  routes) that the row still matches; a
+  reminder whose condition stopped being true before routing is cancelled. A
   historical rule's match survives the row's later end.
 - **Duration.** A `for` rule fires at its deadline with no new data, and fires
   nothing if the row stops matching first. A new period of the same
@@ -113,15 +113,15 @@ each product runs against its own catalog and occurrence keys.
 - **Incomplete while catching up.** A rule evaluated while the data it reads
   is behind (the product's status is not up to date for it) reports
   `incomplete`, never a change and never a firing.
-- **Handoff rechecks.** At handoff the host policy rechecks that the rule is
+- **Routing rechecks.** At routing the host policy rechecks that the rule is
   enabled at that revision, that a current-state condition has not cleared,
   that the producer is up to date, the quiet hours and the interrupt budget.
 - **Quiet hours.** An interrupting delivery inside quiet hours is held to
   their end; a passive notice is not held. The delivery's basis (the rows and
   their observation) is fixed when it matched, not when it is released. Rate
-  limits count actual handoffs.
+  limits count actual routings.
 - **Downtime.** After the daemon was down, the evaluator takes in what was
-  observed during the downtime without handing anything off for past
+  observed during the downtime without routing anything for past
   instants, then evaluates overdue work at the resumed clock: a current
   condition still true is delivered once, now; a condition that ended during
   the downtime is not delivered.
@@ -131,7 +131,7 @@ each product runs against its own catalog and occurrence keys.
   threshold rule whose condition is already true when rebuilt cannot tell a
   missed crossing from its baseline and reports `rearmed_late`.
 - **Partition invariance.** Advancing the evaluator through any partition of
-  a time interval produces the same handoffs as one advance over it.
+  a time interval produces the same output as one advance over it.
 
 ## Reports and the host deliverer
 
@@ -153,22 +153,22 @@ occurrence still in a new-row rule's result, including a current-state
 condition still true. A threshold, change or daily firing is keyed by its
 crossing, change or day, so it fires again only on a new one. The rule's
 other deliveries are untouched, and budget and rate-limit charges of an
-earlier handoff stand.
+earlier routing stand.
 
 The **host policy** (`HostPolicy`) is the one deliverer on a host. It takes in
 reports from every product's evaluator and notices from other producers,
-holds what must wait, rechecks at handoff, applies the rate limits and the
+holds what must wait, rechecks at routing, applies the rate limits and the
 interrupt budget, and routes each notice:
 
 - **Standalone,** a product advances its evaluator with its own host policy
   (`Evaluator::advance`), at every causal boundary of both, so any partition
-  of an interval gives the same handoffs.
+  of an interval gives the same output.
 - **Primary mode,** Polylogue advances without a host (`Evaluator::reports`)
   and sends its reports to Sinex as ordinary facts; Sinex's host policy takes
   them in with its own. A forwarded current-state notice whose producer has
   not confirmed being up to date through the instant it fired is held as
   `incomplete`, never shown; once the producer has, the notice is routed at
-  any later handoff, since an ended condition arrives as `Cleared`. Polylogue shows one notice itself: Sinex being unreachable or
+  any later routing, since an ended condition arrives as `Cleared`. Polylogue shows one notice itself: Sinex being unreachable or
   refusing its writes, because that path is what is broken.
 - **Other producers** (`sinexctl notify`) submit a `ProducerNotice`: a
   delivery of the implicit rule `producer:<name>` with author class
@@ -178,7 +178,7 @@ interrupt budget, and routes each notice:
 
 There is no transfer of attempts between owners and no per-effect policy
 callback: deliveries travel as facts, conditions end with `Cleared`, and the
-policy decides once, at handoff.
+policy decides once, at routing.
 
 ## The route function
 
@@ -255,7 +255,7 @@ suppression and agent reads never count). `DeliveryState::fold` gives a
 delivery's state and `Usefulness` a rule's figures: shown, opened, dismissed
 within 3 s of being shown, expired.
 
-Acts go through the host policy: `acknowledge` (a held notice is handed off
+Acts go through the host policy: `acknowledge` (a held notice is routed
 passive), `snooze(delivery, until)` (at `until` a current-state notice is
 shown again only if its condition still holds; a historical one as is).
 
@@ -384,7 +384,7 @@ summaries each advance returns. Both expose their complete serialized state
 through `JsonSchema`. Runtime wakeups combine the evaluator's and host
 policy's `next_due`; neither is a polling interval.
 
-Products execute `value` and `action` handoffs through the configured target
+Products execute `value` and `action` deliveries through the configured target
 and command, outside their writer, with an unknown `DeliveryReceipt` committed
 before the effect. Interrupting notices and summaries go to
 [`signal_delivery::run`](../signal-delivery/README.md) through a channel,

@@ -14,4 +14,4 @@ mod select;
 
 pub use fit::{Fit, FitItem, FitOptions, FitStatus, RankRange, fit, fit_warm};
 pub use judgment::{JudgeSet, Judgment, RankError};
-pub use select::{Proposal, Seat, SeatWhy, SelectionRule, next_set};
+pub use select::{Choice, ChoiceReason, Proposal, SelectionRule, next_set};

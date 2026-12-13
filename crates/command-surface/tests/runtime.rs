@@ -53,14 +53,14 @@ fn error(answer: &Answer<Value>) -> &Failure {
     failure
 }
 
-struct Handoff {
+struct Mutation {
     entered: mpsc::UnboundedSender<RequestContext>,
     owned: mpsc::UnboundedSender<()>,
     proceed: Arc<Notify>,
     acknowledge: Arc<Notify>,
     effects: Arc<AtomicUsize>,
 }
-impl Operation for Handoff {
+impl Operation for Mutation {
     type Request = Input;
     type Response = bool;
     fn execute(&self, _: Input, context: RequestContext) -> OperationFuture<'_, Answer<bool>> {
@@ -85,7 +85,7 @@ struct Fixture {
     acknowledge: Arc<Notify>,
     effects: Arc<AtomicUsize>,
 }
-fn handoff() -> Fixture {
+fn mutation() -> Fixture {
     let (entered, receive) = mpsc::unbounded_channel();
     let (owned, ownership) = mpsc::unbounded_channel();
     let proceed = Arc::new(Notify::new());
@@ -99,7 +99,7 @@ fn handoff() -> Fixture {
     table
         .bind(
             "write",
-            Handoff {
+            Mutation {
                 entered,
                 owned,
                 proceed: proceed.clone(),
@@ -120,7 +120,7 @@ fn handoff() -> Fixture {
 
 #[tokio::test(start_paused = true)]
 async fn expired_read_cannot_handoff_even_before_timer_task_polls() {
-    let mut fixture = handoff();
+    let mut fixture = mutation();
     let table = fixture.table.clone();
     let request = timed("write", json!({}));
     let accepted = request.clone();
@@ -147,7 +147,7 @@ async fn expired_read_cannot_handoff_even_before_timer_task_polls() {
 
 #[tokio::test(start_paused = true)]
 async fn owned_write_returns_actual_acknowledgement_after_deadline_and_cancellation() {
-    let mut fixture = handoff();
+    let mut fixture = mutation();
     let table = fixture.table.clone();
     let cancellation = CancellationToken::new();
     let parent = cancellation.clone();
@@ -171,7 +171,7 @@ async fn owned_write_returns_actual_acknowledgement_after_deadline_and_cancellat
 
 #[tokio::test]
 async fn cancellation_winning_before_handoff_forbids_the_effect() {
-    let mut fixture = handoff();
+    let mut fixture = mutation();
     let table = fixture.table.clone();
     let cancellation = CancellationToken::new();
     let parent = cancellation.clone();
@@ -193,7 +193,7 @@ async fn cancellation_winning_before_handoff_forbids_the_effect() {
 
 #[tokio::test(start_paused = true)]
 async fn connected_socket_client_waits_for_owned_writer_ack_beyond_read_deadline() {
-    let mut fixture = handoff();
+    let mut fixture = mutation();
     let (client, server) = tokio::io::duplex(4096);
     let server_table = fixture.table.clone();
     let serving = tokio::spawn(async move {

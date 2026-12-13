@@ -666,7 +666,7 @@ default. A request with a read phase receives its absolute `read_deadline()`
 and exact accepted envelope through `RequestContext::request()`. Before a
 mutation is handed to its writer, `finish_read_phase()` arbitrates against
 the timer and cancellation under one mutex. Expiry or cancellation winning
-first refuses the handoff. Ownership winning first makes dispatch await the
+first refuses to pass the mutation on. Ownership winning first makes dispatch await the
 writer's actual acknowledgement, even if the read deadline later passes or
 its caller cancels. How a product writer accepts and publishes a mutation
 remains product-owned. Pure writes may declare that they have no read phase;

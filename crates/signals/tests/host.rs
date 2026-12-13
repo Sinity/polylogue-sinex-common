@@ -1,6 +1,6 @@
 //! Host policy tests: inhibition, away handling, on-screen suppression,
 //! snooze, producers, forwarded staleness and deferral, with expected
-//! handoffs chosen by hand.
+//! output chosen by hand.
 use signals::notifications::Outlets;
 use signals::*;
 
@@ -359,7 +359,7 @@ fn sig_snooze_rechecks_and_sig_outcomes_append_only() {
         assert_eq!(delivery.decision, SHOW);
         let mut outcomes = vec![host.snooze(&delivery, at(11, 0), at(10, 10))];
         let later = e.advance(at(12, 0), &Utc, &mut host).unwrap();
-        // A delivery is never handed off twice; later news is an outcome.
+        // A delivery is never routed twice; later news is an outcome.
         assert!(later.deliveries.is_empty());
         outcomes.extend(later.outcomes.clone());
         let released = later.outcomes.iter().find(|record| {
@@ -389,7 +389,7 @@ fn sig_external_notice_budgeted_and_cleared_by_key() {
         HostSettings::default(),
         InterruptBudget {
             per_hour: 2,
-            handoffs: vec![],
+            charged: vec![],
         },
     );
     for n in 0..4 {
@@ -478,7 +478,7 @@ fn sig_forwarded_stale_holds() {
         host.held().next().unwrap().holds[0].reason,
         HoldReason::Incomplete
     );
-    // Progress through the firing instant releases it at the later handoff.
+    // Progress through the firing instant releases it at the later routing.
     host.absorb(reports);
     let shown = host.advance(at(10, 20), &Utc).deliveries;
     assert_eq!(shown.len(), 1);
@@ -521,7 +521,7 @@ fn forwarded_current(fired_at: i64) -> Fired {
 #[test]
 fn sig_forwarded_progress_at_firing_releases_at_later_handoff() {
     // Real clocks: the producer reports progress at the firing instant T and
-    // the host hands off at its own later time T + δ.
+    // the host routes at its own later time T + δ.
     let fired_at = at(10, 5);
     for delta in [1, MINUTE, 10 * MINUTE] {
         let fired = forwarded_current(fired_at);
@@ -556,8 +556,8 @@ fn sig_forwarded_progress_behind_firing_holds() {
         incomplete: Default::default(),
     }]);
     host.absorb([Report::Fired(Box::new(fired.clone()))]);
-    for handoff in [fired_at, fired_at + MINUTE, fired_at + 10 * MINUTE] {
-        assert!(host.advance(handoff, &Utc).deliveries.is_empty());
+    for routing in [fired_at, fired_at + MINUTE, fired_at + 10 * MINUTE] {
+        assert!(host.advance(routing, &Utc).deliveries.is_empty());
     }
     let held = host.held().next().unwrap();
     assert_eq!(held.fired.id, fired.id);
@@ -635,4 +635,14 @@ fn sig_own_notifications_excluded() {
             .deliveries
             .is_empty()
     );
+}
+
+/// Archived checkpoints store the budget's charges under their first field
+/// name; reading one back must keep working.
+#[test]
+fn stored_budget_keeps_its_field_name() {
+    let stored = serde_json::json!({"per_hour": 4, "handoffs": [7]}); // plain-words: allow (stored field name)
+    let budget: InterruptBudget = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(budget.charged, vec![7]);
+    assert_eq!(serde_json::to_value(&budget).unwrap(), stored);
 }

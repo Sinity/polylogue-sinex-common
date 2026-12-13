@@ -378,7 +378,7 @@ fn dbus_reason(error: &zbus::Error) -> String {
 }
 
 pub enum NotificationRequest {
-    /// An interrupting notice the host policy handed off, already committed.
+    /// An interrupting notice the host policy routed, already committed.
     Deliver(Box<Notice>),
     /// A delivery's condition cleared, or the operator acknowledged it.
     Clear(String),

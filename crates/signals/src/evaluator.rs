@@ -106,7 +106,7 @@ impl Change {
     }
 }
 /// One firing of a rule, before routing. Its basis (rows and their
-/// observation) is fixed when it matched, never when it is handed off.
+/// observation) is fixed when it matched, never when it is routed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Fired {
     /// Deterministic: product, rule ID and revision, occurrence and period.
@@ -125,7 +125,7 @@ pub struct Fired {
     pub author: Author,
     pub quiet_hours: Option<QuietHours>,
     pub rate_limit: Option<RateLimit>,
-    /// A current-state notice: it rechecks its condition until handoff and is
+    /// A current-state notice: it rechecks its condition until routing and is
     /// closed by a `Cleared` report when the condition ends.
     pub current: bool,
     pub shipped: Shipped,
@@ -558,23 +558,23 @@ impl Evaluator {
         }
     }
     /// Advance a standalone product: evaluation and its own host policy at
-    /// every causal boundary, so any partition gives the same handoffs.
+    /// every causal boundary, so any partition gives the same output.
     pub fn advance(
         &mut self,
         stop: Instant,
         calendar: &impl Calendar,
         host: &mut HostPolicy,
-    ) -> Result<Handoffs, EvaluationError> {
+    ) -> Result<AdvanceOutput, EvaluationError> {
         self.run(stop, calendar, Some(host), false)
     }
-    /// After downtime: take in what was observed without handing anything off
-    /// for past instants, then hand off overdue work once, at `stop`.
+    /// After downtime: take in what was observed without routing anything
+    /// for past instants, then route overdue work once, at `stop`.
     pub fn resume(
         &mut self,
         stop: Instant,
         calendar: &impl Calendar,
         host: &mut HostPolicy,
-    ) -> Result<Handoffs, EvaluationError> {
+    ) -> Result<AdvanceOutput, EvaluationError> {
         self.run(stop, calendar, Some(host), true)
     }
     /// Advance without a host: the reports a product sends to the host
@@ -593,11 +593,11 @@ impl Evaluator {
         calendar: &impl Calendar,
         mut host: Option<&mut HostPolicy>,
         resume: bool,
-    ) -> Result<Handoffs, EvaluationError> {
+    ) -> Result<AdvanceOutput, EvaluationError> {
         if stop < self.now || host.as_ref().is_some_and(|host| stop < host.now()) {
             return Err(EvaluationError("clock must be monotone".into()));
         }
-        let mut output = Handoffs::default();
+        let mut output = AdvanceOutput::default();
         loop {
             self.read(self.now, calendar);
             let handing_off = !resume || self.now == stop;

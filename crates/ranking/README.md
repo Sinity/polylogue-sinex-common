@@ -91,8 +91,8 @@ fit, so any arrangement of the same input gives the same fit, bit for bit
 ## Selecting the next set
 
 `next_set` proposes `k` targets from a fit's candidates under one of three
-rules. A proposal is a list of chosen targets (`Seat` in code: a target and
-the reason it was chosen). Every rule first chooses the targets no judgment in
+rules. A proposal is a list of chosen targets (`Choice` in code: a target and
+the `ChoiceReason` it was chosen). Every rule first chooses the targets no judgment in
 the judge set names yet, in the rule's own order, so an uncompared target appears in the first
 proposal and each proposal takes `min(k, uncompared)` of them
 (test `next_includes_unseen`). The rules then choose the rest:

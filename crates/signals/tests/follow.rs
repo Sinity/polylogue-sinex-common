@@ -278,10 +278,10 @@ fn sig_backtest_equals_live() {
         settings,
         InterruptBudget {
             per_hour: 2,
-            handoffs: vec![],
+            charged: vec![],
         },
     );
-    let mut live = Handoffs::default();
+    let mut live = AdvanceOutput::default();
     let mut observations = history.observations.iter().peekable();
     let mut facts = history.attention.iter().peekable();
     let mut clock = 0;
