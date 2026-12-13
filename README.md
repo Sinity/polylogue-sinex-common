@@ -16,7 +16,7 @@ Rust crates and development tooling shared by
 | [`authored-generator`](crates/authored-generator/README.md) | generated revision and withdrawal histories for both products' conformance tests |
 | [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets, components and warm starts, and next-set selection under three rules (used by Sinex) |
 | [`references`](crates/references/README.md) | the reference grammar (global and local forms), selectors, locators with their versioned canonicalizer and catalog patterns, URL patterns, the route catalog |
-| [`signals`](crates/signals/README.md) | the signal rule schema, evaluator, route function and host policy, outcomes, follow, wait and backtest, and desktop notification state |
+| [`signals`](crates/signals/README.md) | the watch rule schema, evaluator, decision function and host policy, outcomes, follow, wait and backtest, and desktop notification state |
 | [`signal-delivery`](crates/signal-delivery/README.md) | the one task that shows notices on the desktop or sends them to the away command |
 | [`devkit`](crates/devkit/README.md), [`devkit-macros`](crates/devkit-macros) | the core of each product's `xtask`: runs and their history, changed-package selection, test databases and NATS, fixtures, bench, coverage, fuzz and VM runners |
 

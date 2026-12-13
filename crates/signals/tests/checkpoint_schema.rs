@@ -1,7 +1,7 @@
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use signals::DeliveryOutcome;
+use signals::AttemptResult;
 use signals::notifications::{
     Completion, DesktopEvent, Notice, NotificationReceipt, NotificationState, Outlet, Outlets,
 };
@@ -165,7 +165,7 @@ fn typed_checkpoint_and_receipt_keep_existing_wire_values() {
         "delivery",
         Outlet::Desktop,
         Completion {
-            outcome: DeliveryOutcome::Delivered,
+            outcome: AttemptResult::Delivered,
             notification_id: Some(7),
             server_owner: None,
             slot: None,
@@ -178,7 +178,7 @@ fn typed_checkpoint_and_receipt_keep_existing_wire_values() {
         receipt: NotificationReceipt {
             delivery_id: "delivery".into(),
             outlet: Outlet::Desktop,
-            outcome: DeliveryOutcome::Delivered,
+            outcome: AttemptResult::Delivered,
             notification_id: Some(7),
             event: Some(DesktopEvent::Acknowledged),
             via: Some("desktop".into()),

@@ -20,10 +20,10 @@ impl NotificationState {
     /// checkpoint must also be committed before touching the platform.
     pub fn prepare_refresh(&mut self, id: &str) -> Option<NotificationReceipt> {
         let a = self.attempts.get_mut(id)?;
-        if !a.active || a.desktop != Some(DeliveryOutcome::Delivered) {
+        if !a.active || a.desktop != Some(AttemptResult::Delivered) {
             return None;
         }
-        a.desktop = Some(DeliveryOutcome::Unknown);
+        a.desktop = Some(AttemptResult::Unknown);
         Some(receipt(a, Outlet::Desktop))
     }
     pub fn presentation(&mut self, notice: &Notice, actions: bool) -> Presentation {
@@ -80,7 +80,7 @@ impl NotificationState {
             slot,
         } = completion;
         let notice = self.attempts[id].notice.clone();
-        if outcome == DeliveryOutcome::Delivered && outlet == Outlet::Desktop {
+        if outcome == AttemptResult::Delivered && outlet == Outlet::Desktop {
             self.replaced(&notice);
         }
         if let (Some(id), Some(slot)) = (notification_id, slot.as_ref()) {
@@ -99,7 +99,7 @@ impl NotificationState {
             attempt.desktop = Some(outcome.clone());
             attempt.notification_id = notification_id;
             attempt.notification_slot = slot;
-            attempt.shown = outcome == DeliveryOutcome::Delivered && notification_id.is_some();
+            attempt.shown = outcome == AttemptResult::Delivered && notification_id.is_some();
             attempt.server_owner = server_owner;
         } else {
             attempt.command = Some(outcome);
@@ -130,8 +130,8 @@ impl NotificationState {
                 } else {
                     &mut a.command
                 };
-                if outcome.is_some() && *outcome != Some(DeliveryOutcome::Delivered) {
-                    *outcome = Some(DeliveryOutcome::Cancelled);
+                if outcome.is_some() && *outcome != Some(AttemptResult::Delivered) {
+                    *outcome = Some(AttemptResult::Cancelled);
                     result.receipts.push(receipt(a, outlet));
                 }
             }
@@ -178,7 +178,7 @@ impl NotificationState {
         }
         let eligible = |a: &&Attempt| {
             a.active
-                && a.desktop == Some(DeliveryOutcome::Delivered)
+                && a.desktop == Some(AttemptResult::Delivered)
                 && a.notice.product == notice.product
                 && a.notice.rule == notice.rule
         };
@@ -218,8 +218,8 @@ impl NotificationState {
             return Vec::new();
         }
         let mut attempt = Attempt {
-            desktop: notice.outlets.desktop.then_some(DeliveryOutcome::Unknown),
-            command: notice.outlets.command.then_some(DeliveryOutcome::Unknown),
+            desktop: notice.outlets.desktop.then_some(AttemptResult::Unknown),
+            command: notice.outlets.command.then_some(AttemptResult::Unknown),
             notice,
             notification_id: None,
             notification_slot: None,
@@ -251,10 +251,10 @@ impl NotificationState {
         for attempt in self.attempts.values_mut() {
             if attempt.active
                 && !attempt.retried
-                && matches!(&attempt.desktop, Some(DeliveryOutcome::NotSent(_)))
+                && matches!(&attempt.desktop, Some(AttemptResult::NotSent(_)))
             {
                 attempt.retried = true;
-                attempt.desktop = Some(DeliveryOutcome::Unknown);
+                attempt.desktop = Some(AttemptResult::Unknown);
                 receipts.push(receipt(attempt, Outlet::Desktop));
             }
         }
@@ -366,7 +366,7 @@ fn receipt(attempt: &Attempt, outlet: Outlet) -> NotificationReceipt {
         } else {
             attempt.command.clone()
         }
-        .unwrap_or(DeliveryOutcome::Unknown),
+        .unwrap_or(AttemptResult::Unknown),
         notification_id: attempt.notification_id,
         event: None,
         via: None,
@@ -395,7 +395,7 @@ pub struct Presentation {
 
 /// The platform result, applied without selecting a new effect.
 pub struct Completion {
-    pub outcome: DeliveryOutcome,
+    pub outcome: AttemptResult,
     pub notification_id: Option<u32>,
     pub server_owner: Option<String>,
     pub slot: Option<String>,

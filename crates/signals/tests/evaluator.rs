@@ -309,7 +309,7 @@ fn window_excludes_reconstructed_past_baseline_never_fires() {
     assert!(advance(&mut e, at(13)).is_empty());
 }
 #[test]
-fn pending_is_not_future_handoff_quiet_hours_hold_interrupts_only() {
+fn pending_is_not_future_dispatch_quiet_hours_hold_interrupts_only() {
     let mut r = rule();
     r.rule.interrupt = true;
     r.rule.quiet_hours = Some(quiet());
@@ -321,7 +321,7 @@ fn pending_is_not_future_handoff_quiet_hours_hold_interrupts_only() {
     assert_eq!(got[0].fired.basis[0].observed, at(23));
 }
 #[test]
-fn passive_quiet_exemption_and_immutable_handoff_basis_quiet_hours_hold_interrupts_only() {
+fn passive_quiet_exemption_and_immutable_dispatch_basis_quiet_hours_hold_interrupts_only() {
     let mut r = rule();
     r.rule.quiet_hours = Some(quiet());
     let mut e = evaluator(
@@ -356,7 +356,7 @@ fn ended_condition_at_release_drops_pending_without_catchup() {
     assert_eq!(e.pending_count(), 0);
 }
 #[test]
-fn quiet_release_counts_actual_handoffs() {
+fn quiet_release_counts_actual_dispatches() {
     let mut r = rule();
     r.rule.interrupt = true;
     r.rule.quiet_hours = Some(quiet());
@@ -385,7 +385,7 @@ fn quiet_release_counts_actual_handoffs() {
     assert!(got.iter().all(|d| d.at == at(32)));
 }
 #[test]
-fn current_rechecks_but_historical_survives_end_current_state_rechecks_at_handoff() {
+fn current_rechecks_but_historical_survives_end_current_state_rechecks_at_dispatch() {
     let mut r = rule();
     r.rule.interrupt = true;
     r.rule.quiet_hours = Some(quiet());
@@ -439,7 +439,7 @@ fn late_current_period_starts_duration_at_observation_duration_from_observation(
     assert!(advance(&mut e, at(13)).is_empty());
 }
 #[test]
-fn budget_shared_and_operator_exempt_at_handoff_budget_spares_operator_rules() {
+fn budget_shared_and_operator_exempt_at_dispatch_budget_spares_operator_rules() {
     let mut budget = HostPolicy::default();
     for n in 0..6 {
         let mut r = rule();
@@ -475,7 +475,7 @@ fn budget_shared_and_operator_exempt_at_handoff_budget_spares_operator_rules() {
     }
 }
 #[test]
-fn resume_uses_actual_clock_and_unknown_does_not_auto_resend_no_retroactive_handoff() {
+fn resume_uses_actual_clock_and_unknown_does_not_auto_resend_no_retroactive_dispatch() {
     let mut r = rule();
     r.rule.duration = Duration(20 * MIN);
     let mut e = evaluator(r, vec![row("a", at(10), at(10), None)], at(9));
@@ -792,7 +792,7 @@ fn revision_takes_new_baseline_from_revised_query() {
     assert_eq!(advance(&mut e, at(12)).len(), 1);
 }
 #[test]
-fn value_and_action_handoffs_preserve_configured_delivery_and_payload() {
+fn value_and_action_dispatches_preserve_configured_delivery_and_payload() {
     for (deliver, channel) in [
         (Deliver::Value, Channel::Value),
         (Deliver::Action, Channel::Action),
@@ -876,7 +876,7 @@ fn partition_invariance_with_restored_shared_interrupt_budget() {
     }
 }
 #[test]
-fn current_state_rechecks_at_handoff_threshold_recovery_during_quiet() {
+fn current_state_rechecks_at_dispatch_threshold_recovery_during_quiet() {
     let mut r = rule();
     r.rule.fires = Fires::OnThreshold {
         value: 10.,
@@ -1049,7 +1049,7 @@ fn budget_spares_operator_rules_after_forwarding_and_host_rechecks_current_condi
     assert!(host.advance(at(13), &CalendarUtc).deliveries.is_empty());
 }
 #[test]
-fn rate_limit_counts_actual_handoffs_when_a_revision_lengthens_its_window() {
+fn rate_limit_counts_actual_dispatches_when_a_revision_lengthens_its_window() {
     let mut r = rule();
     r.rule.rate_limit = Some(RateLimit {
         count: 100,

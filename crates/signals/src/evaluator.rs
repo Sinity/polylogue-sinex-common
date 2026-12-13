@@ -83,7 +83,7 @@ impl Trigger {
         identity(self)
     }
 }
-/// The channel a rule asks for. Routing decides what happens to a notice.
+/// The channel a rule asks for. Dispatch decides what happens to a notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
@@ -105,8 +105,8 @@ impl Change {
         self.joined.len() + self.left.len()
     }
 }
-/// One firing of a rule, before routing. Its basis (rows and their
-/// observation) is fixed when it matched, never when it is routed.
+/// One firing of a rule, before dispatch. Its basis (rows and their
+/// observation) is fixed when it matched, never when it is dispatched.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Fired {
     /// Deterministic: product, rule ID and revision, occurrence and period.
@@ -125,7 +125,7 @@ pub struct Fired {
     pub author: Author,
     pub quiet_hours: Option<QuietHours>,
     pub rate_limit: Option<RateLimit>,
-    /// A current-state notice: it rechecks its condition until routing and is
+    /// A current-state notice: it rechecks its condition until dispatch and is
     /// closed by a `Cleared` report when the condition ends.
     pub current: bool,
     pub shipped: Shipped,
@@ -174,7 +174,7 @@ pub enum Report {
 /// with the delivery; only a returned receipt changes its outcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "outcome", content = "reason", rename_all = "snake_case")]
-pub enum DeliveryOutcome {
+pub enum AttemptResult {
     Unknown,
     Delivered,
     NotSent(String),
@@ -185,7 +185,7 @@ pub struct DeliveryReceipt {
     pub delivery_id: String,
     pub at: Instant,
     pub outlet: String,
-    pub outcome: DeliveryOutcome,
+    pub outcome: AttemptResult,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 struct Pending {
@@ -525,7 +525,7 @@ impl Evaluator {
     /// Queue the retraction of a delivery the writer refused because its
     /// cited basis changed. At `at`, after the observations up to `at`, its
     /// pending work, open condition and consumed trigger are dropped and a
-    /// `Retracted` report tells the host policy to drop its held or routed
+    /// `Retracted` report tells the host policy to drop its held or dispatched
     /// copy. The same evaluation fires the trigger afresh, under the same
     /// identity and from the current rows, if the rule still finds it: an
     /// occurrence still in a new-row rule's result fires again; a threshold,
@@ -567,8 +567,8 @@ impl Evaluator {
     ) -> Result<AdvanceOutput, EvaluationError> {
         self.run(stop, calendar, Some(host), false)
     }
-    /// After downtime: take in what was observed without routing anything
-    /// for past instants, then route overdue work once, at `stop`.
+    /// After downtime: take in what was observed without dispatching anything
+    /// for past instants, then dispatch overdue work once, at `stop`.
     pub fn resume(
         &mut self,
         stop: Instant,

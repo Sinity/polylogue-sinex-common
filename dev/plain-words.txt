@@ -9,8 +9,13 @@ federation planner -> mixed-query planner (not built)
 currency -> current revisions (`CurrentRevisions`)
 seat -> choice (`Choice`, `ChoiceReason`)
 seats -> choices
-handoff -> routing (the host policy routes a notice)
-handoffs -> routings, or `AdvanceOutput` for what one advance routes
-handed off -> routed
-hand off -> route
-hands off -> routes
+handoff -> dispatch (the host policy dispatches a notice)
+handoffs -> dispatches, or `AdvanceOutput` for what one advance dispatches
+handed off -> dispatched
+hand off -> dispatch
+hands off -> dispatches
+routing -> dispatch (route means a web address)
+routed -> dispatched (route means a web address)
+route function -> decision function (`decide`)
+signal rule -> watch rule
+signal rules -> watch rules

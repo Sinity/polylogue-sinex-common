@@ -115,14 +115,14 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | derived request ID | BLAKE3 of a tagged canonical JSON tuple containing the computed author, tool name, resolved operation and arguments; used when an MCP or HTTP call omits its ID |
 | operation declarations | the typed list of a product's operations, their schemas, surfaces and rendering, from which the CLI, socket, HTTP and MCP are generated; usable without handlers (`OperationDeclarations`) |
 | operation table | a product's operation declarations bound to the handlers that run them (`OperationTable`) |
-| request, answer | what a caller sends, and what it gets back: an outcome and an envelope |
-| outcome | what kind of answer came back: `ok`, `empty`, `degraded` (with what is missing) or `error` (a failure, with no value or with what completed before it) |
+| request, answer | what a caller sends, and what it gets back: an answer outcome and an envelope |
+| answer outcome | what kind of answer came back (`Outcome` in command-surface): `ok`, `empty`, `degraded` (with what is missing) or `error` (a failure, with no value or with what completed before it) |
 | failure, failure kind | a typed error, and its stable name on the wire |
 | internal failure | a failure inside the product that no change to the request fixes: stored data it cannot read, a broken invariant, a task that stopped |
 | failure code | a product's precise failure name, registered once against a shared failure kind |
 | failure reason | a product's typed cause of a refusal on the wire: its name from the product's closed set and the fields it names |
 | caller scope | the server's authenticated identity namespace for request retries; never supplied in request JSON |
-| exit code | the CLI's process status for an answer, one per outcome and failure kind |
+| exit code | the CLI's process status for an answer, one per answer outcome and failure kind |
 | caret | the failing input line with a marker under the failing span |
 | suggestion | a corrected query, or a whole request, that runs as given |
 | candidates | what a failing input could have meant, each runnable |
@@ -130,7 +130,7 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | deadline | how long a request may run; a default any caller can lift |
 | position | where a product's stream of changes stands: its index generation and commit counter, `generation:counter`; an event's ID, what a read stood at, a seen mark's place |
 | not built, not yet available | a request needing an index or derived product that does not exist until built; a request the product cannot answer yet because it is still opening |
-| envelope | the fields every answer carries besides its outcome: count, shown, left out, next, notes, reading, positions, coverage, facets, caller, collapsed, used tokens |
+| envelope | the fields every answer carries besides its answer outcome: count, shown, left out, next, notes, reading, positions, coverage, facets, caller, collapsed, used tokens |
 | lower bound | a count over a source whose coverage was not complete |
 | follow-up | a ready request in `next`, written as the surface runs it: a command line or an MCP tool call |
 | section, entry | one part of an assembled answer; one whole item of a section, a line or several, citing at least one reference |
@@ -182,27 +182,26 @@ replacement; `cargo xtask check` refuses them in tracked files.
 
 | Name | Meaning |
 |---|---|
-| signal rule | a watched query with a delivery rule |
-| watch | a signal rule that reports changes as notices |
+| watch rule, watch | a watched query with a delivery rule; it reports changes as notices |
 | occurrence, condition period | the thing a row is about, keyed by the product, and one stretch during which its condition holds (`period` in code) |
 | trigger | a rule revision paired with an occurrence and condition period; fires at most once unless its delivery is retracted |
 | retraction | dropping one delivery its product's writer refused, so its trigger can fire again |
 | baseline | the matches a rule starts from, which never fire |
 | report | what an evaluator tells the deliverer: fired, cleared, retracted, a rule's revision, progress |
 | progress | a product's evaluation is up to date as of an instant, except the rules whose data is behind |
-| host policy | the one deliverer's holds, rechecks, rate limits, budget and routing on a host |
-| routing | the moment the host policy decides a notice and passes it on to be shown, sent away or kept passive; `AdvanceOutput` in code is what one advance routes |
-| delivery | the record of one routing: the firing, its decision, holds and the attention it was decided under; it never changes |
-| outcome | what happened to a delivery afterwards, appended to it: an attempt, shown, closed, opened, acknowledged, snoozed, released, cleared, seen |
-| route, decision | the pure function from a notice and the attention to show, send away, hold or passive, and its answer with a reason |
+| host policy | the one deliverer's holds, rechecks, rate limits, budget and dispatch on a host |
+| dispatch | the moment the host policy decides a notice and passes it on to be shown, sent away or kept passive; `AdvanceOutput` in code is what one advance dispatches |
+| delivery | the record of one dispatch: the firing, its decision, holds and the attention it was decided under; it never changes |
+| delivery outcome | what happened to a delivery afterwards, appended to it (`signals::Outcome`): an attempt, shown, closed, opened, acknowledged, snoozed, released, cleared, seen |
+| decision function, decision | the pure function (`decide`) from a notice and the attention to show, send away, hold or passive, and its answer with a reason |
 | attention | the deliverer's snapshot of quiet periods, presence, focus, deep work, breakpoints and budget used |
 | hold | a notice waiting until a time or until its releasing input changes: quiet, away, deep work, incomplete, snoozed |
 | breakpoint | a moment cheap to interrupt: an app or work-episode switch, the end of an input bout, an unlock |
 | inhibition | a shipped root-cause rule folding the notices of the rules it names while its occurrence is open |
 | summary | one notification standing for several deliveries: the budget summary, the away summary, consequences of a cleared root |
 | producer notice | a notice any credentialed program submits, a delivery of the implicit rule `producer:<name>` |
-| delivery receipt | the returned outcome of one value or action attempt, recorded against its delivery identity |
-| attempt | one execution of a delivery through one outlet, initially unknown until a returned receipt |
+| delivery receipt | the returned attempt result of one value or action attempt, recorded against its delivery identity |
+| attempt, attempt result | one execution of a delivery through one outlet, and how it ended (`AttemptResult`): delivered, not sent, cancelled, or unknown until a returned receipt |
 | outlet | where an interrupting notice goes: the desktop or the away command |
 | away command | the deployment's command that receives notices sent away while the operator is away |
 | notice, value, action | the three kinds of delivery: a message, a number written to a target, a command run |

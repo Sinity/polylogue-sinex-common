@@ -1,4 +1,4 @@
-//! The route function: one pure decision per notice, with its reason.
+//! The decision function: one pure decision per notice, with its reason.
 use crate::{AuthorClass, Instant, Urgency};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ pub enum DeepWorkDeferral {
 
 /// The deliverer's snapshot of the operator's attention at one instant, kept
 /// current from facts it already has. Every field has a value meaning
-/// "unknown", and unknown inputs only ever leave routing as quiet hours and the
+/// "unknown", and unknown inputs only ever leave dispatch as quiet hours and the
 /// budget decide it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Attention {
@@ -41,7 +41,7 @@ pub struct Attention {
     pub quiet_until: Option<Instant>,
     pub presence: Presence,
     /// References shown in the focused window: an agent session joined to the
-    /// window, a repository, a web route. Empty when unknown.
+    /// window, a repository, a web address. Empty when unknown.
     pub focus: Vec<String>,
     pub deep_work: bool,
     /// A breakpoint happens at `at`: an app or work-episode switch, the end of an
@@ -55,7 +55,7 @@ pub struct Attention {
     pub deep_work_deferral: DeepWorkDeferral,
 }
 
-/// What routing knows about one notice at one instant.
+/// What dispatch knows about one notice at one instant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Candidate {
     pub interrupt: bool,
@@ -129,7 +129,7 @@ impl Decision {
 }
 
 /// Rules apply in order, and the first that applies decides.
-pub fn route(notice: &Candidate, attention: &Attention) -> Decision {
+pub fn decide(notice: &Candidate, attention: &Attention) -> Decision {
     let passive = |reason| Decision::Passive { reason };
     let hold = |until, reason| Decision::Hold { until, reason };
     let at = attention.at;

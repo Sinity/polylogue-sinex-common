@@ -1,5 +1,5 @@
 //! The host deliverer's policy: holds, rechecks, the interrupt budget and the
-//! route function, over reports from every product's evaluator and notices
+//! decision function, over reports from every product's evaluator and notices
 //! from other producers.
 use crate::evaluator::{identity, rule_id};
 use crate::*;
@@ -97,13 +97,13 @@ pub struct HoldRecord {
     pub until: Option<Instant>,
 }
 
-/// Why a held notice will be routed again.
+/// Why a held notice will be dispatched again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "release", content = "root", rename_all = "snake_case")]
 pub enum Release {
-    /// Never routed yet.
+    /// Never dispatched yet.
     First,
-    /// Routed before and snoozed.
+    /// Dispatched before and snoozed.
     Snoozed,
     /// Folded into a root cause that has now cleared.
     AfterRoot(String),
@@ -119,7 +119,7 @@ pub struct Held {
     pub release: Release,
 }
 
-/// The record of one routing. It never changes; later news is an outcome.
+/// The record of one dispatch. It never changes; later news is an outcome.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Delivery {
     pub fired: Fired,
@@ -227,10 +227,15 @@ impl Summary {
     }
 }
 
-/// What one advance routes: new deliveries, outcomes of earlier ones, and
+/// What one advance dispatches: new deliveries, outcomes of earlier ones, and
 /// summary notifications. A product shows a desktop notification for every
 /// delivery and `Released` outcome whose decision interrupts, and for every
 /// summary.
+///
+/// `rearmed_late` names the threshold rules that were rebuilt without their
+/// checkpoint and found their condition already true: a crossing while the
+/// checkpoint was lost cannot be told apart from the baseline, so nothing
+/// fired; a product can tell the operator the rule may have missed one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AdvanceOutput {
     pub deliveries: Vec<Delivery>,
@@ -281,7 +286,7 @@ struct Progress {
     at: Instant,
     incomplete: BTreeSet<String>,
 }
-/// A current-state delivery that has fired and not cleared, held or routed.
+/// A current-state delivery that has fired and not cleared, held or dispatched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 struct OpenNotice {
     product: String,
@@ -289,8 +294,9 @@ struct OpenNotice {
     scope: Option<String>,
     inhibitor: bool,
     shipped: Shipped,
-    #[serde(rename = "handed_off")] // stored field name, kept for archived checkpoints
-    routed: bool,
+    // The stored field name, kept for archived checkpoints:
+    #[serde(rename = "handed_off")] // plain-words: allow
+    dispatched: bool,
 }
 
 /// One value belongs to the host deliverer. Persist it atomically with the
@@ -304,12 +310,12 @@ pub struct HostPolicy {
     inputs: Vec<(Instant, AttentionInput)>,
     pending: BTreeMap<String, Held>,
     consumed: BTreeSet<String>,
-    /// Instants each rule was actually routed, for rate limits.
+    /// Instants each rule was actually dispatched, for rate limits.
     sent: BTreeMap<String, Vec<Instant>>,
     rules: BTreeMap<String, RuleRevision>,
     progress: BTreeMap<String, Progress>,
     open: BTreeMap<String, OpenNotice>,
-    /// Current consequences routed as passive under each root.
+    /// Current consequences dispatched as passive under each root.
     caused: BTreeMap<String, BTreeMap<String, Fired>>,
     away: Vec<AwayEntry>,
     budget_passive: Vec<Instant>,
@@ -341,7 +347,7 @@ impl HostPolicy {
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
-    /// The attention routing would use at the current instant.
+    /// The attention dispatch would use at the current instant.
     pub fn attention(&self) -> Attention {
         self.snapshot(self.now)
     }
@@ -419,7 +425,7 @@ impl HostPolicy {
                     scope: fired.scope.clone(),
                     inhibitor: fired.author == Author::Shipped,
                     shipped: fired.shipped.clone(),
-                    routed: false,
+                    dispatched: false,
                 },
             );
         }
@@ -453,8 +459,8 @@ impl HostPolicy {
             self.consumed.insert(id);
         }
     }
-    /// A current-state condition ended. A held notice is dropped; a handed-off
-    /// one gains a `cleared` outcome; consequences folded under it are routed
+    /// A current-state condition ended. A held notice is dropped; a dispatched
+    /// one gains a `cleared` outcome; consequences folded under it are dispatched
     /// again at once.
     fn clear(&mut self, delivery: &str, at: Instant) {
         let open = self.open.remove(delivery);
@@ -466,7 +472,7 @@ impl HostPolicy {
                 self.away_state(delivery, AwayState::Cleared, true);
             }
         }
-        if open.is_some_and(|open| open.routed) {
+        if open.is_some_and(|open| open.dispatched) {
             self.news.push(OutcomeRecord {
                 delivery: delivery.to_string(),
                 at,
@@ -478,8 +484,8 @@ impl HostPolicy {
     }
     /// The writer refused a delivery: forget it as if it never fired, so its
     /// trigger can fire again under the same identity. Consequences folded
-    /// under it are routed again at once. Budget and rate-limit charges of an
-    /// earlier routing stand.
+    /// under it are dispatched again at once. Budget and rate-limit charges of an
+    /// earlier dispatch stand.
     fn retract(&mut self, delivery: &str, at: Instant) {
         self.pending.remove(delivery);
         self.open.remove(delivery);
@@ -488,7 +494,7 @@ impl HostPolicy {
         self.keys.retain(|_, latest| latest != delivery);
         self.release_consequences(delivery, at);
     }
-    /// Drop `delivery` from every root's consequences and route the
+    /// Drop `delivery` from every root's consequences and dispatch the
     /// consequences folded under it again, at once.
     fn release_consequences(&mut self, delivery: &str, at: Instant) {
         for consequences in self.caused.values_mut() {
@@ -592,14 +598,14 @@ impl HostPolicy {
             deferred_since: held.deferred_since,
         }
     }
-    /// Pass time without routing anything (downtime): attention facts
-    /// apply, nothing is routed.
+    /// Pass time without dispatching anything (downtime): attention facts
+    /// apply, nothing is dispatched.
     pub fn pass(&mut self, at: Instant) {
         self.apply_inputs(at);
         self.now = self.now.max(at);
     }
     /// Route every due notice at `at`. Holds and rechecks happen here, and the
-    /// budget is charged at routing, never at match.
+    /// budget is charged at dispatch, never at match.
     pub fn advance(&mut self, at: Instant, calendar: &impl Calendar) -> AdvanceOutput {
         self.apply_inputs(at);
         self.now = self.now.max(at);
@@ -664,7 +670,7 @@ impl HostPolicy {
             } else if matches!(held.fired.channel, Channel::Value | Channel::Action) {
                 Decision::Run
             } else {
-                route(&self.candidate(&held, at, calendar), &self.snapshot(at))
+                decide(&self.candidate(&held, at, calendar), &self.snapshot(at))
             };
             if let Decision::Hold { until, reason } = decision {
                 let entry = self.pending.get_mut(&id).expect("due notice is pending");
@@ -746,7 +752,7 @@ impl HostPolicy {
                 _ => {}
             }
             if let Some(open) = self.open.get_mut(&id) {
-                open.routed = true;
+                open.dispatched = true;
             }
             match held.release {
                 Release::First => output.deliveries.push(Delivery {
@@ -789,7 +795,7 @@ impl HostPolicy {
         }
         output
     }
-    /// The operator's act on a delivery, held or routed. Acknowledging a
+    /// The operator's act on a delivery, held or dispatched. Acknowledging a
     /// held notice hands it off as passive.
     pub fn acknowledge(&mut self, delivery: &str, at: Instant) -> AdvanceOutput {
         let mut output = AdvanceOutput::default();
@@ -799,7 +805,7 @@ impl HostPolicy {
             }
             if held.release == Release::First && self.consumed.insert(delivery.to_string()) {
                 if let Some(open) = self.open.get_mut(delivery) {
-                    open.routed = true;
+                    open.dispatched = true;
                 }
                 output.deliveries.push(Delivery {
                     attention: self.snapshot(at),
@@ -820,7 +826,7 @@ impl HostPolicy {
         });
         output
     }
-    /// Hold a handed-off delivery again. At `until` a current-state notice is
+    /// Hold a dispatched delivery again. At `until` a current-state notice is
     /// shown again only if its condition still holds; a historical one as is.
     pub fn snooze(&mut self, delivery: &Delivery, until: Instant, at: Instant) -> OutcomeRecord {
         self.pending.insert(
@@ -843,7 +849,7 @@ impl HostPolicy {
             outcome: Outcome::Snoozed { until },
         }
     }
-    /// Take in a producer's notice. It is routed like any delivery at the next
+    /// Take in a producer's notice. It is dispatched like any delivery at the next
     /// advance; `clears` closes the open notice with that key now.
     pub fn submit(&mut self, notice: ProducerNotice, at: Instant) {
         let product = format!("producer:{}", notice.producer);
@@ -860,7 +866,7 @@ impl HostPolicy {
                     scope: None,
                     inhibitor: false,
                     shipped: Shipped::default(),
-                    routed: !self.pending.contains_key(&delivery),
+                    dispatched: !self.pending.contains_key(&delivery),
                 },
             );
             self.clear(&delivery, at);

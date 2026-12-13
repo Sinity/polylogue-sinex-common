@@ -151,7 +151,7 @@ pub struct History {
 }
 
 /// Replay rules over stored history: the deliveries they would have made in
-/// `[start, stop]`, each with the route decision it would have received under
+/// `[start, stop]`, each with the decision it would have received under
 /// the attention of that time. It writes nothing.
 pub fn backtest(
     rules: Vec<ActiveRule>,

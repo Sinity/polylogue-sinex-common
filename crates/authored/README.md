@@ -3,7 +3,7 @@
 The rules every authored record follows in Polylogue and Sinex. An
 **authored record** is anything a person or an agent writes: Polylogue's
 assertions, pages, slots, variants and settings; Sinex's notes, library
-curation records, signal rules and saved queries. Both products store their
+curation records, watch rules and saved queries. Both products store their
 records their own way; this crate holds the pure functions they share, so a
 record is current, stale, a conflict or a duplicate by one definition.
 

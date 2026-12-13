@@ -1,4 +1,4 @@
-//! The route function's table and properties over every combination of inputs.
+//! The decision function's table and properties over every combination of inputs.
 use signals::*;
 
 const MINUTE: i64 = 60_000;
@@ -127,7 +127,7 @@ fn route_applies_its_rules_in_order() {
             passive(PassiveReason::OnScreen),
         ),
         (
-            "away with a route",
+            "away with a command",
             notice(),
             Attention {
                 presence: Presence::Away,
@@ -137,7 +137,7 @@ fn route_applies_its_rules_in_order() {
             Decision::SendAway,
         ),
         (
-            "away without a route",
+            "away without a command",
             notice(),
             Attention {
                 presence: Presence::Away,
@@ -214,7 +214,7 @@ fn route_applies_its_rules_in_order() {
         ),
     ];
     for (name, candidate, attention, expected) in cases {
-        assert_eq!(route(&candidate, &attention), expected, "{name}");
+        assert_eq!(decide(&candidate, &attention), expected, "{name}");
     }
 }
 
@@ -271,11 +271,11 @@ fn attention_states(budget_used: usize) -> Vec<Attention> {
 fn sig_route_pure() {
     for candidate in candidates() {
         for attention in attention_states(2) {
-            let decision = route(&candidate, &attention);
+            let decision = decide(&candidate, &attention);
             let copied: (Candidate, Attention) =
                 serde_json::from_value(serde_json::to_value((&candidate, &attention)).unwrap())
                     .unwrap();
-            assert_eq!(route(&copied.0, &copied.1), decision);
+            assert_eq!(decide(&copied.0, &copied.1), decision);
         }
     }
 }
@@ -288,8 +288,8 @@ fn sig_attention_only_removes() {
                 budget_used,
                 ..attention()
             };
-            let baseline = route(&candidate, &unknown);
-            // With every attention input unknown, routing is v3's: passive,
+            let baseline = decide(&candidate, &unknown);
+            // With every attention input unknown, dispatch is v3's: passive,
             // inhibited, critical, budget, quiet hours, else shown.
             let v3 = if !candidate.interrupt {
                 passive(PassiveReason::RuleIsPassive)
@@ -306,7 +306,7 @@ fn sig_attention_only_removes() {
             };
             assert_eq!(baseline, v3, "{candidate:?}");
             for informed in attention_states(budget_used) {
-                let decision = route(&candidate, &informed);
+                let decision = decide(&candidate, &informed);
                 if !baseline.interrupts() {
                     assert!(!decision.interrupts(), "{candidate:?} {informed:?}");
                 }
@@ -326,7 +326,7 @@ fn sig_critical_never_deferred() {
             quiet_until: Some(NOW + MINUTE),
             ..attention()
         }]) {
-            let decision = route(&candidate, &attention);
+            let decision = decide(&candidate, &attention);
             assert!(
                 matches!(decision, Decision::Show { .. }),
                 "{candidate:?} {attention:?} {decision:?}"

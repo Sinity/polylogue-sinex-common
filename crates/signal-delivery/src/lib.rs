@@ -3,7 +3,7 @@
 //! `Notify` or the away command with a deadline, and returns outcomes; holds
 //! and rechecks belong to the host policy in `signals`.
 use futures_util::StreamExt;
-use signals::DeliveryOutcome;
+use signals::AttemptResult;
 use signals::notifications::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio::io::AsyncWriteExt;
@@ -81,7 +81,7 @@ impl Deliverer {
                 Outlet::Desktop => &attempt.desktop,
                 Outlet::Command => &attempt.command,
             };
-            if *outcome != Some(DeliveryOutcome::Unknown) {
+            if *outcome != Some(AttemptResult::Unknown) {
                 continue;
             }
             let deadline = self.deadline();
@@ -133,9 +133,9 @@ impl Deliverer {
         .await;
         let outcome = match result {
             Ok(Ok(prepared)) => return Ok(prepared),
-            Ok(Err(error)) => DeliveryOutcome::NotSent(dbus_reason(&error)),
+            Ok(Err(error)) => AttemptResult::NotSent(dbus_reason(&error)),
             // Nothing was shown yet, so the attempt may be retried.
-            Err(_) => DeliveryOutcome::NotSent("deadline".into()),
+            Err(_) => AttemptResult::NotSent("deadline".into()),
         };
         Err(Completion {
             outcome,
@@ -200,9 +200,9 @@ impl Deliverer {
         // Once Notify is issued, a missing answer leaves the outcome unknown:
         // the server may have shown it, so it is never sent again.
         let (outcome, id, slot) = match timeout_at(deadline, call).await {
-            Ok(Ok(id)) => (DeliveryOutcome::Delivered, Some(id), Some(view.slot)),
-            Ok(Err(e)) => (DeliveryOutcome::NotSent(dbus_reason(&e)), None, None),
-            Err(_) => (DeliveryOutcome::Unknown, None, None),
+            Ok(Ok(id)) => (AttemptResult::Delivered, Some(id), Some(view.slot)),
+            Ok(Err(e)) => (AttemptResult::NotSent(dbus_reason(&e)), None, None),
+            Err(_) => (AttemptResult::Unknown, None, None),
         };
         Completion {
             outcome,
@@ -211,13 +211,13 @@ impl Deliverer {
             slot,
         }
     }
-    async fn command_send(&mut self, notice: &Notice, deadline: Instant) -> DeliveryOutcome {
+    async fn command_send(&mut self, notice: &Notice, deadline: Instant) -> AttemptResult {
         let Some(command) = &self.config.away_command else {
-            return DeliveryOutcome::NotSent("away_command_not_configured".into());
+            return AttemptResult::NotSent("away_command_not_configured".into());
         };
         let input = match serde_json::to_vec(notice) {
             Ok(input) => input,
-            Err(error) => return DeliveryOutcome::NotSent(error.to_string()),
+            Err(error) => return AttemptResult::NotSent(error.to_string()),
         };
         let mut child = match Command::new(&command.program)
             .args(&command.arguments)
@@ -228,7 +228,7 @@ impl Deliverer {
             .spawn()
         {
             Ok(child) => child,
-            Err(error) => return DeliveryOutcome::NotSent(format!("command_spawn:{error}")),
+            Err(error) => return AttemptResult::NotSent(format!("command_spawn:{error}")),
         };
         let result = timeout_at(deadline, async {
             let mut stdin = child.stdin.take().expect("piped stdin");
@@ -239,12 +239,12 @@ impl Deliverer {
         })
         .await;
         match result {
-            Ok(Ok(status)) if status.success() => DeliveryOutcome::Delivered,
-            Ok(Ok(status)) => DeliveryOutcome::NotSent(format!("command_exit:{status}")),
-            Ok(Err(_)) => DeliveryOutcome::Unknown,
+            Ok(Ok(status)) if status.success() => AttemptResult::Delivered,
+            Ok(Ok(status)) => AttemptResult::NotSent(format!("command_exit:{status}")),
+            Ok(Err(_)) => AttemptResult::Unknown,
             Err(_) => {
                 let _ = child.kill().await;
-                DeliveryOutcome::Unknown
+                AttemptResult::Unknown
             }
         }
     }
@@ -378,7 +378,7 @@ fn dbus_reason(error: &zbus::Error) -> String {
 }
 
 pub enum NotificationRequest {
-    /// An interrupting notice the host policy routed, already committed.
+    /// An interrupting notice the host policy dispatched, already committed.
     Deliver(Box<Notice>),
     /// A delivery's condition cleared, or the operator acknowledged it.
     Clear(String),
@@ -423,7 +423,7 @@ pub async fn run(
     let retry_waiting = deliverer.state.attempts().values().any(|a| {
         a.active
             && !a.retried
-            && a.desktop == Some(DeliveryOutcome::NotSent("no_notification_server".into()))
+            && a.desktop == Some(AttemptResult::NotSent("no_notification_server".into()))
     });
     if let Some(server_owner) = server_owner {
         if deliverer.state.server_owner() != Some(server_owner.as_str()) || retry_waiting {

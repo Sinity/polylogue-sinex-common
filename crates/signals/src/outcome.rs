@@ -1,6 +1,6 @@
 //! What happens to a delivery after it is recorded. A delivery never changes;
 //! attempts and acts append outcomes, and its state is their fold.
-use crate::{Decision, DeliveryOutcome, Instant};
+use crate::{AttemptResult, Decision, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,7 @@ pub enum CloseReason {
 pub enum Outcome {
     /// One outlet's attempt: unknown, delivered or not sent.
     Attempt {
-        result: DeliveryOutcome,
+        result: AttemptResult,
     },
     Shown,
     Updated,
@@ -44,7 +44,7 @@ pub enum Outcome {
     Snoozed {
         until: Instant,
     },
-    /// A snoozed or folded notice routed again.
+    /// A snoozed or folded notice dispatched again.
     Released {
         decision: Decision,
     },
@@ -72,7 +72,7 @@ pub struct DeliveryState {
     pub cleared: bool,
     pub closed: Option<CloseReason>,
     pub dismissed_fast: bool,
-    pub last_attempt: Option<DeliveryOutcome>,
+    pub last_attempt: Option<AttemptResult>,
 }
 impl DeliveryState {
     pub fn fold<'a>(outcomes: impl IntoIterator<Item = &'a OutcomeRecord>) -> Self {

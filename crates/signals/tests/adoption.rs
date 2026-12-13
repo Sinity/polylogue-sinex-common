@@ -1,4 +1,4 @@
-//! Adoption tests use independently chosen civil instants and expected routing.
+//! Adoption tests use independently chosen civil instants and expected dispatch.
 use signals::*;
 
 struct Utc;

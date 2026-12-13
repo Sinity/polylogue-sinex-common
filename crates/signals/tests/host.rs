@@ -359,7 +359,7 @@ fn sig_snooze_rechecks_and_sig_outcomes_append_only() {
         assert_eq!(delivery.decision, SHOW);
         let mut outcomes = vec![host.snooze(&delivery, at(11, 0), at(10, 10))];
         let later = e.advance(at(12, 0), &Utc, &mut host).unwrap();
-        // A delivery is never routed twice; later news is an outcome.
+        // A delivery is never dispatched twice; later news is an outcome.
         assert!(later.deliveries.is_empty());
         outcomes.extend(later.outcomes.clone());
         let released = later.outcomes.iter().find(|record| {
@@ -478,7 +478,7 @@ fn sig_forwarded_stale_holds() {
         host.held().next().unwrap().holds[0].reason,
         HoldReason::Incomplete
     );
-    // Progress through the firing instant releases it at the later routing.
+    // Progress through the firing instant releases it at the later dispatch.
     host.absorb(reports);
     let shown = host.advance(at(10, 20), &Utc).deliveries;
     assert_eq!(shown.len(), 1);
@@ -519,9 +519,9 @@ fn forwarded_current(fired_at: i64) -> Fired {
 }
 
 #[test]
-fn sig_forwarded_progress_at_firing_releases_at_later_handoff() {
+fn sig_forwarded_progress_at_firing_releases_at_later_dispatch() {
     // Real clocks: the producer reports progress at the firing instant T and
-    // the host routes at its own later time T + δ.
+    // the host dispatches at its own later time T + δ.
     let fired_at = at(10, 5);
     for delta in [1, MINUTE, 10 * MINUTE] {
         let fired = forwarded_current(fired_at);
@@ -556,8 +556,8 @@ fn sig_forwarded_progress_behind_firing_holds() {
         incomplete: Default::default(),
     }]);
     host.absorb([Report::Fired(Box::new(fired.clone()))]);
-    for routing in [fired_at, fired_at + MINUTE, fired_at + 10 * MINUTE] {
-        assert!(host.advance(routing, &Utc).deliveries.is_empty());
+    for dispatch in [fired_at, fired_at + MINUTE, fired_at + 10 * MINUTE] {
+        assert!(host.advance(dispatch, &Utc).deliveries.is_empty());
     }
     let held = host.held().next().unwrap();
     assert_eq!(held.fired.id, fired.id);
@@ -645,4 +645,26 @@ fn stored_budget_keeps_its_field_name() {
     let budget: InterruptBudget = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(budget.charged, vec![7]);
     assert_eq!(serde_json::to_value(&budget).unwrap(), stored);
+}
+
+/// Archived checkpoints store whether an open notice was dispatched under its
+/// first field name; writing and reading one must keep that name.
+#[test]
+fn stored_open_notice_keeps_its_dispatched_field_name() {
+    let fired_at = at(10, 5);
+    let fired = forwarded_current(fired_at);
+    let mut host = HostPolicy::default();
+    host.absorb([Report::Progress {
+        product: "polylogue".into(),
+        at: fired_at,
+        incomplete: Default::default(),
+    }]);
+    host.absorb([Report::Fired(Box::new(fired.clone()))]);
+    assert_eq!(host.advance(fired_at + MINUTE, &Utc).deliveries.len(), 1);
+    let stored = serde_json::to_value(&host).unwrap();
+    let open = &stored["open"][&fired.id];
+    assert_eq!(open["handed_off"], true); // plain-words: allow (stored field name)
+    assert_eq!(open.get("dispatched"), None);
+    let read: HostPolicy = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), stored);
 }

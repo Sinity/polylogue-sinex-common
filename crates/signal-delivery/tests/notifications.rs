@@ -2,7 +2,7 @@
 //! that implements capabilities, `replaces_id`, actions, close reasons and
 //! `ActivationToken`.
 use signal_delivery::{Deliverer, NotificationRequest, NotificationUpdate, run};
-use signals::DeliveryOutcome;
+use signals::AttemptResult;
 use signals::notifications::*;
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -227,7 +227,7 @@ async fn send(deliverer: &mut Deliverer, notice: Notice) -> Vec<NotificationRece
     assert!(
         initial
             .iter()
-            .all(|receipt| receipt.outcome == DeliveryOutcome::Unknown)
+            .all(|receipt| receipt.outcome == AttemptResult::Unknown)
     );
     deliverer.send(&id).await
 }
@@ -261,7 +261,7 @@ async fn notification_replaced_in_place_and_current_clear_closes() {
     b.current = false;
     b.transient = true;
     let b = send(&mut deliverer, b).await;
-    assert_eq!(a[0].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(a[0].outcome, AttemptResult::Delivered);
     assert_eq!(b[0].notification_id, a[0].notification_id);
     let calls = records.calls.lock().unwrap().clone();
     assert_eq!(calls[0].replaces, 0);
@@ -342,8 +342,8 @@ async fn grouping_folds_open_occurrences_and_summaries_replace_in_place() {
     assert_eq!(calls[3].replaces, second[0].notification_id.unwrap());
     assert_eq!(calls[3].summary, "Source unreadable: 2 open occurrences");
     assert_eq!(shrink[0].delivery_id, "c");
-    assert_eq!(shrink[0].outcome, DeliveryOutcome::Unknown);
-    assert_eq!(shrink[1].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(shrink[0].outcome, AttemptResult::Unknown);
+    assert_eq!(shrink[1].outcome, AttemptResult::Delivered);
     clear(&mut deliverer, "c").await;
     assert!(
         records
@@ -382,14 +382,14 @@ async fn not_sent_retried_once_unknown_never_and_restart_keeps_identity() {
     let first = send(&mut deliverer, notice("a", "source-a")).await;
     assert_eq!(
         first[0].outcome,
-        DeliveryOutcome::NotSent("no_notification_server".into())
+        AttemptResult::NotSent("no_notification_server".into())
     );
     let (records, _server) = fake(&bus, true, false).await;
     let retry = deliverer.server_appeared();
     assert_eq!(retry[0].delivery_id, "a");
-    assert_eq!(retry[0].outcome, DeliveryOutcome::Unknown);
+    assert_eq!(retry[0].outcome, AttemptResult::Unknown);
     let delivered = deliverer.send("a").await;
-    assert_eq!(delivered[0].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(delivered[0].outcome, AttemptResult::Delivered);
     assert!(deliverer.server_appeared().is_empty());
     assert_eq!(records.calls.lock().unwrap().len(), 1);
     let state = serde_json::from_str(&serde_json::to_string(&deliverer.state).unwrap()).unwrap();
@@ -408,7 +408,7 @@ async fn not_sent_retried_once_unknown_never_and_restart_keeps_identity() {
         NotificationState::default(),
     );
     let unknown = send(&mut slow, notice("slow", "source-a")).await;
-    assert_eq!(unknown[0].outcome, DeliveryOutcome::Unknown);
+    assert_eq!(unknown[0].outcome, AttemptResult::Unknown);
     assert!(slow.send("slow").await.is_empty());
     assert!(slow.server_appeared().is_empty());
     let mut restored = Deliverer::new(slow_bus.connect().await, short, slow.state);
@@ -429,7 +429,7 @@ async fn a_later_showing_is_shown_again_under_the_same_identity() {
     assert!(deliverer.begin(again.clone()).is_empty());
     again.showing = 1;
     let shown = send(&mut deliverer, again).await;
-    assert_eq!(shown[0].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(shown[0].outcome, AttemptResult::Delivered);
     assert_eq!(records.calls.lock().unwrap().len(), 2);
 }
 
@@ -464,7 +464,7 @@ async fn worker_records_actions_as_desktop_operator_acts_with_activation_token()
         .send(NotificationRequest::Deliver(Box::new(waiting)))
         .unwrap();
     let initial = update(&mut updated).await;
-    assert_eq!(initial.receipts[0].outcome, DeliveryOutcome::Unknown);
+    assert_eq!(initial.receipts[0].outcome, AttemptResult::Unknown);
     assert!(records.calls.lock().unwrap().is_empty());
     initial.persisted.send(()).unwrap();
     let delivered = update(&mut updated).await;
@@ -477,7 +477,7 @@ async fn worker_records_actions_as_desktop_operator_acts_with_activation_token()
             .collect::<Vec<_>>(),
         [
             signals::Outcome::Attempt {
-                result: DeliveryOutcome::Delivered
+                result: AttemptResult::Delivered
             },
             signals::Outcome::Shown
         ]
@@ -571,10 +571,10 @@ async fn away_command_receives_json_and_both_outlets_have_separate_receipts() {
     let receipts = deliverer.send("a").await;
     assert_eq!(
         receipts[0].outcome,
-        DeliveryOutcome::NotSent("no_notification_server".into())
+        AttemptResult::NotSent("no_notification_server".into())
     );
     assert_eq!(receipts[1].outlet, Outlet::Command);
-    assert_eq!(receipts[1].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(receipts[1].outcome, AttemptResult::Delivered);
     let first_bytes = std::fs::read(&path).unwrap();
     let got: Notice = serde_json::from_slice(&first_bytes).unwrap();
     assert_eq!(got, critical);
@@ -584,7 +584,7 @@ async fn away_command_receives_json_and_both_outlets_have_separate_receipts() {
     assert_eq!(retry[0].outlet, Outlet::Desktop);
     let retried = deliverer.send("a").await;
     assert_eq!(retried.len(), 1);
-    assert_eq!(retried[0].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(retried[0].outcome, AttemptResult::Delivered);
     assert_eq!(std::fs::read(&path).unwrap(), first_bytes);
 
     // A notice sent away never touches the desktop.
@@ -623,7 +623,7 @@ async fn command_only_worker_needs_no_session_bus() {
     assert!(!path.exists());
     initial.persisted.send(()).unwrap();
     let delivered = update(&mut updated).await;
-    assert_eq!(delivered.receipts[0].outcome, DeliveryOutcome::Delivered);
+    assert_eq!(delivered.receipts[0].outcome, AttemptResult::Delivered);
     delivered.persisted.send(()).unwrap();
     let got: Notice = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(got.delivery_id, "headless");
@@ -664,10 +664,10 @@ async fn slow_server_never_holds_writer() {
         .send(NotificationRequest::Clear("slow".into()))
         .unwrap();
     let unanswered = update(&mut updated).await;
-    assert_eq!(unanswered.receipts[0].outcome, DeliveryOutcome::Unknown);
+    assert_eq!(unanswered.receipts[0].outcome, AttemptResult::Unknown);
     unanswered.persisted.send(()).unwrap();
     let cleared = update(&mut updated).await;
-    assert_eq!(cleared.receipts[0].outcome, DeliveryOutcome::Cancelled);
+    assert_eq!(cleared.receipts[0].outcome, AttemptResult::Cancelled);
     cleared.persisted.send(()).unwrap();
     // An unknown attempt is never resent.
     assert_eq!(records.calls.lock().unwrap().len(), 1);
@@ -693,7 +693,7 @@ async fn service_appearance_retries_automatically() {
         let missing = update(&mut updated).await;
         assert_eq!(
             missing.receipts[0].outcome,
-            DeliveryOutcome::NotSent("no_notification_server".into())
+            AttemptResult::NotSent("no_notification_server".into())
         );
         missing.persisted.send(()).unwrap();
     }
@@ -704,12 +704,12 @@ async fn service_appearance_retries_automatically() {
         retry
             .receipts
             .iter()
-            .all(|r| r.outcome == DeliveryOutcome::Unknown)
+            .all(|r| r.outcome == AttemptResult::Unknown)
     );
     retry.persisted.send(()).unwrap();
     for _ in 0..2 {
         let done = update(&mut updated).await;
-        assert_eq!(done.receipts[0].outcome, DeliveryOutcome::Delivered);
+        assert_eq!(done.receipts[0].outcome, AttemptResult::Delivered);
         done.persisted.send(()).unwrap();
     }
     assert_eq!(records.calls.lock().unwrap().len(), 2);

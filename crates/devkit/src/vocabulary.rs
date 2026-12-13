@@ -2,10 +2,14 @@
 //!
 //! The repository keeps a list, one entry per line: `word -> replacement`.
 //! Blank lines and lines starting with `#` are ignored. A word may be a
-//! phrase. Matching ignores case and needs a non-word character (or the
-//! line's edge) on both sides, so `cat` does not match `catalog` or
-//! `cat_name`. A line containing `plain-words: allow` is skipped, for names
-//! fixed by an outside format. The list file itself is never checked.
+//! phrase. Each line and each word is split into lowercase words at every
+//! character that is not a letter or digit (so `_` and `-` separate words),
+//! at a lowercase-to-uppercase change, before the last capital of a capital
+//! run followed by lowercase, and between letters and digits. A word matches
+//! a whole run of those words, so `cat` matches `cat_name` and `CatName` but
+//! not `catalog`, and `old thing` matches `old_thing` and `OldThing`. A line
+//! containing `plain-words: allow` is skipped, for names fixed by an outside
+//! format. The list file itself is never checked.
 use std::path::Path;
 use std::process::Command;
 
@@ -38,7 +42,7 @@ pub fn parse(list: &str) -> Result<Vec<Entry>, String> {
         let (word, replacement) = line
             .split_once("->")
             .ok_or_else(|| format!("line {}: expected `word -> replacement`", index + 1))?;
-        let word = word.trim().to_lowercase();
+        let word = words(word).join(" ");
         if word.is_empty() {
             return Err(format!("line {}: empty word", index + 1));
         }
@@ -50,25 +54,48 @@ pub fn parse(list: &str) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+/// The lowercase words of `text`, split as the module documentation says.
+fn words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for run in text.split(|c: char| !c.is_alphanumeric()) {
+        let chars: Vec<char> = run.chars().collect();
+        let mut word = String::new();
+        for (i, &c) in chars.iter().enumerate() {
+            if let Some(&prev) = i.checked_sub(1).map(|p| &chars[p]) {
+                let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+                let split = (prev.is_lowercase() && c.is_uppercase())
+                    || (prev.is_uppercase() && c.is_uppercase() && next_lower)
+                    || (prev.is_numeric() != c.is_numeric());
+                if split {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            word.extend(c.to_lowercase());
+        }
+        if !word.is_empty() {
+            words.push(word);
+        }
+    }
+    words
 }
 
 /// Uses of `entries` in one file's text.
 pub fn scan(path: &str, text: &str, entries: &[Entry]) -> Vec<Finding> {
+    let entries: Vec<(&Entry, Vec<&str>)> = entries
+        .iter()
+        .map(|entry| (entry, entry.word.split(' ').collect()))
+        .collect();
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
         if line.contains(ALLOW) {
             continue;
         }
-        let lower = line.to_lowercase();
-        for entry in entries {
-            let found = lower.match_indices(&entry.word).any(|(start, _)| {
-                let end = start + entry.word.len();
-                !lower[..start].chars().next_back().is_some_and(is_word_char)
-                    && !lower[end..].chars().next().is_some_and(is_word_char)
-            });
-            if found {
+        let line_words = words(line);
+        for (entry, wanted) in &entries {
+            if line_words
+                .windows(wanted.len())
+                .any(|w| w == wanted.as_slice())
+            {
                 findings.push(Finding {
                     path: path.into(),
                     line: index + 1,

@@ -3,7 +3,7 @@
 The desktop and away-command worker for the pure
 [`signals`](../signals/README.md) notification state. It is one task: it
 takes committed notices from a channel, calls `Notify` or the away command
-with a deadline, and returns outcomes. Holds, rechecks, the budget and routing
+with a deadline, and returns outcomes. Holds, rechecks, the budget and dispatch
 belong to the host policy in `signals`; nothing here decides whether a notice
 should be shown.
 

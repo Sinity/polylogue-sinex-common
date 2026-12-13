@@ -1,7 +1,7 @@
 # signals
 
 How Polylogue and Sinex tell the operator, and agents, about something they
-did not ask for at that moment. A **signal rule** is a watched query with a
+did not ask for at that moment. A **watch rule** is a watched query with a
 delivery rule. Both products use one rule schema, one evaluator, one interrupt budget and one design for desktop notifications, so
 the operator's attention is spent by one set of rules on each host.
 
@@ -25,8 +25,8 @@ interfaces page).
 | `interrupt` | whether a notice is shown as a desktop notification. Default `false` for every author, so whether a rule interrupts never depends on who wrote it; shipped rules declare their own |
 | `quiet_hours` | when interrupting notices wait; the global quiet hours apply when the rule names none |
 | `rate_limit` | a count per window; deliveries past it go to the next brief, marked "rate limit" |
-| `fresh_within` | how old a triggering fact may be and still interrupt; default the rule's own window (`for`, the threshold's window) or 15 minutes for rules that fire on single rows. An older fact, such as one a device held while it was offline, is delivered passively ([late facts](#the-route-function)) |
-| `scope` | optional: the repository, session or source the notices concern, for routing to a brief |
+| `fresh_within` | how old a triggering fact may be and still interrupt; default the rule's own window (`for`, the threshold's window) or 15 minutes for rules that fire on single rows. An older fact, such as one a device held while it was offline, is delivered passively ([late facts](#the-decision-function)) |
+| `scope` | optional: the repository, session or source the notices concern, for sending to a brief |
 | `to` | optional recipients besides the operator's inbox: `session:REF`, `@alias` or `role:NAME`; a session query is frozen into its sessions when the rule is written |
 | `enabled` | on or off |
 | author, `via` | computed by the daemon, never supplied |
@@ -69,7 +69,7 @@ each product runs against its own catalog and occurrence keys.
   replaying or re-importing, which produce new readings of the same
   occurrence, never fire again.
 - **No self-amplification.** A rule's input never includes deliveries made by
-  signal rules, or text a product injected into an agent session, so a recap
+  watch rules, or text a product injected into an agent session, so a recap
   of a notice cannot fire a notice.
 - **Baseline.** Rows observed before a rule starts that were already eligible
   form its baseline and never fire. A new revision cancels the rule's pending
@@ -90,10 +90,10 @@ each product runs against its own catalog and occurrence keys.
   sees the row. A `for` duration begins at eligibility, and an end at or before
   the deadline prevents a present-state reminder.
 - **Current and historical.** A current-state rule (any rule with `for`, and
-  any rule over live state) rechecks at routing (the moment the host policy
+  any rule over live state) rechecks at dispatch (the moment the host policy
   decides a notice and passes it on; `AdvanceOutput` in code is what one advance
-  routes) that the row still matches; a
-  reminder whose condition stopped being true before routing is cancelled. A
+  dispatches) that the row still matches; a
+  reminder whose condition stopped being true before dispatch is cancelled. A
   historical rule's match survives the row's later end.
 - **Duration.** A `for` rule fires at its deadline with no new data, and fires
   nothing if the row stops matching first. A new period of the same
@@ -113,7 +113,7 @@ each product runs against its own catalog and occurrence keys.
 - **Incomplete while catching up.** A rule evaluated while the data it reads
   is behind (the product's status is not up to date for it) reports
   `incomplete`, never a change and never a firing.
-- **Routing rechecks.** At routing the host policy rechecks that the rule is
+- **Dispatch rechecks.** At dispatch the host policy rechecks that the rule is
   enabled at that revision, that a current-state condition has not cleared,
   that the producer is up to date, the quiet hours and the interrupt budget.
 - **Quiet hours.** An interrupting delivery inside quiet hours is held to
@@ -121,7 +121,7 @@ each product runs against its own catalog and occurrence keys.
   their observation) is fixed when it matched, not when it is released. Rate
   limits count actual routings.
 - **Downtime.** After the daemon was down, the evaluator takes in what was
-  observed during the downtime without routing anything for past
+  observed during the downtime without dispatching anything for past
   instants, then evaluates overdue work at the resumed clock: a current
   condition still true is delivered once, now; a condition that ended during
   the downtime is not delivered.
@@ -146,19 +146,19 @@ A product whose writer refuses a delivery because its cited basis changed (a
 privacy policy epoch, a cited reading archived by a replay) calls
 `Evaluator::retract(delivery, at)`. At `at`, after the observations up to
 then, the evaluator forgets that one firing and reports `Retracted`; the host
-policy drops its held or routed copy and routes again any consequences folded
+policy drops its held or dispatched copy and dispatches again any consequences folded
 under it. The same evaluation fires the trigger again, under the same
 identity and from the current rows, if the rule still finds it: an
 occurrence still in a new-row rule's result, including a current-state
 condition still true. A threshold, change or daily firing is keyed by its
 crossing, change or day, so it fires again only on a new one. The rule's
 other deliveries are untouched, and budget and rate-limit charges of an
-earlier routing stand.
+earlier dispatch stand.
 
 The **host policy** (`HostPolicy`) is the one deliverer on a host. It takes in
 reports from every product's evaluator and notices from other producers,
-holds what must wait, rechecks at routing, applies the rate limits and the
-interrupt budget, and routes each notice:
+holds what must wait, rechecks at dispatch, applies the rate limits and the
+interrupt budget, and dispatches each notice:
 
 - **Standalone,** a product advances its evaluator with its own host policy
   (`Evaluator::advance`), at every causal boundary of both, so any partition
@@ -167,8 +167,8 @@ interrupt budget, and routes each notice:
   and sends its reports to Sinex as ordinary facts; Sinex's host policy takes
   them in with its own. A forwarded current-state notice whose producer has
   not confirmed being up to date through the instant it fired is held as
-  `incomplete`, never shown; once the producer has, the notice is routed at
-  any later routing, since an ended condition arrives as `Cleared`. Polylogue shows one notice itself: Sinex being unreachable or
+  `incomplete`, never shown; once the producer has, the notice is dispatched at
+  any later dispatch, since an ended condition arrives as `Cleared`. Polylogue shows one notice itself: Sinex being unreachable or
   refusing its writes, because that path is what is broken.
 - **Other producers** (`sinexctl notify`) submit a `ProducerNotice`: a
   delivery of the implicit rule `producer:<name>` with author class
@@ -178,11 +178,11 @@ interrupt budget, and routes each notice:
 
 There is no transfer of attempts between owners and no per-effect policy
 callback: deliveries travel as facts, conditions end with `Cleared`, and the
-policy decides once, at routing.
+policy decides once, at dispatch.
 
-## The route function
+## The decision function
 
-`route(notice, attention) → show | send-away | hold(until, reason) |
+`decide(notice, attention) → show | send-away | hold(until, reason) |
 passive(reason)` is a pure function. Every delivery stores the decision, the
 attention it was taken under and its holds, so "why did this interrupt me"
 and "why didn't it" are both answered by the record (`Delivery::why`:
@@ -218,17 +218,17 @@ happens now, the budget used, whether an away command exists, and the
 deep-work setting. Products feed it as timed `AttentionInput` facts, which
 apply at their instant like evaluations. Every input has an unknown value,
 `unknown` presence never counts as away, and with every input unknown
-routing is quiet hours and the budget alone: attention only removes
+dispatch is quiet hours and the budget alone: attention only removes
 interruptions.
 
-Value and action deliveries are not routed; their decision is `run`.
+Value and action deliveries are not dispatched; their decision is `run`.
 
 ## Inhibition and grouping
 
 A shipped rule may declare `inhibits: [rule names]` of its own product, in
 the scope `host` or `source` (the delivery's `scope`). While it has an open
 current-state occurrence (held or shown), interrupting deliveries of those
-rules are recorded and routed `passive (caused by delivery:X)`, and the
+rules are recorded and dispatched `passive (caused by delivery:X)`, and the
 product renders them as lines of the root's notification. When the root
 clears, inhibited occurrences that are still current are shown at once as one
 grouped notification. Inhibition never changes whether a delivery is
@@ -249,13 +249,13 @@ A delivery never changes. What happens to it later is an **outcome**
 appended to it: an outlet's attempt (`unknown`, `delivered`,
 `not_sent:<reason>`), `shown`, `updated`, `closed` (expired, dismissed,
 cleared, replaced), `opened` (via desktop, web or CLI), `acknowledged`,
-`snoozed until T`, `released` (a snoozed or folded notice routed again),
+`snoozed until T`, `released` (a snoozed or folded notice dispatched again),
 `cleared`, and `seen` (displayed to an explicit consumer; previews, on-screen
 suppression and agent reads never count). `DeliveryState::fold` gives a
 delivery's state and `Usefulness` a rule's figures: shown, opened, dismissed
 within 3 s of being shown, expired.
 
-Acts go through the host policy: `acknowledge` (a held notice is routed
+Acts go through the host policy: `acknowledge` (a held notice is dispatched
 passive), `snooze(delivery, until)` (at `until` a current-state notice is
 shown again only if its condition still holds; a historical one as is).
 
@@ -325,7 +325,7 @@ question; until it is answered no `ask` rule is enabled and nothing is asked.
 - A **prompt** is a delivery of a rule with `deliver: ask` and an
   instrument. Its trigger is the rule's ordinary `fires`: `on_new` over a
   product unit for event-triggered prompts, `at` with a declared `jitter`
-  window for random-time ones. Its `interrupt` and the route function apply
+  window for random-time ones. Its `interrupt` and the decision function apply
   unchanged.
 - An **answer** is the product's own self-report record with the prompt
   delivery as its parent; the delivery gains the outcome `answered`. Answer

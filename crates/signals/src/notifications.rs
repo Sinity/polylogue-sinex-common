@@ -1,7 +1,7 @@
 //! Pure desktop notification values and checkpoint transitions. Platform I/O
 //! lives in signal-delivery; both products serialize these exact values.
-//! Routing has already decided that each notice interrupts and where it goes.
-use crate::{Decision, DeliveryOutcome, Instant, Summary};
+//! Dispatch has already decided that each notice interrupts and where it goes.
+use crate::{AttemptResult, Decision, Instant, Summary};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -165,7 +165,7 @@ pub enum DesktopEvent {
 pub struct NotificationReceipt {
     pub delivery_id: String,
     pub outlet: Outlet,
-    pub outcome: DeliveryOutcome,
+    pub outcome: AttemptResult,
     pub notification_id: Option<u32>,
     pub event: Option<DesktopEvent>,
     /// Desktop actions are operator acts, never acts by a rule's author.
@@ -181,7 +181,7 @@ impl NotificationReceipt {
                 outcomes.push(Outcome::Attempt {
                     result: self.outcome.clone(),
                 });
-                if self.outlet == Outlet::Desktop && self.outcome == DeliveryOutcome::Delivered {
+                if self.outlet == Outlet::Desktop && self.outcome == AttemptResult::Delivered {
                     outcomes.push(Outcome::Shown);
                 }
             }
@@ -216,8 +216,8 @@ impl NotificationReceipt {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct Attempt {
     pub notice: Notice,
-    pub desktop: Option<DeliveryOutcome>,
-    pub command: Option<DeliveryOutcome>,
+    pub desktop: Option<AttemptResult>,
+    pub command: Option<AttemptResult>,
     pub notification_id: Option<u32>,
     pub notification_slot: Option<String>,
     pub shown: bool,

@@ -136,7 +136,7 @@ pub struct Rule {
     pub quiet_hours: Option<QuietHours>,
     pub rate_limit: Option<RateLimit>,
     pub scope: Option<String>,
-    /// Recipients besides the operator's inbox. `scope` only routes to briefs.
+    /// Recipients besides the operator's inbox. `scope` only sends to briefs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<Recipient>,
     #[serde(default = "enabled")]
@@ -323,7 +323,7 @@ pub enum Author {
     /// A program that submitted a notice through its producer credential.
     Producer(String),
 }
-/// The three classes routing distinguishes. Shipped rules count as the
+/// The three classes dispatch distinguishes. Shipped rules count as the
 /// operator's; agents and producers share the interrupt budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

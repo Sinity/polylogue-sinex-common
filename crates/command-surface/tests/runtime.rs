@@ -119,7 +119,7 @@ fn mutation() -> Fixture {
 }
 
 #[tokio::test(start_paused = true)]
-async fn expired_read_cannot_handoff_even_before_timer_task_polls() {
+async fn expired_read_cannot_proceed_even_before_timer_task_polls() {
     let mut fixture = mutation();
     let table = fixture.table.clone();
     let request = timed("write", json!({}));
@@ -170,7 +170,7 @@ async fn owned_write_returns_actual_acknowledgement_after_deadline_and_cancellat
 }
 
 #[tokio::test]
-async fn cancellation_winning_before_handoff_forbids_the_effect() {
+async fn cancellation_winning_before_proceed_forbids_the_effect() {
     let mut fixture = mutation();
     let table = fixture.table.clone();
     let cancellation = CancellationToken::new();
