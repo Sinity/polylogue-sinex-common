@@ -74,7 +74,8 @@ run.step("plain-words", |_| {
 
 `check(root, list)` reads `list` relative to `root`, checks the files
 `git ls-files` reports there except the list itself, and returns
-`Err` with the findings. Paths named by `exclude:` lines are not read. `parse` and `scan` are public for tests.
+`Err` with the findings. Paths named by `exclude:` lines are not read.
+`parse` and `scan` are public for tests.
 
 ## Depending on this repository
 
