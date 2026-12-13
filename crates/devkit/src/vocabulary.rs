@@ -10,6 +10,10 @@
 //! not `catalog`, and `old thing` matches `old_thing` and `OldThing`. A line
 //! containing `plain-words: allow` is skipped, for names fixed by an outside
 //! format. The list file itself is never checked.
+//!
+//! A line `exclude: <path>` skips one tracked file, given relative to the
+//! checked root, for a generated file that cannot carry the marker. Each
+//! excluded path must be tracked, so an exclusion does not outlive its file.
 use std::path::Path;
 use std::process::Command;
 
@@ -29,14 +33,32 @@ pub struct Finding {
     pub replacement: String,
 }
 
-const ALLOW: &str = "plain-words: allow";
+/// A parsed list: the banned words and the files not checked.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct List {
+    pub entries: Vec<Entry>,
+    pub excluded: Vec<String>,
+}
 
-/// Parse the list. A line without `->` is an error naming its number.
-pub fn parse(list: &str) -> Result<Vec<Entry>, String> {
+const ALLOW: &str = "plain-words: allow";
+const EXCLUDE: &str = "exclude:";
+
+/// Parse the list. A line that is neither `exclude: <path>` nor contains
+/// `->` is an error naming its number.
+pub fn parse(list: &str) -> Result<List, String> {
     let mut entries = Vec::new();
+    let mut excluded = Vec::new();
     for (index, line) in list.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(path) = line.strip_prefix(EXCLUDE) {
+            let path = path.trim();
+            if path.is_empty() {
+                return Err(format!("line {}: empty excluded path", index + 1));
+            }
+            excluded.push(path.into());
             continue;
         }
         let (word, replacement) = line
@@ -51,7 +73,7 @@ pub fn parse(list: &str) -> Result<Vec<Entry>, String> {
             replacement: replacement.trim().into(),
         });
     }
-    Ok(entries)
+    Ok(List { entries, excluded })
 }
 
 /// The lowercase words of `text`, split as the module documentation says.
@@ -111,7 +133,7 @@ pub fn scan(path: &str, text: &str, entries: &[Entry]) -> Vec<Finding> {
 /// Check every file Git tracks under `root` against the list at `list`
 /// (relative to `root`). Files that are not UTF-8 text are skipped.
 pub fn check(root: &Path, list: &str) -> crate::Result {
-    let entries =
+    let List { entries, excluded } =
         parse(&std::fs::read_to_string(root.join(list)).map_err(|e| format!("{list}: {e}"))?)
             .map_err(|e| format!("{list}: {e}"))?;
     let output = Command::new("git")
@@ -122,9 +144,14 @@ pub fn check(root: &Path, list: &str) -> crate::Result {
     if !output.status.success() {
         return Err(format!("git ls-files: {}", String::from_utf8_lossy(&output.stderr)).into());
     }
+    let tracked = String::from_utf8_lossy(&output.stdout);
+    let tracked: Vec<&str> = tracked.split('\0').filter(|p| !p.is_empty()).collect();
+    if let Some(stale) = excluded.iter().find(|p| !tracked.contains(&p.as_str())) {
+        return Err(format!("{list}: excluded path {stale} is not a tracked file").into());
+    }
     let mut findings = Vec::new();
-    for path in String::from_utf8_lossy(&output.stdout).split('\0') {
-        if path.is_empty() || path == list {
+    for path in tracked {
+        if path == list || excluded.iter().any(|p| p == path) {
             continue;
         }
         if let Ok(text) = std::fs::read_to_string(root.join(path)) {
