@@ -38,7 +38,7 @@ pub fn render_bound_query(
 
 fn render_canonical(query: &Query, catalog: &Catalog) -> Result<String, Error> {
     let mut canonical = query.clone();
-    Canonical::new(catalog, Step::Order).query(&mut canonical)?;
+    canonicalize(&mut canonical, catalog)?;
     render_query(&canonical, catalog)
 }
 
@@ -55,33 +55,17 @@ fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
 /// value quoted as the text writes it (all but a bare literal inside an
 /// expression; a compared value is always quoted). Formatting
 /// prints the tree in that order, so this is the one rule both follow. An
-/// AND left with one operand is then that operand, as `(a)` reads.
+/// AND left with one operand is that operand, as `(a)` reads, before its
+/// parent orders it, so the canonical text is its own canonical text.
 pub fn canonicalize(query: &mut Query, catalog: &Catalog) -> Result<(), Error> {
-    Canonical::new(catalog, Step::Order).query(query)?;
-    Canonical::new(catalog, Step::Unwrap).query(query)
-}
-
-/// The two passes of `canonicalize`. Ordering compares operands by their
-/// text with every group still parenthesized, as the formatter prints it,
-/// so groups are unwrapped only after every operand is in place.
-#[derive(Clone, Copy, PartialEq)]
-enum Step {
-    Order,
-    Unwrap,
+    Canonical {
+        renderer: Renderer { catalog },
+    }
+    .query(query)
 }
 
 struct Canonical<'a> {
     renderer: Renderer<'a>,
-    step: Step,
-}
-
-impl<'a> Canonical<'a> {
-    fn new(catalog: &'a Catalog, step: Step) -> Self {
-        Self {
-            renderer: Renderer { catalog },
-            step,
-        }
-    }
 }
 
 impl Canonical<'_> {
@@ -288,17 +272,13 @@ impl Canonical<'_> {
                 }
                 ConditionKind::Text { .. } | ConditionKind::Reference { .. } => {}
             }
-            match self.step {
-                Step::Order => self.reorder(condition),
-                Step::Unwrap => {
-                    if let ConditionKind::And { conditions } = &mut condition.kind
-                        && conditions.len() == 1
-                    {
-                        *condition = conditions.pop().expect("one operand");
-                    }
-                    Ok(())
-                }
+            self.reorder(condition)?;
+            if let ConditionKind::And { conditions } = &mut condition.kind
+                && conditions.len() == 1
+            {
+                *condition = conditions.pop().expect("one operand");
             }
+            Ok(())
         })
     }
 

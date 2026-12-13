@@ -1,7 +1,7 @@
 //! Canonical form: formatting puts a tree in one order, so texts that
 //! differ only in the order or repetition of AND/OR operands and set values
-//! format alike, and a tree canonicalized in place is the tree its
-//! canonical text parses to.
+//! format alike, the canonical text is its own canonical text, and a tree
+//! canonicalized in place is the tree its canonical text parses to.
 use crate::support;
 use proptest::prelude::*;
 use query_language::{
@@ -25,15 +25,24 @@ fn canonical(text: &str, catalog: &Catalog) -> String {
 
 /// Expected canonical texts written from the rule in `format::canonicalize`:
 /// operands and set values sorted by their text, a repeat dropped under AND
-/// unless it bears an order relation, kept under OR, every value quoted.
+/// unless it bears an order relation, kept under OR, a group of one operand
+/// written as that operand, every value quoted.
 #[test]
 fn texts_format_to_their_written_canonical_forms() {
     let polylogue = support::polylogue();
     for (text, expected) in [
         ("tag:old origin:demo", r#"(origin:"demo" AND tag:"old")"#),
         ("NOT tag:old tag:old", r#"(NOT (tag:"old") AND tag:"old")"#),
-        (r#"title:Unknown title:"Unknown""#, r#"(title:"Unknown")"#),
-        ("kind:* kind:*", "(kind:*)"),
+        (r#"title:Unknown title:"Unknown""#, r#"title:"Unknown""#),
+        ("kind:* kind:*", "kind:*"),
+        (
+            "origin:demo (title:demo title:demo)",
+            r#"(origin:"demo" AND title:"demo")"#,
+        ),
+        (
+            "messages where role:user | join near (tool_calls where tool:b tool:a) within 2 steps",
+            r#"messages where role:"user" | join near (tool_calls where (tool:"a" AND tool:"b")) within 2 steps"#,
+        ),
         (
             "origin:(b|a|a) tag:old",
             r#"(origin:("a"|"b") AND tag:"old")"#,
@@ -79,6 +88,10 @@ fn texts_format_to_their_written_canonical_forms() {
         (
             "commands where exit_code != 0 cwd ^ /src/b cwd ^ /src/a | sort by when desc",
             r#"commands where (cwd ^ "/src/a" AND cwd ^ "/src/b" AND exit_code != "0") | sort by when desc"#,
+        ),
+        (
+            "events | join near (commands where exit_code != 0 exit_code != 1) within 5m at end",
+            r#"events | join near (commands where (exit_code != "0" AND exit_code != "1")) within "5m" at end"#,
         ),
         (
             "events where source:(b|a) | group by day(when),source | count | where count > 0",
@@ -161,13 +174,19 @@ proptest! {
         let canonical = |text: String| canonical(&format!("{unit} where {text}"), &catalog);
         let mut query = parse(&format!("{unit} where {a} {b}"), &catalog).unwrap();
         let formatted = format_query(&query, &catalog).unwrap();
-        // Canonicalizing in place gives the tree the canonical text parses
-        // to, and formats as it does. (The text itself is not always its own
-        // canonical text: a group of one operand sorts as `(a)`, and reads
-        // back as `a`.)
+        // The canonical text is its own canonical text.
         let reparsed = parse(&formatted, &catalog).unwrap();
+        prop_assert_eq!(&format_query(&reparsed, &catalog).unwrap(), &formatted);
+        // Canonicalizing in place gives the tree the canonical text parses
+        // to, and formats as it does.
+        let parsed = query.clone();
         canonicalize(&mut query, &catalog).unwrap();
         prop_assert_eq!(tree(&query), tree(&reparsed));
+        // A query's identity does not depend on canonical order.
+        let id = |query: &Query| {
+            query_language::identity::query_id(query, &catalog, &Default::default()).unwrap()
+        };
+        prop_assert_eq!(id(&query), id(&parsed));
         prop_assert_eq!(
             format_query(&query, &catalog).unwrap(),
             format_query(&reparsed, &catalog).unwrap()
