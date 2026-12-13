@@ -1,0 +1,2 @@
+# Captured CI logs keep their exact bytes, trailing spaces included.
+crates/devkit/tests/data/*.log -whitespace

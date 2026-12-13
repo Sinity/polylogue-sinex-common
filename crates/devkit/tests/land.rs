@@ -235,56 +235,80 @@ fn a_red_staging_run_marks_only_a_pull_request_staged_alone_after_its_rerun() {
     );
 }
 
-/// Runs the queue's `counterexamples` function alone, with a `gh` whose
-/// `run view --log-failed` prints `log`.
+/// Runs the queue's `counterexample_blocks` function alone on `log`.
 fn counterexamples(log: &str) -> String {
-    let dir = tempfile::tempdir().unwrap();
-    let gh = dir.path().join("gh");
-    fs::write(&gh, "#!/usr/bin/env bash\ncat \"$FAKE_LOG\"\n").unwrap();
-    Command::new("chmod").arg("+x").arg(&gh).status().unwrap();
-    let log_file = dir.path().join("log");
-    fs::write(&log_file, log).unwrap();
     let script = fs::read_to_string(SCRIPT).unwrap();
-    let start = script.find("\ncounterexamples() {").unwrap();
+    let start = script.find("\ncounterexample_blocks() {").unwrap();
     let end = start + script[start..].find("\n}\n").unwrap() + 3;
-    let path = format!(
-        "{}:{}",
-        dir.path().display(),
-        std::env::var("PATH").unwrap()
-    );
-    let output = Command::new("bash")
+    let mut child = Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "set -euo pipefail\nrun=36 owner=owner name=archives\n{}\ncounterexamples",
+            "set -euo pipefail\n{}\ncounterexample_blocks",
             &script[start..end]
         ))
-        .env("PATH", path)
-        .env("FAKE_LOG", log_file)
-        .output()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(log.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// A shortened failed-job log of a Polylogue staging run: nextest prints a
+/// proptest failure twice, its input on the lines after the match.
 #[test]
-fn a_property_counterexample_in_the_failed_logs_is_found_and_a_plain_failure_is_not() {
-    let proptest = "test\tRun\tthread 'parse' panicked at src/lib.rs:9:5:\n\
-        test\tRun\tTest failed: assertion failed: x < 10; minimal failing input: x = 10\n\
-        test\tRun\t\tsuccesses: 3\n";
+fn a_proptest_counterexample_is_quoted_whole_once_without_log_prefixes() {
+    let log = include_str!("data/proptest_failure.log");
+    let quoted = counterexamples(log);
+    assert!(
+        quoted.starts_with("minimal failing input: case = (\n    World {\n        inputs: [\n")
+    );
+    assert!(
+        quoted.ends_with("    ],\n    None,\n), events = 2\n"),
+        "{quoted}"
+    );
+    assert_eq!(quoted.matches("minimal failing input").count(), 1);
+    assert!(!quoted.contains("successes") && !quoted.contains("UNKNOWN STEP"));
+    assert_eq!(quoted.lines().count(), 18);
+}
+
+#[test]
+fn a_hypothesis_example_is_quoted_and_a_plain_failure_is_not() {
+    let line = |text: &str| format!("test\tRun\t2026-01-01T00:00:00.1000000Z {text}\n");
+    let hypothesis = [
+        "Falsifying example: test_round_trip(",
+        "    text='',",
+        ")",
+        "",
+    ]
+    .map(line)
+    .concat();
     assert_eq!(
-        counterexamples(proptest),
-        "test\tRun\tTest failed: assertion failed: x < 10; minimal failing input: x = 10\n"
+        counterexamples(&hypothesis),
+        "Falsifying example: test_round_trip(\n    text='',\n)\n"
     );
     assert_eq!(
-        counterexamples("test\tRun\tFalsifying example: test_round_trip(text='')\n"),
-        "test\tRun\tFalsifying example: test_round_trip(text='')\n"
-    );
-    assert_eq!(
-        counterexamples("test\tRun\terror: connection reset by peer\n"),
+        counterexamples(&line("error: connection reset by peer")),
         ""
     );
+}
+
+#[test]
+fn a_long_counterexample_is_cut_at_forty_lines() {
+    let mut log = String::from("j\ts\t2026-01-01T00:00:00Z     minimal failing input: v = [\n");
+    for n in 0..50 {
+        log.push_str(&format!("j\ts\t2026-01-01T00:00:00Z         {n},\n"));
+    }
+    log.push_str("j\ts\t2026-01-01T00:00:00Z     ]\n");
+    let quoted = counterexamples(&log);
+    assert_eq!(quoted.lines().count(), 41);
+    assert!(quoted.ends_with("    38,\n... 12 more lines\n"), "{quoted}");
 }

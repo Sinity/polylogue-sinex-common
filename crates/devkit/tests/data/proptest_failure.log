@@ -1,0 +1,56 @@
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3536622Z       second: session_pk='claude-code:s' call_block_pk='claude-code:s~t2#0' call_id='s~t2:code1' result_at=NULL reported_duration_ms=NULL result_message_id=NULL result_position=NULL at=2000 tool='Bash' action='shell' command='cargo test' command_norm='cargo test' path=NULL outcome='unknown' outcome_reason=NULL exit_code=NULL run_by_script=0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3537633Z      at crates/store/src/writer/tests/arrival_orders.rs:1796.
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3537948Z     minimal failing input: case = (
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3538189Z         World {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3538393Z             inputs: [
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3538598Z                 Input {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3538955Z                     name: "b",
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3539169Z                     route: Capture,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3539399Z                     session: "s",
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3539618Z                     repeats: false,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3539838Z                     parts: [
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3540041Z                         Part {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3540632Z                             turns: [],
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3540871Z                             header: Some(
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3541108Z                                 Header {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3541353Z                                     subagent: false,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3541609Z                                     title: None,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3610938Z         ],
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611013Z         None,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611098Z     ), events = 2
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611183Z     	successes: 2
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611264Z     	local rejects: 0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611354Z     	global rejects: 0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611360Z 
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611709Z     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace^[[0m
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.3611715Z 
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589221Z       second: session_pk='claude-code:s' call_block_pk='claude-code:s~t2#0' call_id='s~t2:code1' result_at=NULL reported_duration_ms=NULL result_message_id=NULL result_position=NULL at=2000 tool='Bash' action='shell' command='cargo test' command_norm='cargo test' path=NULL outcome='unknown' outcome_reason=NULL exit_code=NULL run_by_script=0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589365Z      at crates/store/src/writer/tests/arrival_orders.rs:1796.
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589460Z     minimal failing input: case = (
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589542Z         World {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589625Z             inputs: [
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589709Z                 Input {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589797Z                     name: "b",
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589881Z                     route: Capture,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4589969Z                     session: "s",
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590057Z                     repeats: false,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590189Z                     parts: [
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590283Z                         Part {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590373Z                             turns: [],
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590458Z                             header: Some(
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590547Z                                 Header {
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590645Z                                     subagent: false,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4590744Z                                     title: None,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4623744Z         ],
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4623820Z         None,
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4623893Z     ), events = 2
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4623972Z     	successes: 2
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624055Z     	local rejects: 0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624234Z     	global rejects: 0
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624241Z 
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624573Z     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace^[[0m
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624578Z 
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4624699Z ^[[31;1merror^[[0m: test run failed
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4634119Z ##[error]Process completed with exit code 100.
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4691747Z ##[group]Run actions/upload-artifact@v4
+test (3)	UNKNOWN STEP	2026-12-13T09:48:24.4691844Z with:

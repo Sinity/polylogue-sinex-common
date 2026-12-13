@@ -35,7 +35,11 @@
 # the staging commit and the run: `success` on every member when the run
 # passed, `failure` only on a pull request staged alone whose failed jobs
 # also failed when run again (the queue's one rerun is attempt 2; a first
-# attempt's failure posts nothing, so the rerun still happens). A status belongs to
+# attempt's failure posts nothing, so the rerun still happens). A head the
+# queue sent back after its first attempt, for a property-test
+# counterexample, carries no failure status; the queue's sent-back comment
+# naming that head keeps both the queue and `cargo xtask land <n>` from
+# testing it again. A status belongs to
 # one commit, so a new head starts without it. It reads the members from the
 # staging commits the queue wrote, and needs only gh and the workflow's
 # environment.
@@ -337,6 +341,8 @@ land_one() {
         [ "$state" = OPEN ] || die "the pull request is $state"
         [ "$draft" = false ] || die "the pull request is a draft"
         [[ ",$labels," != *,hold,* ]] || die "the pull request is labelled hold"
+        [ "$sent_back" != "$head" ] ||
+            die "the landing queue sent head ${head:0:10} back (see its comment); push a new head to land it"
         [ "$mergeable" != CONFLICTING ] ||
             die "the branch conflicts with $base_branch; rebase to resolve the conflict, push, and run cargo xtask land again"
         [ "$(blocking_threads)" = 0 ] || die "$threads review threads are unresolved; answer and resolve them, then run cargo xtask land again"
@@ -629,12 +635,44 @@ failed_jobs() {
         --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name] | join(", ")'
 }
 
-# The property-test counterexamples in the failed jobs' logs of attempt 1:
-# proptest's "minimal failing input" and Hypothesis's "Falsifying example"
-# lines, at most twenty.
+# The property-test counterexamples in the failed jobs' logs of attempt 1.
 counterexamples() {
-    gh run view "$run" -R "$owner/$name" --attempt 1 --log-failed 2>/dev/null |
-        grep -E 'minimal failing input|Falsifying example' | cut -c1-400 | head -n 20 || true
+    gh run view "$run" -R "$owner/$name" --attempt 1 --log-failed 2>/dev/null | counterexample_blocks
+}
+
+# Reads a failed-job log (`<job>\t<step>\t<timestamp> <line>`) and prints
+# each distinct counterexample: from proptest's "minimal failing input" or
+# Hypothesis's "Falsifying example" up to its blank line or proptest's
+# "successes:" summary, without the log prefixes, colours or test-output
+# indent, at most 40 lines each and three blocks, blocks separated by a
+# blank line.
+counterexample_blocks() {
+    awk '
+        function finish() {
+            if (block != "" && !(block in seen) && shown < 3) {
+                seen[block] = 1; shown++
+                printf "%s%s", (shown > 1 ? "\n" : ""), block
+                if (lines > 40) printf "... %d more lines\n", lines - 40
+            }
+            block = ""; lines = 0; inside = 0
+        }
+        {
+            line = $0
+            sub(/^[^\t]*\t[^\t]*\t/, "", line)
+            sub(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?/, "", line)
+            gsub(/\033\[[0-9;]*m/, "", line)
+            sub(/\r$/, "", line)
+            if (inside && (line ~ /^[ \t]*$/ || line ~ /^[ \t]*successes: /)) finish()
+            if (line ~ /minimal failing input|Falsifying example/) {
+                finish(); inside = 1
+                match(line, /^ */); indent = RLENGTH
+            }
+            if (inside) {
+                lines++
+                if (lines <= 40) block = block substr(line, 1 + (match(line, /^ */) && RLENGTH < indent ? RLENGTH : indent)) "\n"
+            }
+        }
+        END { finish() }'
 }
 
 # The tests that failed in the run, from its JUnit reports, one per line.
