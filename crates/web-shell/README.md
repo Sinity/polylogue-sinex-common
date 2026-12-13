@@ -77,13 +77,15 @@ primary buttons; an accent never carries a state.
 - **Meaning is never colour alone.** Failure, unknown, partial, inferred and
   not-applicable each have one mark and one word. Missing values in charts use
   the `--missing-pattern` hatch, never a zero-height bar.
-- **Value states** render the one value-state vocabulary of
-  [command-surface](../command-surface/README.md#answers): `complete` as the
-  number (`0` only when measured zero); `partial` as `≥ X (N unknown)`;
-  `inferred` as `≈ X`; `unknown` as `—` or `unknown (reason)`;
-  `not_recorded` as `not recorded`; `not_applicable` as `n/a`; `pending` as
-  `pending`. A failure shows `error`, and a stale view a banner. Unknown is
-  never shown as zero.
+- **Value states:** `value_cell` renders a command-surface
+  [`ValueState`](../command-surface/README.md#values-that-may-not-be-measured-and-verdicts)
+  as its text, with the state name in `data-state`: `value` as the number
+  (`0` only when measured zero); `partial` as `≥ X (N unknown)`; `inferred`
+  as `≈ X (inferred)`; `inherited` as `↳ X`; `stale` with its kept value or
+  `—` and the reason; `unknown`, `not_recorded`, `unavailable` and `error`
+  as `—` with the word and any reason; `not_applicable` as `∅ n/a`;
+  `pending` and `deferred` (with its command) as `◷`. Unknown is never shown
+  as zero.
 - **Density:** comfortable (default), compact, dense.
 - **Motion:** none except a live tick and progress, and none under
   `prefers-reduced-motion`.

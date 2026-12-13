@@ -25,7 +25,7 @@ interfaces page).
 | `interrupt` | whether a notice is shown as a desktop notification. Default `false` for every author, so whether a rule interrupts never depends on who wrote it; shipped rules declare their own |
 | `quiet_hours` | when interrupting notices wait; the global quiet hours apply when the rule names none |
 | `rate_limit` | a count per window; deliveries past it go to the next brief, marked "rate limit" |
-| `fresh_within` | how old a triggering fact may be and still interrupt; default the rule's own window (`for`, the threshold's window) or 15 minutes for rules that fire on single rows. An older fact, such as one a device held while it was offline, is delivered passively ([late facts](#the-decision-function)) |
+| `fresh_within` | how old a triggering fact may be and still interrupt; default the rule's own window (`for`, the threshold's window) or 15 minutes for rules that fire on single rows. An older fact, such as one a device held while it was offline, is delivered passively ([late facts](#the-decision-function)); decided target, not built: `Rule` does not accept it yet |
 | `scope` | optional: the repository, session or source the notices concern, for sending to a brief |
 | `to` | optional recipients besides the operator's inbox: `session:REF`, `@alias` or `role:NAME`; a session query is frozen into its sessions when the rule is written |
 | `enabled` | on or off |
@@ -191,7 +191,8 @@ that applies decides:
 
 1. Not interrupting: `passive (rule is passive)`.
 2. Folded into an open root cause: `passive (caused by delivery:X)`.
-3. Late: the triggering fact's own time is older than the rule's
+3. Late (decided target, not built; `decide` skips this step): the
+   triggering fact's own time is older than the rule's
    `fresh_within` when the rule fires (it arrived late, for example from a
    producer that held it while out of contact): `passive (late, held N)`.
    The delivery is recorded and states its lateness; a week of held facts
@@ -252,8 +253,7 @@ cleared, replaced), `opened` (via desktop, web or CLI), `acknowledged`,
 `snoozed until T`, `released` (a snoozed or folded notice dispatched again),
 `cleared`, and `seen` (displayed to an explicit consumer; previews, on-screen
 suppression and agent reads never count). `DeliveryState::fold` gives a
-delivery's state and `Usefulness` a rule's figures: shown, opened, dismissed
-within 3 s of being shown, expired.
+delivery's state.
 
 Acts go through the host policy: `acknowledge` (a held notice is dispatched
 passive), `snooze(delivery, until)` (at `until` a current-state notice is

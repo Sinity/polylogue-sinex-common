@@ -333,14 +333,11 @@ lines. Text surfaces print what completed and then the failure.
 | `collapsed` | references rendered as one line because the caller already holds them |
 | `used_tokens` | the size of the rendered answer |
 
-**Values.** A number carries `{value, unit, kind, state, unknown_count,
-denominator, query}`. Its `state` is one vocabulary for both products and the
-web: `complete`, `partial` (some inputs unknown, counted in
-`unknown_count`), `inferred`, `unknown(reason)`, `not_recorded`,
-`not_applicable` or `pending`; only the first three hold a value, so
-unknown is never zero. The `denominator` is the population the number is out
-of (a count, its unit and the query that lists it); a ratio over a zero
-denominator is unknown.
+**Values.** A number (`Number`) carries `{state, value, unit, kind,
+denominator, query}`: a [`ValueState`](#values-that-may-not-be-measured-and-verdicts) flattened into it, with the unit, the
+product's kind of the number, the population it is out of (a count, its unit
+and the query that lists it) and the query that reproduces it. A ratio over a
+zero denominator is unknown.
 [web-shell](../web-shell/README.md#visual-language) renders each state.
 
 Every surface that shows an answer as text takes one rendering path,
@@ -524,25 +521,20 @@ one framing:
   silent restart;
 - events are sent after the commit they describe.
 
-## Status measurements and verdicts
+## Values that may not be measured, and verdicts
 
-Each product's `status` is a list of measurements and one verdict, in one
-format:
+A figure that may not be plainly measured is a `ValueState<T>`, one
+vocabulary for both products and the web shell, tagged by `state`: `value`,
+`unknown` (with an optional reason such as `timed out`), `not_recorded`,
+`unavailable` (with the reason), `not_applicable`, `partial` (a lower bound
+and how many covered things had no value), `inferred`, `pending`, `deferred`
+(left out of this request's budget, with the command that computes it
+without a deadline), `error`, `stale` (with an optional kept value and the
+reason) and `inherited`. Only a state that holds a value has one: unknown is
+never shown as zero or as healthy.
 
-- a **measurement** is `{name, value, state, reason, age}`;
-- its **state** is one of `measured`, `none_found` (measured, and there are
-  none), `not_measured` (with the reason, such as `timed out`), `unavailable`
-  (the thing measured cannot be reached), or `gap` (a known interval with
-  missing data); each product uses the states that apply to it;
-- the **verdict** is `healthy`, `degraded` or `unknown`, with the first reason
-  when not healthy.
-
-Every measurement has its own deadline; one that misses it is
-`not_measured: timed out` and the rest still answer within the class. A
-measurement is reused only while its key (file times, counters, positions) is
-unchanged, and is then shown with its age; time alone never makes an old
-value reusable. A ratio with a zero denominator is `not_measured`.
-Unmeasured is never shown as zero or as healthy.
+A status operation's **verdict** is a `Verdict`: `healthy`, `degraded` or
+`unknown`, with the reason when not healthy.
 
 ## What a product supplies
 
@@ -639,8 +631,7 @@ apply to HTTP query pairs.
 `Deadline::None` is JSON null. Dispatch owns each read future and drops
 it on timeout, cancellation or socket disconnect. `RequestContext::progress`
 records the stage, the measured scan count and an optional narrower request
-for the timeout answer, and checks cancellation; `progress_unknown` reports
-a stage without inventing a count. Blocking work checks its token within
+for the timeout answer, and checks cancellation. Blocking work checks its token within
 100 ms and stays owned by its request. Opening a stream and receiving all its
 events use the same absolute read deadline and cancellation token. A
 `Receiver<Result<Event, Failure>>` carries late typed failures directly;
@@ -702,11 +693,6 @@ commit counter, written `generation:counter`; counters compare only within a
 generation. Events, a read's positions and seen marks all use it. `EventLog`
 accepts committed product events; a missing or obsolete resume position, or
 one from another generation, produces one reload event.
-
-A measurement with an unmeasured state must have a reason and no value.
-`MeasurementCache` reuses values only for an unchanged caller-supplied key,
-and `measure` gives each independent measurement its own timeout;
-`Status::new` derives the verdict.
 
 The tests send a typed sample table's requests through CLI parsing, a Unix
 socket pair, HTTP and MCP; check retries against an independent
