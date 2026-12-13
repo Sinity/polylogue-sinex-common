@@ -25,9 +25,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Serialized as `{"kind": "information"}`, `{"kind": "random", "seed": 7}`
-/// or `{"kind": "uncompared_first"}`.
+/// or `{"kind": "uncompared-first"}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SelectionRule {
     Information,
     Random { seed: u64 },
@@ -36,9 +36,9 @@ pub enum SelectionRule {
 
 /// Serialized as `{"kind": "uncompared"}`, `{"kind": "information",
 /// "reduction": 0.25}`, `{"kind": "random"}`, `{"kind": "anchor"}` or
-/// `{"kind": "nearest_score", "anchor": "a"}`.
+/// `{"kind": "nearest-score", "anchor": "a"}`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ChoiceReason {
     /// No judgment in the judge set names this item yet.
     Uncompared,

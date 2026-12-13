@@ -4,7 +4,7 @@ use ranking::{Choice, ChoiceReason, SelectionRule};
 use serde_json::{json, to_value};
 
 #[test]
-fn rules_and_reasons_serialize_as_tagged_snake_case_objects() {
+fn rules_and_reasons_serialize_as_objects_tagged_with_the_request_spelling() {
     for (rule, expected) in [
         (SelectionRule::Information, json!({"kind": "information"})),
         (
@@ -13,7 +13,7 @@ fn rules_and_reasons_serialize_as_tagged_snake_case_objects() {
         ),
         (
             SelectionRule::UncomparedFirst,
-            json!({"kind": "uncompared_first"}),
+            json!({"kind": "uncompared-first"}),
         ),
     ] {
         assert_eq!(to_value(rule).unwrap(), expected);
@@ -28,7 +28,7 @@ fn rules_and_reasons_serialize_as_tagged_snake_case_objects() {
         (ChoiceReason::Anchor, json!({"kind": "anchor"})),
         (
             ChoiceReason::NearestScore { anchor: "a".into() },
-            json!({"kind": "nearest_score", "anchor": "a"}),
+            json!({"kind": "nearest-score", "anchor": "a"}),
         ),
     ] {
         assert_eq!(to_value(reason).unwrap(), expected);

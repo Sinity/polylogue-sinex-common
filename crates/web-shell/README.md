@@ -79,7 +79,8 @@ primary buttons; an accent never carries a state.
   the `--missing-pattern` hatch, never a zero-height bar.
 - **Value states:** `value_cell` renders a command-surface
   [`ValueState`](../command-surface/README.md#values-that-may-not-be-measured-and-verdicts)
-  as its text, with the state name in `data-state`: `value` as the number
+  as its text, with the state name hyphenated in `data-state`
+  (`not-recorded`): `value` as the number
   (`0` only when measured zero); `partial` as `≥ X (N unknown)`; `inferred`
   as `≈ X (inferred)`; `inherited` as `↳ X`; `stale` with its kept value or
   `—` and the reason; `unknown`, `not_recorded`, `unavailable` and `error`
