@@ -51,10 +51,16 @@ fn row(id: &str, start: i64, observed: i64, end: Option<i64>) -> Row {
         },
         reference: format!("record:{id}"),
         observed,
-        start,
+        start: Some(start),
         end,
         origin: Origin::Source,
         evidence: serde_json::json!({"seen":observed}),
+    }
+}
+fn unknown_row(id: &str, observed: i64, end: Option<i64>) -> Row {
+    Row {
+        start: None,
+        ..row(id, observed, observed, end)
     }
 }
 fn evaluation(rule: &ActiveRule, at: i64, rows: Vec<Row>) -> Evaluation {
@@ -162,6 +168,89 @@ fn observed_future_effective_time_is_a_valid_wakeup_only_observed_rows_wake() {
     assert_eq!(e.next_due(), Some(at(12)));
     assert_eq!(advance(&mut e, at(12))[0].at, at(12));
 }
+#[test]
+fn signal_row_timing_survives_checkpoint_with_unknown_and_numeric_starts() {
+    let mut r = rule();
+    r.rule.duration = Duration(2 * HOUR);
+    let mut e = evaluator(r.clone(), vec![], at(9));
+    let unknown = unknown_row("unknown", at(10), Some(at(13)));
+    let legacy = serde_json::json!({
+        "occurrence": {"id": "legacy", "period": "1"},
+        "reference": "record:legacy",
+        "observed": at(10),
+        "start": at(14),
+        "end": null,
+        "origin": "source",
+        "evidence": {"seen": at(10)}
+    });
+    e.observe(evaluation(
+        &r,
+        at(10),
+        vec![
+            unknown.clone(),
+            row("legacy", at(14), at(10), None),
+            unknown_row("ends-at-deadline", at(10), Some(at(12))),
+        ],
+    ))
+    .unwrap();
+    let mut checkpoint = serde_json::to_value(&e).unwrap();
+    let rows = checkpoint["evaluator"]["inputs"][0]["rows"]
+        .as_array_mut()
+        .unwrap();
+    assert_eq!(rows[0].get("start"), Some(&serde_json::Value::Null));
+    rows[0].as_object_mut().unwrap().remove("start");
+    assert_eq!(rows[1], legacy);
+    let mut e: TestEvaluator = serde_json::from_value(checkpoint).unwrap();
+
+    assert_eq!(e.next_due(), Some(at(10)));
+    assert!(advance(&mut e, at(11)).is_empty());
+    assert_eq!(e.next_due(), Some(at(12)));
+    let mut e = roundtrip(&e);
+    let got = advance(&mut e, at(12));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].fired.matched, at(10));
+    assert_eq!(got[0].fired.basis, vec![unknown]);
+    assert_eq!(got[0].at, at(12));
+
+    assert!(advance(&mut e, at(13)).is_empty());
+    assert_eq!(e.next_due(), Some(at(14)));
+    assert!(advance(&mut e, at(15)).is_empty());
+    assert_eq!(e.next_due(), Some(at(16)));
+    let got = advance(&mut e, at(16));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].at, at(16));
+    assert_eq!(got[0].fired.matched, at(14));
+    assert_eq!(
+        got[0].fired.basis,
+        vec![row("legacy", at(14), at(10), None)]
+    );
+    assert_eq!(got[0].id(), got[0].fired.trigger.delivery_id());
+}
+
+#[test]
+fn signal_row_timing_baselines_use_observation_and_respect_future_start() {
+    let mut r = rule();
+    let old = unknown_row("previously-observed", at(9), None);
+    let future = row("known-future", at(13), at(9), None);
+    let fresh = unknown_row("first-seen-at-adoption", at(10), None);
+    let mut e = evaluator(r.clone(), vec![old, future.clone(), fresh.clone()], at(10));
+    let got = advance(&mut e, at(10));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].fired.basis, vec![fresh]);
+
+    r.version.revision = 2;
+    e.replace_rule(r.clone(), at(11), &CalendarUtc).unwrap();
+    assert!(e.observe(evaluation(&r, minute(10, 59), vec![])).is_err());
+    let baseline = unknown_row("revised-baseline", at(12), None);
+    e.observe(evaluation(&r, at(12), vec![baseline, future.clone()]))
+        .unwrap();
+    assert!(advance(&mut e, at(12)).is_empty());
+    let got = advance(&mut e, at(13));
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].fired.trigger.rule, r.version);
+    assert_eq!(got[0].fired.basis, vec![future]);
+}
+
 #[test]
 fn relative_result_key_counterexample_and_implicit_expiry() {
     let db = rusqlite::Connection::open_in_memory().unwrap();

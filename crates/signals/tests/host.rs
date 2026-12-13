@@ -51,7 +51,7 @@ fn row(id: &str, start: i64, end: Option<i64>) -> Row {
         },
         reference: format!("record:{id}"),
         observed: start,
-        start,
+        start: Some(start),
         end,
         origin: Origin::Source,
         evidence: serde_json::json!({}),
@@ -431,6 +431,8 @@ fn sig_external_notice_budgeted_and_cleared_by_key() {
         last.deliveries[0].fired.author,
         Author::Producer("pueue".into())
     );
+    assert_eq!(last.deliveries[0].fired.basis[0].observed, at(10, 4));
+    assert_eq!(last.deliveries[0].fired.basis[0].start, None);
     assert_eq!(
         last.summaries[0].kind,
         SummaryKind::Budget { held_passive: 3 }
@@ -494,7 +496,10 @@ fn forwarded_current(fired_at: i64) -> Fired {
         &mut source,
         &forwarded,
         fired_at,
-        vec![row("a", fired_at, None)],
+        vec![Row {
+            start: None,
+            ..row("a", fired_at, None)
+        }],
     );
     let reports = source.reports(fired_at, &Utc).unwrap();
     let fired = reports
@@ -527,10 +532,15 @@ fn sig_forwarded_progress_at_firing_releases_at_later_handoff() {
             incomplete: Default::default(),
         }]);
         host.absorb([Report::Fired(Box::new(fired.clone()))]);
+        let mut host: HostPolicy =
+            serde_json::from_slice(&serde_json::to_vec(&host).unwrap()).unwrap();
         let shown = host.advance(fired_at + delta, &Utc).deliveries;
         assert_eq!(shown.len(), 1, "delta {delta}");
         assert_eq!(shown[0].id(), fired.id);
         assert_eq!(shown[0].at, fired_at + delta);
+        assert_eq!(shown[0].fired.basis, fired.basis);
+        assert_eq!(shown[0].fired.basis[0].start, None);
+        assert_eq!(shown[0].fired.basis[0].observed, fired_at);
         assert_eq!(host.pending_count(), 0);
     }
 }

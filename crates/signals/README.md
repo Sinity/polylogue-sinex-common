@@ -71,21 +71,24 @@ each product runs against its own catalog and occurrence keys.
 - **No self-amplification.** A rule's input never includes deliveries made by
   signal rules, or text a product injected into an agent session, so a recap
   of a notice cannot fire a notice.
-- **Baseline.** Rows observed before a rule starts form its baseline and never
-  fire. A new revision cancels the rule's pending work and takes the current
-  matches as a new baseline without replaying them. `replace_rule` takes the
-  owner's captured observation instant explicitly. Fresh adoption must not
-  precede the evaluator checkpoint; a scheduled revision starts at that instant,
-  even if the checkpoint has not advanced during idle time. Adoption does not advance
-  or fire the old revision. Identical active-revision retries preserve the
+- **Baseline.** Rows observed before a rule starts that were already eligible
+  form its baseline and never fire. A new revision cancels the rule's pending
+  work and takes the current matches as a new baseline without replaying them.
+  `replace_rule` takes the owner's captured observation instant explicitly.
+  Fresh adoption must not precede the evaluator checkpoint. A scheduled
+  revision starts at that instant, even if the checkpoint has not advanced
+  during idle time. Adoption does not advance or fire the old revision.
+  Identical active-revision retries preserve the
   original baseline and held occurrences, including a retry whose frozen
   observation now precedes the checkpoint; a changed body requires a newer
   revision. Observations for a revision cannot precede its adoption. Withdrawing
   a rule cancels its pending work.
-- **Causality.** Only observed rows count. A row's future effective time (an
-  end, a `for` deadline) becomes a wakeup only once the row has been
-  observed. A `for` duration starts no earlier than the row's observation, so
-  a closed period observed late never becomes a present-state reminder.
+- **Causality.** Only observed rows count. A row becomes eligible at the later
+  of its observation and a known effective start. When the start is unknown,
+  observation supplies eligibility for scheduling, baselines and matching.
+  An explicit future start or end contributes a wakeup only after the evaluator
+  sees the row. A `for` duration begins at eligibility, and an end at or before
+  the deadline prevents a present-state reminder.
 - **Current and historical.** A current-state rule (any rule with `for`, and
   any rule over live state) rechecks at handoff that the row still matches; a
   reminder whose condition stopped being true before handoff is cancelled. A
@@ -358,9 +361,11 @@ language's `DaySetting` by `DayCalendar`.
 A product queues a complete `Evaluation` for each watched query, with all
 pages joined in query order. Its `at` is the observation checkpoint, and each
 `Row` names the logical `Occurrence` and period, its original observation,
-its effective start and optional end, a reference, and evidence. Delivered
-signals and injected context are marked by `Origin` and excluded before any
-mode evaluates. A newly installed query is incomplete until its first
+its optional effective start and end, a reference, and evidence. Unknown
+starts are `null` in checkpoints and firing evidence. Existing numeric
+starts still read and serialize as numbers. Delivered signals and injected
+context are marked by `Origin` and excluded before any mode evaluates. A
+newly installed query is incomplete until its first
 complete evaluation. The deterministic delivery ID hashes the product, rule
 ID and revision, occurrence and period.
 

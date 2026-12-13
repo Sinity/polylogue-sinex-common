@@ -41,7 +41,8 @@ pub struct Row {
     pub occurrence: Occurrence,
     pub reference: String,
     pub observed: Instant,
-    pub start: Instant,
+    /// The effective start supplied by the source, if known.
+    pub start: Option<Instant>,
     pub end: Option<Instant>,
     #[serde(default)]
     pub origin: Origin,
@@ -50,8 +51,13 @@ pub struct Row {
     pub evidence: serde_json::Value,
 }
 impl Row {
-    pub(crate) fn current_at(&self, at: Instant) -> bool {
-        self.start <= at && self.end.is_none_or(|end| at < end)
+    /// Observation limits eligibility even when an earlier start is known.
+    fn eligible_since(&self) -> Instant {
+        self.start.unwrap_or(self.observed).max(self.observed)
+    }
+
+    fn matches_at(&self, at: Instant, current: bool) -> bool {
+        self.eligible_since() <= at && (!current || self.end.is_none_or(|end| at < end))
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -242,7 +248,7 @@ fn current_match(
     (!matches!(active.rule.fires, Fires::OnThreshold { .. }) || threshold == Some(true))
         && basis.iter().all(|basis| {
             rows.get(&occurrence_id(&basis.occurrence))
-                .is_some_and(|row| row.current_at(at))
+                .is_some_and(|row| row.matches_at(at, true))
         })
 }
 fn change_basis(before: &Snapshot, after: &Snapshot) -> Vec<Row> {
@@ -652,7 +658,7 @@ impl Evaluator {
         }
         for state in self.rules.values() {
             for row in state.rows.values() {
-                consider(row.start);
+                consider(row.eligible_since());
                 if let Some(end) = row.end {
                     consider(end);
                 }
@@ -696,7 +702,7 @@ impl Evaluator {
             state.order = rows.iter().map(|r| r.occurrence.clone()).collect();
             let order = rows
                 .iter()
-                .filter(|row| !state.active.current() || row.current_at(at))
+                .filter(|row| !state.active.current() || row.matches_at(at, true))
                 .map(|r| r.occurrence.clone())
                 .collect();
             state.rows = rows
@@ -710,7 +716,7 @@ impl Evaluator {
                 rows: state
                     .rows
                     .values()
-                    .filter(|row| !state.active.current() || row.current_at(at))
+                    .filter(|row| !state.active.current() || row.matches_at(at, true))
                     .cloned()
                     .collect(),
             };
@@ -757,12 +763,10 @@ impl Evaluator {
                 _ => {}
             }
             for row in state.rows.values() {
-                let revision_baseline = state.revision_baseline
-                    && row.start <= at
-                    && (!state.active.current() || row.current_at(at));
+                let revision_baseline =
+                    state.revision_baseline && row.matches_at(at, state.active.current());
                 let initial_baseline = row.observed < state.started
-                    && row.start <= state.started
-                    && (!state.active.current() || row.current_at(state.started));
+                    && row.matches_at(state.started, state.active.current());
                 if revision_baseline || initial_baseline {
                     self.consumed.insert(Trigger {
                         rule: state.active.version.clone(),
@@ -820,7 +824,7 @@ impl Evaluator {
                         state
                             .rows
                             .get(&occurrence_id(occurrence))
-                            .is_some_and(|row| row.current_at(at))
+                            .is_some_and(|row| row.matches_at(at, true))
                     })
                     .cloned()
                     .collect();
@@ -835,7 +839,7 @@ impl Evaluator {
                         rows: state
                             .rows
                             .values()
-                            .filter(|row| row.current_at(at))
+                            .filter(|row| row.matches_at(at, true))
                             .cloned()
                             .collect(),
                     });
@@ -886,17 +890,11 @@ impl Evaluator {
                         };
                         if !active.rule.enabled
                             || self.consumed.contains(&trigger)
-                            || row.start > at
+                            || !row.matches_at(at, active.current())
                         {
                             continue;
                         }
-                        if active.current() && !row.current_at(at) {
-                            continue;
-                        }
-                        let due = row
-                            .start
-                            .max(row.observed)
-                            .saturating_add(active.rule.duration.0);
+                        let due = row.eligible_since().saturating_add(active.rule.duration.0);
                         self.pending
                             .entry(trigger.delivery_id())
                             .or_insert_with(|| Pending {

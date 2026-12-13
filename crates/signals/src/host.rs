@@ -880,7 +880,7 @@ impl HostPolicy {
             occurrence: trigger.occurrence.clone(),
             reference: notice.reference.clone().unwrap_or_default(),
             observed: at,
-            start: at,
+            start: None,
             end: None,
             origin: Origin::Source,
             evidence: serde_json::json!({"title": notice.title, "body": notice.body}),

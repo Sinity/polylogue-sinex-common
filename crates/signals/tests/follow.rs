@@ -46,7 +46,7 @@ fn row(id: &str, start: i64, end: Option<i64>) -> Row {
         },
         reference: format!("record:{id}"),
         observed: start,
-        start,
+        start: Some(start),
         end,
         origin: Origin::Source,
         evidence: serde_json::json!({}),
@@ -60,6 +60,44 @@ fn evaluation(rule: &ActiveRule, time: i64, rows: Vec<Row>) -> Evaluation {
         rows,
         value: None,
     }
+}
+
+#[test]
+fn signal_row_timing_follow_and_wait_keep_unknown_start_in_first_match() {
+    let mut watched = rule("already matching");
+    watched.live = true;
+    let opened = at(10, 0);
+    let sampled = at(10, 1);
+    let ready = Row {
+        start: None,
+        ..row("ready", at(9, 0), Some(at(10, 5)))
+    };
+    let mut follow = Follow::new(watched.clone(), opened, &Utc).unwrap();
+    let mut wait = Wait::new(
+        watched.clone(),
+        WaitUntil::Rows,
+        opened,
+        Duration(HOUR),
+        &Utc,
+    )
+    .unwrap();
+    let input = evaluation(&watched, sampled, vec![ready.clone()]);
+    follow.observe(input.clone()).unwrap();
+    wait.observe(input).unwrap();
+    assert_eq!(follow.next_due(), Some(sampled));
+    assert!(follow.advance(opened, &Utc).unwrap().is_empty());
+    assert_eq!(wait.advance(opened, &Utc).unwrap(), None);
+
+    let got = follow.advance(sampled, &Utc).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].at, sampled);
+    assert_eq!(got[0].basis, vec![ready]);
+    assert_eq!(
+        wait.advance(sampled, &Utc).unwrap(),
+        Some(WaitEnd::Fired {
+            fired: Box::new(got[0].clone()),
+        })
+    );
 }
 
 #[test]

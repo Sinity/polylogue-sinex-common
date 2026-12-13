@@ -53,7 +53,7 @@ fn observe(e: &mut Evaluator, r: &ActiveRule, at: i64, ids: &[&str]) {
                 },
                 reference: format!("record:{id}"),
                 observed: at,
-                start: at,
+                start: Some(at),
                 end: None,
                 origin: Origin::Source,
                 evidence: serde_json::json!({"observed":at}),
