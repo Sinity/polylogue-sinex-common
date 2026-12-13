@@ -1,6 +1,9 @@
-//! A tree canonicalized in place is the tree its canonical text parses to,
-//! and formatting is unchanged by canonicalizing first.
+//! Canonical form: formatting puts a tree in one order, so texts that
+//! differ only in the order or repetition of AND/OR operands and set values
+//! format alike, and a tree canonicalized in place is the tree its
+//! canonical text parses to.
 use crate::support;
+use proptest::prelude::*;
 use query_language::{
     ast::Query, catalog::Catalog, format::canonicalize, format::format_query, parse::parse,
 };
@@ -16,126 +19,119 @@ fn a_bound_query_displays_in_canonical_order() {
     );
 }
 
-/// Conditions with repeats, reorderings, negations, nested groups and
-/// sets out of order, combined from each product's atoms.
-fn combined(atoms: &[&str], whole: &[&str]) -> Vec<String> {
-    let mut out = Vec::new();
-    for a in atoms {
-        for b in atoms {
-            out.push(format!("{a} {b}"));
-            out.push(format!("{a} OR {b}"));
-            out.push(format!("NOT {a} {b}"));
-            out.push(format!("({b} OR {a}) {a}"));
-            out.push(format!("{b} ({a} {b} OR NOT ({a} OR {a}))"));
-        }
-    }
-    out.extend(whole.iter().map(|text| (*text).to_owned()));
-    out
+fn canonical(text: &str, catalog: &Catalog) -> String {
+    format_query(&parse(text, catalog).unwrap(), catalog).unwrap()
 }
 
-fn polylogue_corpus() -> Vec<String> {
-    let atoms = [
-        "origin:demo",
-        "tag:old",
-        "title:demo",
-        "title:Unknown",
-        "title:\"Unknown\"",
-        "kind:*",
-        "origin:(b|a|a)",
-        "cost >= 2.90usd",
-        "exists tool_calls(outcome:error)",
-        "count(tool_calls where outcome:error) >= 3",
-        "after(tool_calls where outcome:ok) within 2 steps",
-        "refactor*",
-    ];
-    combined(
-        &atoms,
-        &[
+/// Expected canonical texts written from the rule in `format::canonicalize`:
+/// operands and set values sorted by their text, a repeat dropped under AND
+/// unless it bears an order relation, kept under OR, every value quoted.
+#[test]
+fn texts_format_to_their_written_canonical_forms() {
+    let polylogue = support::polylogue();
+    for (text, expected) in [
+        ("tag:old origin:demo", r#"(origin:"demo" AND tag:"old")"#),
+        ("NOT tag:old tag:old", r#"(NOT (tag:"old") AND tag:"old")"#),
+        (r#"title:Unknown title:"Unknown""#, r#"(title:"Unknown")"#),
+        ("kind:* kind:*", "(kind:*)"),
+        (
+            "origin:(b|a|a) tag:old",
+            r#"(origin:("a"|"b") AND tag:"old")"#,
+        ),
+        (
+            "cost >= 2.90usd OR cost >= 2.90usd",
+            r#"(cost >= "2.90usd" OR cost >= "2.90usd")"#,
+        ),
+        ("refactor* origin:demo", r#"(origin:"demo" AND refactor*)"#),
+        (
             "tool_calls where outcome:(error|ok|error) | where tool:(Edit|Bash)",
+            r#"tool_calls where outcome:("error"|"ok") | where tool:("Bash"|"Edit")"#,
+        ),
+        (
             "sessions | union (title:b origin:a) | except (origin:c OR origin:b)",
-            "messages where role:user | join near (tool_calls where tool:b tool:a) within 2 steps",
+            r#"sessions | union ((origin:"a" AND title:"b")) | except ((origin:"b" OR origin:"c"))"#,
+        ),
+        (
             "id in (messages where role:(user|assistant) role:user | group by session)",
+            r#"id in (messages where (role:"user" AND role:("assistant"|"user")) | group by session)"#,
+        ),
+        (
             "seq(tool:Edit tool:Bash -> [next] outcome:error) | matches",
+            r#"seq((tool:"Bash" AND tool:"Edit") -> [next] outcome:"error") | matches"#,
+        ),
+        (
             "origin:demo with messages(id,role)[role:assistant origin:x,last:2]",
-        ],
-    )
-}
-
-fn sinex_corpus() -> Vec<String> {
-    let atoms = [
-        "exit_code != 0",
-        "cwd ^ /src/demo",
-        "event_type:(command.imported|command.executed|command.imported)",
-        "NOT material:known",
-        "hour(when) >= 1",
-        "before(commands) within 1m",
-        "during(intervals)",
-    ];
-    combined(
-        &atoms,
-        &[
-            "commands where exit_code != 0 cwd ^ /src/b cwd ^ /src/a | sort by when desc",
-            "events | join near (commands where exit_code != 0 exit_code != 1) within 5m at end",
-            "events where source:(b|a) | group by day(when),source | count | where count > 0",
-        ],
-    )
-}
-
-/// Each product's catalog with its corpus, parsed.
-fn texts() -> Vec<(Catalog, String, Query)> {
-    let mut out = Vec::new();
-    for (catalog, corpus) in [
-        (support::polylogue(), polylogue_corpus()),
-        (support::sinex(), sinex_corpus()),
+            r#"origin:"demo" with messages(id, role)[(origin:"x" AND role:"assistant"), last:2]"#,
+        ),
     ] {
-        for text in corpus {
-            if let Ok(query) = parse(&text, &catalog) {
-                out.push((catalog.clone(), text, query));
-            }
-        }
+        assert_eq!(canonical(text, &polylogue), expected, "{text}");
     }
-    out
-}
-
-/// Formatting each tree of the corpus gives the text the formatter gave
-/// before it printed canonicalized trees (`data/canonical_format.json`).
-#[test]
-fn formatting_is_unchanged_by_canonicalizing_first() {
-    let expected: Vec<(String, String)> =
-        serde_json::from_str(include_str!("data/canonical_format.json")).unwrap();
-    let got: Vec<(String, String)> = texts()
-        .into_iter()
-        .map(|(catalog, text, query)| (text, format_query(&query, &catalog).unwrap()))
-        .collect();
-    assert_eq!(got.len(), expected.len());
-    for (got, expected) in got.iter().zip(&expected) {
-        assert_eq!(got, expected);
-    }
-    // A canonical tree formats as the tree of its recorded text does. That
-    // is the recorded text itself except where an AND kept one operand:
-    // `(a)` reads as `a`, which formats without the parentheses.
-    for ((catalog, text, mut query), (_, recorded)) in texts().into_iter().zip(&expected) {
-        let reparsed = parse(recorded, &catalog).unwrap();
-        canonicalize(&mut query, &catalog).unwrap();
-        assert_eq!(
-            format_query(&query, &catalog).unwrap(),
-            format_query(&reparsed, &catalog).unwrap(),
-            "{text}"
-        );
+    let sinex = support::sinex();
+    for (text, expected) in [
+        (
+            "NOT material:known event_type:(command.imported|command.executed|command.imported)",
+            r#"(NOT (material:known) AND event_type:("command.executed"|"command.imported"))"#,
+        ),
+        (
+            "before(commands) within 1m before(commands) within 1m",
+            r#"(before(commands) within "1m" AND before(commands) within "1m")"#,
+        ),
+        (
+            "commands where exit_code != 0 cwd ^ /src/b cwd ^ /src/a | sort by when desc",
+            r#"commands where (cwd ^ "/src/a" AND cwd ^ "/src/b" AND exit_code != "0") | sort by when desc"#,
+        ),
+        (
+            "events where source:(b|a) | group by day(when),source | count | where count > 0",
+            r#"events where source:("a"|"b") | group by day(when), source | agg count | where count > "0""#,
+        ),
+    ] {
+        assert_eq!(canonical(text, &sinex), expected, "{text}");
     }
 }
 
-/// Canonicalizing a tree gives the tree its recorded canonical text parses
-/// to.
-#[test]
-fn a_canonical_tree_is_its_canonical_text_parsed() {
-    let expected: Vec<(String, String)> =
-        serde_json::from_str(include_str!("data/canonical_format.json")).unwrap();
-    for ((catalog, text, mut query), (_, canonical)) in texts().into_iter().zip(&expected) {
-        let reparsed = parse(canonical, &catalog).unwrap();
-        canonicalize(&mut query, &catalog).unwrap();
-        assert_eq!(tree(&query), tree(&reparsed), "{text}");
-    }
+const POLYLOGUE_ATOMS: &[&str] = &[
+    "origin:demo",
+    "tag:old",
+    "title:demo",
+    "title:Unknown",
+    "title:\"Unknown\"",
+    "kind:*",
+    "origin:(b|a|a)",
+    "cost >= 2.90usd",
+    "exists tool_calls(outcome:error)",
+    "count(tool_calls where outcome:error) >= 3",
+    "after(tool_calls where outcome:ok) within 1h",
+];
+
+const SINEX_ATOMS: &[&str] = &[
+    "exit_code != 0",
+    "cwd ^ /src/demo",
+    "event_type:(command.imported|command.executed|command.imported)",
+    "NOT material:known",
+    "hour(when) >= 1",
+    "before(commands) within 1m",
+    "during(intervals)",
+];
+
+/// Condition texts over `atoms`: atoms joined by AND and OR, negated and
+/// grouped, nested a few levels.
+fn condition(atoms: &'static [&'static str]) -> impl Strategy<Value = String> {
+    let leaf = proptest::sample::select(atoms).prop_map(str::to_owned);
+    leaf.prop_recursive(3, 12, 3, |inner| {
+        prop_oneof![
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("{a} {b}")),
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("({a} OR {b})")),
+            inner.clone().prop_map(|a| format!("NOT ({a})")),
+            inner.prop_map(|a| format!("({a})")),
+        ]
+    })
+}
+
+fn product() -> impl Strategy<Value = (bool, String, String)> {
+    prop_oneof![
+        (condition(POLYLOGUE_ATOMS), condition(POLYLOGUE_ATOMS)).prop_map(|(a, b)| (true, a, b)),
+        (condition(SINEX_ATOMS), condition(SINEX_ATOMS)).prop_map(|(a, b)| (false, a, b)),
+    ]
 }
 
 /// The tree without where each node was written.
@@ -155,20 +151,29 @@ fn tree(query: &Query) -> serde_json::Value {
     value
 }
 
-/// Writes `data/canonical_format.json` from the formatter as it stands.
-#[test]
-#[ignore]
-fn record_the_canonical_formats() {
-    let rows: Vec<(String, String)> = texts()
-        .into_iter()
-        .map(|(catalog, text, query)| (text, format_query(&query, &catalog).unwrap()))
-        .collect();
-    std::fs::write(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/data/canonical_format.json"
-        ),
-        serde_json::to_string_pretty(&rows).unwrap(),
-    )
-    .unwrap();
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn canonical_form_is_one_text_per_meaning((polylogue, a, b) in product()) {
+        let catalog = if polylogue { support::polylogue() } else { support::sinex() };
+        let unit = if polylogue { "sessions" } else { "commands" };
+        let canonical = |text: String| canonical(&format!("{unit} where {text}"), &catalog);
+        let mut query = parse(&format!("{unit} where {a} {b}"), &catalog).unwrap();
+        let formatted = format_query(&query, &catalog).unwrap();
+        // Canonicalizing in place gives the tree the canonical text parses
+        // to, and formats as it does. (The text itself is not always its own
+        // canonical text: a group of one operand sorts as `(a)`, and reads
+        // back as `a`.)
+        let reparsed = parse(&formatted, &catalog).unwrap();
+        canonicalize(&mut query, &catalog).unwrap();
+        prop_assert_eq!(tree(&query), tree(&reparsed));
+        prop_assert_eq!(
+            format_query(&query, &catalog).unwrap(),
+            format_query(&reparsed, &catalog).unwrap()
+        );
+        // Operand order does not matter under AND or OR.
+        prop_assert_eq!(canonical(format!("{b} {a}")), formatted);
+        prop_assert_eq!(canonical(format!("({b} OR {a})")), canonical(format!("({a} OR {b})")));
+    }
 }
