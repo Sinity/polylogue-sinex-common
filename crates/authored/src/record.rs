@@ -115,7 +115,7 @@ fn check_id(id: &str) -> Result<(), IdentityError> {
 /// `author` and `via` are computed by the product from how the request
 /// arrived; no caller supplies them. `at` is the recorded authored time in
 /// Unix milliseconds, or unknown when it was not recorded. New requests use
-/// the writer's clock. Currency never reads it.
+/// the writer's clock. Deciding which revisions are current never reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub root: String,

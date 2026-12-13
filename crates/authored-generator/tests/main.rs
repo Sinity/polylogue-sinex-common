@@ -1,5 +1,5 @@
 //! Tests of the shared history generator. Products run the same generator
-//! against their stored currency.
+//! against their stored current revisions.
 use authored::{Header, History, Revision, Target, affected_roots};
 use authored_generator::history;
 use proptest::prelude::*;
@@ -67,7 +67,7 @@ fn rebuilt(records: &[Header]) -> History {
 
 proptest! {
     #[test]
-    fn currency_pure_function(
+    fn current_revisions_pure_function(
         mut generated in history(40),
         order in proptest::collection::vec(any::<u32>(), 40),
         clock in proptest::collection::vec(proptest::option::of(any::<i64>()), 40),
@@ -91,7 +91,7 @@ proptest! {
     }
 
     #[test]
-    fn currency_affected_roots_suffice(generated in history(40)) {
+    fn affected_roots_suffice(generated in history(40)) {
         // Adding a record changes the state of no root outside its affected
         // roots, so a stored index recomputed for those roots equals a full
         // recomputation after every write.

@@ -90,7 +90,9 @@ each product runs against its own catalog and occurrence keys.
   sees the row. A `for` duration begins at eligibility, and an end at or before
   the deadline prevents a present-state reminder.
 - **Current and historical.** A current-state rule (any rule with `for`, and
-  any rule over live state) rechecks at handoff that the row still matches; a
+  any rule over live state) rechecks at handoff (the moment the host policy
+  decides a notice and passes it on; `Handoffs` in code is what one advance
+  passes on) that the row still matches; a
   reminder whose condition stopped being true before handoff is cancelled. A
   historical rule's match survives the row's later end.
 - **Duration.** A `for` rule fires at its deadline with no new data, and fires

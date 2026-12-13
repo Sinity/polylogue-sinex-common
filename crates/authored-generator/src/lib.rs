@@ -1,7 +1,7 @@
 //! The shared history generator: random histories of revisions, forks,
 //! conflict resolutions, withdrawals of revisions and roots, and withdrawals
 //! of withdrawals. Both products replay them into their stores and check
-//! their stored currency against [`History::states`].
+//! their stored current revisions against [`History::states`].
 //!
 //! Records are produced in an order in which every link names an earlier
 //! record, as a write path produces them; a test that wants another arrival

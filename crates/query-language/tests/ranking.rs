@@ -68,7 +68,7 @@ proptest! {
     /// The fused order equals an independent
     /// n-ary reciprocal-rank fusion.
     #[test]
-    fn rank_fusion_oracle(lists in lists()) {
+    fn fusion_oracle(lists in lists()) {
         let fused: Vec<u8> = fuse(lists.clone()).into_iter().map(|row| row.key).collect();
         prop_assert_eq!(fused, oracle(&lists));
     }
@@ -76,7 +76,7 @@ proptest! {
     /// Reading the lists only as deep as each
     /// page needs returns exactly the full fusion, for every page size.
     #[test]
-    fn rank_early_stop_exact(lists in lists(), size in 1usize..7) {
+    fn early_stop_exact(lists in lists(), size in 1usize..7) {
         let full = fuse(lists.clone());
         let mut fusion = Fusion::new(lists.iter().map(|list| list.clone().into_iter()).collect());
         let mut paged = Vec::new();

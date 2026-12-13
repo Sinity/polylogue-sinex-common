@@ -84,7 +84,7 @@ fn solve(matrix: &[Vec<f64>], rhs: &[f64]) -> Vec<f64> {
 }
 
 #[test]
-fn rank_pl_reduces_to_bt() {
+fn pl_reduces_to_bt() {
     let items = ["a", "b", "c", "d"];
     let pairs = [
         ("a", "b"),
@@ -109,7 +109,7 @@ fn rank_pl_reduces_to_bt() {
 }
 
 #[test]
-fn rank_k_not_expanded() {
+fn k_not_expanded() {
     let four = vec![Judgment::ordering("operator", ["a", "b", "c", "d"])];
     let mut pairs = Vec::new();
     for (index, left) in ["a", "b", "c", "d"].iter().enumerate() {
@@ -131,7 +131,7 @@ fn rank_k_not_expanded() {
 }
 
 #[test]
-fn rank_judge_isolation() {
+fn judge_isolation() {
     let items = names(&["a", "b", "c"]);
     let operator = vec![
         Judgment::ordering("operator", ["a", "b", "c"]),
@@ -152,7 +152,7 @@ fn rank_judge_isolation() {
 }
 
 #[test]
-fn rank_deterministic() {
+fn deterministic() {
     let judgments = vec![
         Judgment::ordering("operator", ["a", "b", "c"]),
         Judgment {
@@ -173,7 +173,7 @@ fn rank_deterministic() {
 }
 
 #[test]
-fn rank_ties_pull_together() {
+fn ties_pull_together() {
     let judgments = vec![
         Judgment {
             judge: "operator".into(),
@@ -206,7 +206,7 @@ fn rank_ties_pull_together() {
 }
 
 #[test]
-fn rank_stationary_and_laplace() {
+fn stationary_and_laplace() {
     let items = ["a", "b", "c", "d"];
     let judgments = vec![
         Judgment {
@@ -242,7 +242,7 @@ fn rank_stationary_and_laplace() {
 }
 
 #[test]
-fn rank_unbeaten_finite() {
+fn unbeaten_finite() {
     let judgments = vec![
         Judgment::ordering("operator", ["a", "b"]),
         Judgment::ordering("operator", ["a", "b"]),
@@ -264,7 +264,7 @@ fn rank_unbeaten_finite() {
 }
 
 #[test]
-fn rank_rank_range_brackets_position() {
+fn rank_range_brackets_position() {
     // Consistent orderings push the scores apart, but the Laplace variance of
     // a near-certain comparison is large, so intervals can still overlap. The
     // ranges are therefore checked against pairwise counts over the intervals
@@ -298,7 +298,7 @@ fn rank_rank_range_brackets_position() {
 }
 
 #[test]
-fn rank_warm_start_agrees() {
+fn warm_start_agrees() {
     // A well-determined base, so one further judgment moves the optimum
     // little and the previous scores are a close start.
     let items = names(&["a", "b", "c", "d", "e"]);
@@ -333,7 +333,7 @@ fn rank_warm_start_agrees() {
 }
 
 #[test]
-fn rank_stopped_is_reported() {
+fn stopped_is_reported() {
     let judgments = vec![Judgment::ordering("operator", ["a", "b", "c"])];
     let stopped = FitOptions {
         max_iterations: 1,
@@ -350,7 +350,7 @@ fn rank_stopped_is_reported() {
 }
 
 #[test]
-fn rank_invalid_refused() {
+fn invalid_refused() {
     let items = names(&["a", "b"]);
     let single = vec![Judgment::ordering("operator", ["a"])];
     assert_eq!(

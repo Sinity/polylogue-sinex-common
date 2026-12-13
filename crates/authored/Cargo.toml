@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Authored-record rules shared by Polylogue and Sinex: currency, stale base, atomic requests, uniqueness slots and order keys"
+description = "Authored-record rules shared by Polylogue and Sinex: current revisions, stale base, atomic requests, uniqueness slots and order keys"
 autotests = false
 
 [dependencies]

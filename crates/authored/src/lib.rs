@@ -1,5 +1,5 @@
 //! Authored-record rules shared by Polylogue and Sinex: the record header,
-//! currency by the descendant rule, stale-base checks, atomic requests
+//! which revisions are current (the descendant rule), stale-base checks, atomic requests
 //! numbered `<request>.<n>`, uniqueness slots, and order keys. Every function
 //! is pure over links the product supplies; storage stays in each product.
 pub mod currency;

@@ -1,4 +1,4 @@
-//! Authored records held in memory, with the lookups currency and requests
+//! Authored records held in memory, with the lookups that current-revision checks and requests
 //! need. Tests in both products use it as the reference store; a product may
 //! also use it where its histories are small enough to hold.
 use crate::currency::{Currency, CurrencyError, Links, RootState};
@@ -80,8 +80,8 @@ impl History {
     /// The state of every root, in root order.
     pub fn states(&mut self) -> Result<Vec<RootState>, CurrencyError<Infallible>> {
         let roots: Vec<String> = self.by_root.keys().cloned().collect();
-        let mut currency = Currency::new(self);
-        roots.iter().map(|root| currency.root_state(root)).collect()
+        let mut graph = Currency::new(self);
+        roots.iter().map(|root| graph.root_state(root)).collect()
     }
 
     /// Every current revision across all roots.

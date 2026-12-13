@@ -6,6 +6,10 @@ local variables, comments, docs, error text and tests. Each product's own
 vocabulary page names its own concepts; a word listed here means this
 mechanic and nothing else in the shared crates.
 
+Words the shared crates stopped using are listed in
+[`dev/plain-words.txt`](../dev/plain-words.txt) with their plain
+replacement; `cargo xtask check` refuses them in tracked files.
+
 ## Stored bytes
 
 | Name | Meaning |
@@ -82,12 +86,12 @@ mechanic and nothing else in the shared crates.
 | revision | one version of a record, `<root>@<rev>` |
 | withdrawal | a record that withdraws revisions or whole roots; withdrawing a withdrawal restores |
 | withdrawn | named by a withdrawal that is not itself withdrawn |
-| current | not withdrawn, and no descendant through `revises` is not withdrawn |
+| current | not withdrawn, and no descendant through `revises` is not withdrawn; `Currency` in code decides which revisions are current |
 | head | a current revision; two heads of one record are a conflict |
 | conflict | two or more current revisions of one record, resolved by one revision of every head |
 | base | a revision a write revises |
 | stale | a base that is no longer current: a command naming it is refused, markup and imports fork |
-| affected roots | the roots whose currency can change when a record is added |
+| affected roots | the roots whose current revisions can change when a record is added |
 | arrival | how a request arrived: the computed author, the channel, the writer's time and the stale rule |
 | write ID | the ID of the n-th write of a request, `<request>.<n>`; a request of one write uses the request ID; a request's writes are placed together or not at all |
 | request digest | the hash of a request's content with keys sorted, for idempotent retries |
@@ -187,7 +191,7 @@ mechanic and nothing else in the shared crates.
 | report | what an evaluator tells the deliverer: fired, cleared, retracted, a rule's revision, progress |
 | progress | a product's evaluation is up to date as of an instant, except the rules whose data is behind |
 | host policy | the one deliverer's holds, rechecks, rate limits, budget and routing on a host |
-| handoff | the moment a notice leaves the host policy with its decision |
+| handoff | the moment the host policy decides a notice and passes it on to be shown, sent away or kept passive; `Handoffs` in code is what one advance passes on |
 | delivery | the record of one handoff: the firing, its decision, holds and the attention it was decided under; it never changes |
 | outcome | what happened to a delivery afterwards, appended to it: an attempt, shown, closed, opened, acknowledged, snoozed, released, cleared, seen |
 | route, decision | the pure function from a notice and the attention to show, send away, hold or passive, and its answer with a reason |
@@ -248,7 +252,7 @@ mechanic and nothing else in the shared crates.
 | rank range | the best and worst positions the intervals allow |
 | component | targets linked by counted judgments; scores compare across components only through the prior |
 | warm start | a previous fit's scores used as the starting point of the next fit |
-| proposal, seat | a proposed set of targets to compare, and one target in it with the reason it was chosen |
+| proposal | a proposed set of targets to compare; each chosen target carries the reason it was chosen (`Seat` in code) |
 | uncompared | a target that no counted judgment names yet |
 
 ## Development runs

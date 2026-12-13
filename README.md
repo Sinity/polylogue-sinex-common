@@ -9,12 +9,12 @@ Rust crates and development tooling shared by
 | [`hashed-blobs`](crates/hashed-blobs/README.md) | content-addressed blobs in an append-only segment container, content-defined chunking of rewritten streams, checked reads, the on-demand scan |
 | [`canonical-json`](crates/canonical-json/README.md) | the one JSON encoding every identity hash reads: a domain tag, sorted object keys, numbers as spelled |
 | [`git-identity`](crates/git-identity/README.md) | which Git repository a directory belongs to: root commits without shallow boundaries, the `origin` remote without credentials |
-| [`query-language`](crates/query-language/README.md) | the one grammar and spelling, the syntax tree's meaning, order relations, the fusion of ranked lists, query objects and their hash, the federation planner's types, time expressions, the logical day, cursors, the completer and the shared conformance cases |
+| [`query-language`](crates/query-language/README.md) | the one grammar and spelling, the syntax tree's meaning, order relations, the fusion of ranked lists, query objects and their hash, time expressions, the logical day, cursors, the completer and the shared conformance cases |
 | [`command-surface`](crates/command-surface/README.md) | the `Operation` trait, the answer contract, failures with their exit and HTTP table, callers and computed authors, the MCP tool grouping, the seen mark, latency classes and deadlines, server-sent-event framing, the status format |
 | [`web-shell`](crates/web-shell/README.md) | the rendering model, visual tokens, the shared key table with card layers, palette, copy, page frame, custom elements, live fragments over one connection per browser, windowed lists, the timeline element and its series, and the seen-mark display rule |
-| [`authored`](crates/authored/README.md) | the authored-record header, currency by the descendant rule, stale-base checks, atomic requests, uniqueness slots, order keys |
+| [`authored`](crates/authored/README.md) | the authored-record header, which revisions are current (the descendant rule), stale-base checks, atomic requests, uniqueness slots, order keys |
 | [`authored-generator`](crates/authored-generator/README.md) | generated revision and withdrawal histories for both products' conformance tests |
-| [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets, components and warm starts, and next-set selection under three rules |
+| [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets, components and warm starts, and next-set selection under three rules (used by Sinex) |
 | [`references`](crates/references/README.md) | the reference grammar (global and local forms), selectors, locators with their versioned canonicalizer and catalog patterns, URL patterns, the route catalog |
 | [`signals`](crates/signals/README.md) | the signal rule schema, evaluator, route function and host policy, outcomes, follow, wait and backtest, and desktop notification state |
 | [`signal-delivery`](crates/signal-delivery/README.md) | the one task that shows notices on the desktop or sends them to the away command |
@@ -37,7 +37,7 @@ Concepts stay in their product even where the words are alike. Polylogue's
 assertion kinds, annotations, Pages and measures, Sinex's library precedence
 and privacy rules, are different things, and neither product's concept is
 bent to fit the other. What both products' authored records share is their
-header and rules (currency, stale base, atomic requests, uniqueness, order);
+header and rules (current revisions, stale base, atomic requests, uniqueness, order);
 each keeps its own kinds and storage. Each product supplies its own catalog, failure kinds,
 budgets, views, rules and occurrence keys to the shared mechanics; each
 crate's page says what a product must supply.
@@ -54,6 +54,25 @@ development shell and local overrides.
 - The operator's rulings are quoted with their date and a locator, following
   [Polylogue's citation convention](https://github.com/Sinity/polylogue/blob/master/docs/README.md).
   Everything unlabelled is the design.
+
+- Words the repository replaced live in
+  [`dev/plain-words.txt`](dev/plain-words.txt), one `word -> replacement`
+  per line. `cargo xtask check` fails on any tracked file that still uses one
+  (whole word, any case) and lists each `file:line`. A line containing
+  `plain-words: allow` is skipped, for a name an outside format fixes.
+
+A product runs the same check on its own list from its xtask, with the
+devkit `runner` feature:
+
+```rust
+run.step("plain-words", |_| {
+    devkit::vocabulary::check(std::path::Path::new("."), "dev/plain-words.txt")
+})?;
+```
+
+`check(root, list)` reads `list` relative to `root`, checks the files
+`git ls-files` reports there except the list itself, and returns
+`Err` with the findings. `parse` and `scan` are public for tests.
 
 ## Depending on this repository
 

@@ -79,8 +79,8 @@ These properties hold for every input and are checked by generated or exhaustive
 - An unknown value satisfies neither a condition nor its negation (`filter_three_valued`).
 - Formatting a parsed query parses back to the same query, in both products' spellings (`roundtrip`, `polylogue_forms_roundtrip`, `sinex_forms_roundtrip`).
 - Spellings with one normal form share one identity (`duration_gap_spellings_and_catalog_unknown_words_share_identity`, `associative_and_idempotent_conditions_share_identity`).
-- Fused rankings equal an independent oracle, and reading only as deep as needed gives the exact answer (`rank_fusion_oracle`, `rank_early_stop_exact`).
-- The current revision of authored records is a pure function of their revision links (`authored`, `currency_pure_function`, `currency_middle_withdrawal`).
+- Fused rankings equal an independent oracle, and reading only as deep as needed gives the exact answer (`fusion_oracle`, `early_stop_exact`).
+- The current revision of authored records is a pure function of their revision links (`authored`, `current_revisions_pure_function`, `middle_withdrawal`).
 - Order keys stay distinct and ordered under any sequence of insertions (`order_dense`), and a repeated request is recognised as a repeat (`request_idempotent`).
 - Chunk boundaries depend only on content, and a local edit changes only nearby chunks (`hashed-blobs`, `cut_points_depend_only_on_content`, `an_edit_changes_only_nearby_chunks`).
 - A crash at append, sync, commit or truncate leaves only a tail the next open removes (`crash_leaves_only_a_tail_at_append_sync_commit_and_truncate`).

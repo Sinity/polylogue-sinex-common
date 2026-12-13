@@ -319,9 +319,9 @@ fn revision_naming_all_slot_heads_resolves_a_multi_family_slot() {
             revised: vec![Revision::first("a"), Revision::first("b")]
         }
     );
-    let mut currency = Currency::new(&mut history);
-    assert_eq!(currency.heads("a").unwrap(), vec![Revision::new("a", "d")]);
-    assert!(currency.heads("b").unwrap().is_empty());
+    let mut graph = Currency::new(&mut history);
+    assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "d")]);
+    assert!(graph.heads("b").unwrap().is_empty());
 }
 
 #[test]
@@ -340,9 +340,9 @@ fn a_write_without_bases_into_a_multi_family_slot_revises_every_head() {
             revised: vec![Revision::first("a"), Revision::first("b")]
         }
     );
-    let mut currency = Currency::new(&mut history);
-    assert_eq!(currency.heads("a").unwrap(), vec![Revision::new("a", "c")]);
-    assert!(currency.heads("b").unwrap().is_empty());
+    let mut graph = Currency::new(&mut history);
+    assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
+    assert!(graph.heads("b").unwrap().is_empty());
 }
 
 #[test]
@@ -392,8 +392,8 @@ fn unknown_authored_times_do_not_select_a_slot_holder_or_change_its_revision_ord
             history.record(&Revision::new("a", "c")).unwrap().at,
             Some(0)
         );
-        let mut currency = Currency::new(&mut history);
-        assert_eq!(currency.heads("a").unwrap(), vec![Revision::new("a", "c")]);
-        assert!(currency.heads("b").unwrap().is_empty());
+        let mut graph = Currency::new(&mut history);
+        assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
+        assert!(graph.heads("b").unwrap().is_empty());
     }
 }

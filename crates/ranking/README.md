@@ -3,8 +3,8 @@
 Ranking from judgments for Polylogue and Sinex: a judge orders k targets,
 best first, and this crate fits one score per target under the
 Plackett–Luce model, reports how sure the fit is, and proposes which targets
-to compare next. Polylogue's comparisons and Sinex's library rankings use the
-same fit, so the numbers mean the same thing in both.
+to compare next. Sinex's library rankings use it; Polylogue does not use
+this crate.
 
 The crate holds no storage and no vocabulary of its own. A product passes the
 judgments it counts (the judge set is a parameter here), reads the fit, and
@@ -21,7 +21,7 @@ twice, and no tie group may be empty. Malformed judgments are refused.
 A **judge set** chooses which judges count: every judge, or a named set. A
 product resolves its own lens or saved fragment into names. The fit reads only
 the judgments the set counts, so another judge's judgments change nothing
-(`rank.judge-isolation`).
+(test `judge_isolation`).
 
 ## The model and the fit
 
@@ -30,7 +30,7 @@ gamma_i`. The model is Plackett and Luce's (Plackett 1975; Luce 1959): for an
 ordering, each target in turn is chosen from those still unplaced with
 probability proportional to its worth. A k-ordering is one likelihood term,
 not k(k−1)/2 pairs, so its information is not expanded into implied pairs
-(`rank.k-not-expanded`). For pairs it reduces to Bradley–Terry (Bradley and
+(test `k_not_expanded`). For pairs it reduces to Bradley–Terry (Bradley and
 Terry 1952).
 
 **Weak prior.** Every target has one virtual win and one virtual loss against
@@ -43,7 +43,7 @@ tie-break: each of its `g!` internal orders is equally likely, and the group's
 term is the expectation over those orders. A tied pair therefore pulls its two
 scores together, and a tie between two targets and a third says the third is
 better or worse than the pair, not which of the pair is better
-(`rank.ties-pull-together`). This is a modelling choice, not a standard
+(test `ties_pull_together`). This is a modelling choice, not a standard
 result. Tie groups over more than 20 targets are refused: the cost is `2^g`
 subsets per iteration.
 
@@ -82,33 +82,34 @@ apart when it shows scores.
 The optimum is unique, so the result agrees with a cold fit within the
 tolerance. The iteration saving depends on how far the new judgments move the
 optimum: after one judgment added to a well-determined fit, the warm start takes
-fewer iterations (`rank.warm-start-agrees`); on a sparse fit it may not.
+fewer iterations (test `warm_start_agrees`); on a sparse fit it may not.
 
 **Determinism.** Judgments and targets are canonically ordered before the
 fit, so any arrangement of the same input gives the same fit, bit for bit
-(`rank.deterministic`).
+(test `deterministic`).
 
 ## Selecting the next set
 
 `next_set` proposes `k` targets from a fit's candidates under one of three
-rules. Every rule first seats the targets no judgment in the judge set names
-yet, in the rule's own order, so an uncompared target appears in the first
+rules. A proposal is a list of chosen targets (`Seat` in code: a target and
+the reason it was chosen). Every rule first chooses the targets no judgment in
+the judge set names yet, in the rule's own order, so an uncompared target appears in the first
 proposal and each proposal takes `min(k, uncompared)` of them
-(`rank.next-includes-unseen`). The rules fill the remaining seats:
+(test `next_includes_unseen`). The rules then choose the rest:
 
 - **Information** (default in products): the pair with the largest expected
   reduction in the variance of its score difference, then greedily the target
-  whose summed reduction against the seats so far is largest. For a pair with
+  whose summed reduction against the targets chosen so far is largest. For a pair with
   difference variance `v` and win probability `p`, one more comparison
   reduces the variance by `v² q / (1 + v q)`, `q = p(1 − p)`. This is the
   active-sampling idea of Chen et al. (2013), approximated: covariances between
   targets are ignored, so each difference's variance is the sum of the two
-  targets' variances (`rank.next-information-max-reduction`).
+  targets' variances (test `next_information_max_reduction`).
 - **Random**: a seeded shuffle (SplitMix64, Steele, Lea and Flood 2014;
-  Fisher–Yates), so one seed names one proposal (`rank.next-random-seeded`).
+  Fisher–Yates), so one seed names one proposal (test `next_random_seeded`).
 - **UncomparedFirst**: the nearest scores to an anchor. The anchor is the first
   uncompared target, or, when none is uncompared, the least-supported one.
-  Each seat records why it was chosen (`rank.next-uncompared-nearest`).
+  Each chosen target records why it was chosen (test `next_uncompared_nearest`).
 
 ## Costs and bounds
 
@@ -123,12 +124,11 @@ proposal and each proposal takes `min(k, uncompared)` of them
 
 ## Products
 
-- **Sinex** (`library`): replaces the Bradley–Terry code in
-  `crates/sinex-library/src/rank.rs`, its `rank` view and its `next_pair`. The
-  judging picker, `rank`, `judge next` and the levels that bin scores are
-  product code over this crate.
-- **Polylogue** (`comparisons`): the same fit for `| sort by rank(scale)` and
-  the review queue.
+- **Sinex** (`library`): `crates/sinex-library/src/rank.rs` fits library
+  rankings with this crate and proposes the next set to judge. The judging
+  picker, `rank`, `judge next` and the levels that bin scores are product code
+  over this crate.
+- **Polylogue** does not depend on this crate.
 
 ## References
 

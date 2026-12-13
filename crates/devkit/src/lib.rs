@@ -22,6 +22,8 @@ mod owner;
 mod run;
 #[cfg(feature = "runner")]
 pub mod select;
+#[cfg(feature = "runner")]
+pub mod vocabulary;
 
 #[cfg(feature = "bench")]
 pub mod bench;

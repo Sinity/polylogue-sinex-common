@@ -51,17 +51,17 @@ fn withdraw(history: &mut History, id: &str, target: Target) -> Revision {
 }
 
 #[test]
-fn currency_middle_withdrawal() {
+fn middle_withdrawal() {
     // Withdrawing the middle revision leaves the newest current; the rule as
     // first written ("no non-withdrawn revision revises R") made R1 current
     // again and reported a false conflict.
     let (mut history, r1, r2, r3) = chain();
     withdraw(&mut history, "w2", Target::Revision(r2.clone()));
-    let mut currency = Currency::new(&mut history);
-    assert!(currency.current(&r3).unwrap());
-    assert!(!currency.current(&r1).unwrap());
-    assert!(!currency.current(&r2).unwrap());
-    let state = currency.root_state("x").unwrap();
+    let mut graph = Currency::new(&mut history);
+    assert!(graph.current(&r3).unwrap());
+    assert!(!graph.current(&r1).unwrap());
+    assert!(!graph.current(&r2).unwrap());
+    let state = graph.root_state("x").unwrap();
     assert_eq!(state.heads(), vec![r3.clone()]);
     assert!(!state.conflict());
 
@@ -118,7 +118,7 @@ fn two_revisions_of_one_base_conflict_until_one_revises_both() {
 }
 
 #[test]
-fn currency_cycle_is_an_error() {
+fn withdrawal_cycle_is_an_error() {
     // Two imported withdrawals naming each other have no meaning.
     let (a, b) = (revision("a", "a"), revision("b", "b"));
     let mut history = History::new();
@@ -153,15 +153,12 @@ fn withdrawal_chains_have_no_depth_limit() {
         history.push(record(&id, &id, &[], &[previous]), vec![]);
         previous = Target::Revision(revision(&id, &id));
     }
-    let mut currency = Currency::new(&mut history);
-    assert!(!currency.withdrawn(&revision("w19999", "w19999")).unwrap());
-    assert!(currency.withdrawn(&revision("w19998", "w19998")).unwrap());
+    let mut graph = Currency::new(&mut history);
+    assert!(!graph.withdrawn(&revision("w19999", "w19999")).unwrap());
+    assert!(graph.withdrawn(&revision("w19998", "w19998")).unwrap());
     // An even number of withdrawals above x: the one directly on x is
     // withdrawn, so x is current.
-    assert_eq!(
-        currency.current(&revision("x", "x")).unwrap(),
-        length % 2 == 0
-    );
+    assert_eq!(graph.current(&revision("x", "x")).unwrap(), length % 2 == 0);
 }
 
 #[test]

@@ -31,7 +31,7 @@ const ALL_RULES: [SelectionRule; 3] = [
 ];
 
 #[test]
-fn rank_next_includes_unseen() {
+fn next_includes_unseen() {
     let items = ["a", "b", "c", "d", "e", "f", "g"];
     for rule in ALL_RULES {
         let mut judgments: Vec<Judgment> = Vec::new();
@@ -78,7 +78,7 @@ fn rank_next_includes_unseen() {
 }
 
 #[test]
-fn rank_next_information_max_reduction() {
+fn next_information_max_reduction() {
     let items = ["a", "b", "c", "d", "e"];
     let judgments = vec![
         Judgment::ordering("operator", ["a", "b", "c"]),
@@ -110,7 +110,7 @@ fn rank_next_information_max_reduction() {
 }
 
 #[test]
-fn rank_next_random_seeded() {
+fn next_random_seeded() {
     let items = ["a", "b", "c", "d", "e", "f"];
     let judgments = vec![
         Judgment::ordering("operator", ["a", "b"]),
@@ -148,7 +148,7 @@ fn rank_next_random_seeded() {
 }
 
 #[test]
-fn rank_next_uncompared_nearest() {
+fn next_uncompared_nearest() {
     let items = ["a", "b", "c", "d", "u"];
     let judgments = vec![
         Judgment::ordering("operator", ["a", "b", "c", "d"]),
@@ -176,7 +176,7 @@ fn rank_next_uncompared_nearest() {
 }
 
 #[test]
-fn rank_next_refuses_bad_sets() {
+fn next_refuses_bad_sets() {
     let items = ["a", "b", "c"];
     let current = fitted(&items, &[Judgment::ordering("operator", ["a", "b"])]);
     assert_eq!(

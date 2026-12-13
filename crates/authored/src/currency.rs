@@ -10,7 +10,7 @@
 use crate::record::{Header, Revision, Target};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-/// The link lookups currency needs. A product implements them over its own
+/// The link lookups that deciding current revisions needs. A product implements them over its own
 /// indexes (Polylogue's `link` table, Sinex's curation records); [`History`]
 /// implements them in memory.
 ///
@@ -33,7 +33,7 @@ pub trait Links {
 pub enum CurrencyError<E> {
     #[error("reading links failed")]
     Source(E),
-    /// Withdrawals that withdraw each other have no meaning; currency reports
+    /// Withdrawals that withdraw each other have no meaning; `Currency` reports
     /// the cycle instead of letting evaluation order choose a winner.
     #[error("withdrawals of {0} form a cycle")]
     Cycle(Revision),
@@ -48,7 +48,7 @@ pub struct RevisionState {
 }
 
 /// The state of every revision of one record, in revision order. This is what
-/// a product's stored currency index holds for the root.
+/// a product's stored index of current revisions holds for the root.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RootState {
     pub root: String,
@@ -69,7 +69,7 @@ impl RootState {
     }
 }
 
-/// Evaluates currency over one consistent view of the links, remembering
+/// Decides which revisions are current over one consistent view of the links, remembering
 /// withdrawal states it has already computed. Make a new one after the links
 /// change.
 pub struct Currency<'a, L: Links> {
@@ -189,7 +189,7 @@ impl<'a, L: Links> Currency<'a, L> {
     }
 }
 
-/// The roots whose currency can change when `record` is added. Include
+/// The roots whose current revisions can change when `record` is added. Include
 /// its family, the revisions whose withdrawal can change, and the bases
 /// reachable from either through `revises`. A base in another family can
 /// become current again when a revision that reached it is withdrawn.

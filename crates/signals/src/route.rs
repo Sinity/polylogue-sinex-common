@@ -3,8 +3,9 @@ use crate::{AuthorClass, Instant, Urgency};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A breakpoint hold in deep work ends at the first breakpoint or after this
-/// long, whichever comes first, so no notice waits indefinitely.
+/// During deep work a notice waiting for the next breakpoint is released at
+/// that breakpoint or after this long, whichever comes first, so no notice
+/// waits indefinitely.
 pub const BREAKPOINT_BOUND: i64 = 25 * 60_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

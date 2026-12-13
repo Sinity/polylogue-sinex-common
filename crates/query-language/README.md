@@ -4,8 +4,7 @@ The one surface language Polylogue and Sinex both speak. Both products accept
 the same text with the same meaning; only the units differ. The crate holds
 the grammar, the syntax tree and its meaning, the parser and formatter, the
 binder and typing, the normal form and its hash, time expressions, the
-logical day, the cursor type, the fusion of ranked lists, the federation
-planner's types, the completer, and an optional reference evaluator with
+logical day, the cursor type, the fusion of ranked lists, the completer, and an optional reference evaluator with
 compiler cases. It is pure: no I/O, no clock and no configuration of its own; the
 caller passes the time, the day setting and the catalog.
 
@@ -362,7 +361,8 @@ Conditions select and ranking orders; ranking never changes membership or
   over the lists that rank it, of 1/(60 + rank) (Cormack, Clarke and
   Büttcher 2009), computed in `f64` with the largest contribution first, so
   two rows with the same ranks in different lists tie exactly. Ties go to the more recent row, then to identity. k = 60 is
-  a declared constant shown in the row explanation, not a setting.
+  a declared constant (`fusion::K`) shown in the row explanation, not a
+  setting; a product compiling fusion itself uses `fusion::K`.
 - **Exact early stop.** Fusion reads the lists one depth at a time. After
   depth d an unseen row's best possible score is the sum over lists of
   1/(60 + d + 1); once the page holds `page_size` rows whose scores all
@@ -542,8 +542,8 @@ exit code and HTTP status per kind
 A query whose bound units span both namespaces is **mixed**. Polylogue's
 daemon evaluates it, because it holds the AI text Sinex does not index;
 Sinex's daemon forwards a mixed query to Polylogue's configured endpoint and
-relays the answer. The crate holds the planner's types as pure values; the
-executor is Polylogue's.
+relays the answer. This section is the design; no planner exists yet, in
+this crate or in either product.
 
 1. **Split** the bound tree into **parts**: maximal subtrees whose units all
    belong to one product.

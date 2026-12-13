@@ -10,16 +10,16 @@ record is current, stale, a conflict or a duplicate by one definition.
 The crate owns:
 
 - the record **header** and the identities its links name;
-- **currency** by the descendant rule, and the roots a write can affect;
+- **which revisions are current**, by the descendant rule, and the roots a write can affect;
 - the **stale-base** check;
 - **atomic requests**: several writes numbered `<request>.<n>`, placed
   together or not at all, with idempotent retries;
 - **uniqueness slots**: one function for every kind's cardinality;
 - **order keys** for ordered records;
-- the in-memory history that both products compare their stored currency with.
+- the in-memory history that both products compare their stored current revisions with.
 
 Each product keeps its own storage and everything about its records that is
-not a rule above: Polylogue's `link` table and its stored currency index,
+not a rule above: Polylogue's `link` table and its stored index of current revisions,
 kinds, value shapes and markup precedence; Sinex's request materials, the
 library's shown-value precedence by origin level and its `library_shown`
 projection.
@@ -36,7 +36,7 @@ projection.
 | `rev` | this revision's ID; equals `root` for the first revision |
 | `kind`, `key`, `value` | what the record says; the product declares its kinds and their value shapes |
 | `author`, `via` | who wrote it and the channel it arrived on, computed by the product from the authenticated caller; no request supplies them |
-| `at` | recorded authored time in Unix milliseconds, or unknown (`None`); new requests use the writer's clock. Currency never reads it |
+| `at` | recorded authored time in Unix milliseconds, or unknown (`None`); new requests use the writer's clock. Deciding which revisions are current never reads it |
 | `revises` | the revisions this one revises: of the same record, or of several records holding one uniqueness slot when the revision resolves their conflict |
 | `withdraws` | the revisions or roots this record withdraws |
 
@@ -50,7 +50,7 @@ A revision is written `<root>@<rev>` (`Revision`), and a stored reference
 revision or a whole root (`Target`). IDs are opaque to this crate; `@` is the
 one character an ID may not contain.
 
-## Currency
+## Current revisions
 
 Revision R of a record is:
 
@@ -72,14 +72,14 @@ revision revises R", looks only at R's direct revisers: withdrawing R2 then
 makes R1 current again beside R3, a false conflict. The descendant rule
 replaces it in both products.
 
-`Currency` evaluates the rule over a product's `Links` (revisions of a root,
+`Currency` (the type's name; it decides which revisions are current) evaluates the rule over a product's `Links` (revisions of a root,
 revision bases and revisers, withdrawal targets and withdrawers),
 remembering what it has computed. Withdrawals that withdraw each other have
 no meaning and are reported as `CurrencyError::Cycle`, never resolved by
 evaluation order; a write path cannot produce one, because a new record can
 only name records that exist.
 
-**Stored currency.** A product that keeps currency in an index (Polylogue's
+**Stored current revisions.** A product that keeps current revisions in an index (Polylogue's
 `revision_state`) recomputes, in the writing transaction, exactly the roots
 `affected_roots` returns for each new record. The walk follows targets of
 withdrawals and their withdrawals, then follows every revision's bases

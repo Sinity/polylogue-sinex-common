@@ -1,13 +1,14 @@
 //! Next-set selection: which items a judge should compare next.
 //!
-//! Every rule seats the items that no judgment in the fit's judge set names
-//! yet first, in the rule's own order, so an uncompared item appears in the
+//! A proposal lists its chosen items as `Seat`s: an item and why it was
+//! chosen. Every rule first chooses the items that no judgment in the fit's judge set names
+//! yet, in the rule's own order, so an uncompared item appears in the
 //! first proposal and every proposal takes `min(k, uncompared)` of them. The
-//! rule fills the remaining seats:
+//! rule then chooses the rest:
 //!
 //! - `Information`: the pair with the largest expected reduction in the
 //!   variance of its score difference, then greedily the item whose summed
-//!   reduction against the seats so far is largest. The reduction for a pair
+//!   reduction against the items chosen so far is largest. The reduction for a pair
 //!   with difference variance `v` and fitted win probability `p` is
 //!   `v² q / (1 + v q)` with `q = p (1 − p)`, the drop in variance from one
 //!   more Plackett–Luce comparison of the pair. Covariances are ignored: the
@@ -33,8 +34,8 @@ pub enum SelectionRule {
 pub enum SeatWhy {
     /// No judgment in the judge set names this item yet.
     Uncompared,
-    /// Chosen for its expected reduction, summed over the seats chosen before
-    /// it (the first seat of a pair carries the pair's reduction).
+    /// Chosen for its expected reduction, summed over the items chosen before
+    /// it (the first item of a pair carries the pair's reduction).
     Information {
         reduction: f64,
     },
@@ -47,13 +48,14 @@ pub enum SeatWhy {
     },
 }
 
+/// One chosen item of a proposal and the reason it was chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seat {
     pub item: String,
     pub why: SeatWhy,
 }
 
-/// A proposed set, seats in selection order.
+/// A proposed set, chosen items in selection order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proposal {
     pub rule: SelectionRule,

@@ -45,6 +45,9 @@ fn check(run: &mut Run) -> devkit::Result {
         "fmt",
         devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
     )?;
+    run.step("plain-words", |_| {
+        devkit::vocabulary::check(std::path::Path::new("."), "dev/plain-words.txt")
+    })?;
     // Compile runtime and fixture surfaces without the workspace's all-feature
     // unification, then retain the complete clippy and conformance run below.
     for package in ["query-language", "web-shell", "devkit"] {

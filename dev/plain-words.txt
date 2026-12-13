@@ -1,0 +1,8 @@
+# Words this repository replaced, each with what to write instead.
+# Format: word or phrase -> replacement. Checked by `cargo xtask check`
+# through devkit::vocabulary::check; a line containing `plain-words: allow`
+# is skipped.
+breakpoint hold -> wait for the next breakpoint
+law -> tested property
+laws -> tested properties
+federation planner -> mixed-query planner (not built)

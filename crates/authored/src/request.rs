@@ -6,7 +6,7 @@
 //! uniqueness slots turn a write into a revision of the record that holds the
 //! slot, and withdrawals must name records that exist. The product then
 //! commits [`Planned::records`] in one transaction and recomputes its stored
-//! currency for [`Planned::affected_roots`]. A plan that refused any write
+//! current revisions for [`Planned::affected_roots`]. A plan that refused any write
 //! never yields records.
 use crate::currency::{Currency, CurrencyError, Links, affected_roots};
 use crate::record::{Header, Revision, Target};
@@ -142,7 +142,7 @@ pub struct Planned<B> {
     pub records: Vec<Record<B>>,
     /// One entry per write, in order.
     pub placed: Vec<Placed>,
-    /// The roots whose stored currency the commit must recompute.
+    /// The roots whose stored current revisions the commit must recompute.
     pub affected_roots: BTreeSet<String>,
 }
 
@@ -268,10 +268,10 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                             heads: holders.into_values().flatten().collect(),
                         });
                     }
-                    let mut currency = Currency::new(&mut self.view);
+                    let mut graph = Currency::new(&mut self.view);
                     let mut heads = Vec::new();
                     for root in holders.keys() {
-                        heads.extend(currency.heads(root)?);
+                        heads.extend(graph.heads(root)?);
                     }
                     heads.sort();
                     let root = holders.into_keys().next().expect("several holders");
@@ -335,12 +335,12 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
             }
         }
         if self.arrival.on_stale == OnStale::Refuse {
-            let mut currency = Currency::new(&mut self.view);
+            let mut graph = Currency::new(&mut self.view);
             for base in bases {
-                if !currency.current(base)? {
+                if !graph.current(base)? {
                     return Err(Refusal::Stale {
                         base: base.clone(),
-                        heads: currency.heads(&base.root)?,
+                        heads: graph.heads(&base.root)?,
                     });
                 }
             }
@@ -378,10 +378,10 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
         for slot in slots {
             holders.extend(self.view.holders(slot).map_err(Refusal::Links)?);
         }
-        let mut currency = Currency::new(&mut self.view);
+        let mut graph = Currency::new(&mut self.view);
         let mut by_root: BTreeMap<String, Vec<Revision>> = BTreeMap::new();
         for holder in holders {
-            if currency.current(&holder)? {
+            if graph.current(&holder)? {
                 by_root.entry(holder.root.clone()).or_default().push(holder);
             }
         }

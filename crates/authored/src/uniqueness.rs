@@ -154,7 +154,7 @@ impl Uniqueness {
     }
 }
 
-/// The slot lookup a write needs, beside the currency links. A product
+/// The slot lookup a write needs, beside the revision links. A product
 /// answers it from its own index (for example a column holding
 /// [`UniqueSlot::digest`]).
 pub trait Holders: crate::Links {
