@@ -2025,18 +2025,22 @@ fn bidi_control(c: char) -> bool {
     )
 }
 
-/// Text from a product made safe for a terminal: control and bidirectional
-/// formatting characters are escaped, newlines and tabs kept.
+/// Text from a product made safe for a terminal: control characters are
+/// written `\x1b`, bidirectional formatting characters `\u{202e}`; newlines
+/// and tabs are kept.
 pub(crate) fn terminal_text(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| {
-            if (c.is_control() && c != '\n' && c != '\t') || bidi_control(c) {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() && c != '\n' && c != '\t' {
+            let _ = write!(out, "\\x{:02x}", c as u32);
+        } else if bidi_control(c) {
+            let _ = write!(out, "\\u{{{:04x}}}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

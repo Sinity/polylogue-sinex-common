@@ -431,8 +431,10 @@ impl Parser<'_> {
     }
     fn source_unit_correction(&self, token: &Token) -> Option<Error> {
         // Functions, references and grammar punctuation already own these
-        // positions. Only an unquoted source word can be a misspelled unit.
-        if is_symbol(&token.text)
+        // positions. Only an unquoted source word can be a misspelled unit,
+        // and a short one is more likely a search word or an operator.
+        if token.text.chars().count() < 4
+            || is_symbol(&token.text)
             || token.text.contains(':')
             || self.next_is(1, "(")
             || self.catalog.is_reference(&token.text)
@@ -2294,16 +2296,16 @@ pub(crate) fn kind_name(kind: &FieldKind) -> String {
         _ => "text".into(),
     }
 }
-/// Known names within two typing mistakes of an unknown one, nearest first.
-/// Transposition counts as one mistake; words under four letters never match.
+/// Known names nearest to an unknown one, within two typing mistakes;
+/// several only when they are equally near. Transposition counts as one
+/// mistake. A word under four letters matches only the one name a single
+/// mistake away, and a word under two letters never matches.
 pub fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Vec<String> {
     let length = word.chars().count();
-    let bound = if length < 4 {
-        return Vec::new();
-    } else if length <= 6 {
-        1
-    } else {
-        2
+    let bound = match length {
+        0 | 1 => return Vec::new(),
+        2..=6 => 1,
+        _ => 2,
     };
     let word: Vec<_> = word.to_lowercase().chars().collect();
     let mut found: Vec<(usize, &str)> = candidates
@@ -2319,6 +2321,13 @@ pub fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Vec
         .collect();
     found.sort();
     found.dedup();
+    // One mistake beats two: a farther name is not a correction.
+    let nearest = found.first().map_or(0, |(distance, _)| *distance);
+    found.retain(|(distance, _)| *distance == nearest);
+    // A short word is near too many names to guess among them.
+    if length < 4 && found.len() != 1 {
+        return Vec::new();
+    }
     found
         .into_iter()
         .map(|(_, word)| word.to_string())
