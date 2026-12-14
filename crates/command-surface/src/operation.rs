@@ -1047,11 +1047,20 @@ impl OperationDeclarations {
         style: TextStyle,
     ) -> Result<String, Failure> {
         let error_line = |error: &Failure| {
-            format!(
-                "error ({}): {}\n",
-                error.kind.name(),
-                terminal_text(&error.message)
-            )
+            // Agents branch on the product's code, so it is shown with the kind.
+            match &error.code {
+                Some(code) => format!(
+                    "error ({}: {}): {}\n",
+                    error.kind.name(),
+                    terminal_text(code),
+                    terminal_text(&error.message)
+                ),
+                None => format!(
+                    "error ({}): {}\n",
+                    error.kind.name(),
+                    terminal_text(&error.message)
+                ),
+            }
         };
         let rendered = |value: &Value| {
             self.answer_renderer(operation)?(value.clone(), Some(style))
@@ -2006,10 +2015,22 @@ pub(crate) fn valid_word(word: &str, separator: char) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == separator)
 }
 
+/// Characters that reorder the text around them, so an answer could show
+/// something other than what it contains (U+202E and the other overrides,
+/// embeddings, isolates and marks).
+fn bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Text from a product made safe for a terminal: control and bidirectional
+/// formatting characters are escaped, newlines and tabs kept.
 pub(crate) fn terminal_text(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
-            if c.is_control() && c != '\n' && c != '\t' {
+            if (c.is_control() && c != '\n' && c != '\t') || bidi_control(c) {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]

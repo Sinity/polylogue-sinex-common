@@ -253,3 +253,67 @@ fn rejected_rows_leave_existing_schemas_cli_tools_and_renderers_unchanged() {
         json!(["first", "second"])
     );
 }
+
+#[test]
+fn a_failure_line_names_the_product_code() {
+    let declarations = declarations();
+    let failure =
+        Failure::new(FailureKind::Conflict, "the next step lost a race").with_code("lost_race");
+    let text = declarations.render_answer(
+        Via::Cli,
+        None,
+        Answer::<Value>::error(failure),
+        TextStyle::Plain,
+    );
+    assert_eq!(
+        text.value_text,
+        "error (conflict: lost_race): the next step lost a race\n"
+    );
+}
+
+#[test]
+fn a_correction_listed_as_a_next_call_is_shown_once() {
+    let declarations = declarations();
+    let correction = RunnableRequest::new("read", json!({"text": "fixed"}), "r-2");
+    let failure = Failure::new(FailureKind::BadValue, "unknown text")
+        .with_suggestion(Suggestion::Request(correction.clone()));
+    let alone = declarations.render_answer(
+        Via::Cli,
+        None,
+        Answer::<Value>::error(failure.clone()),
+        TextStyle::Plain,
+    );
+    assert_eq!(alone.footer.matches("try: ").count(), 1, "{}", alone.footer);
+    let listed = declarations.render_answer(
+        Via::Cli,
+        None,
+        Answer::<Value>::error(failure).with_next("corrected", correction),
+        TextStyle::Plain,
+    );
+    assert!(!listed.footer.contains("try: "), "{}", listed.footer);
+    assert_eq!(
+        listed.footer.matches("next: corrected: ").count(),
+        1,
+        "{}",
+        listed.footer
+    );
+}
+
+#[test]
+fn bidirectional_overrides_in_product_text_are_escaped() {
+    let declarations = declarations();
+    let failure = Failure::new(
+        FailureKind::BadValue,
+        "name \u{202E}txt.exe\u{2066}x\u{2069}",
+    );
+    let text = declarations.render_answer(
+        Via::Cli,
+        None,
+        Answer::<Value>::error(failure),
+        TextStyle::Plain,
+    );
+    assert_eq!(
+        text.value_text,
+        "error (bad_value): name \\u{202e}txt.exe\\u{2066}x\\u{2069}\n"
+    );
+}

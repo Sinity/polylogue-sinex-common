@@ -444,7 +444,16 @@ impl Forms {
                     text.push_str(&format!("did you mean: {}\n", terminal_text(query)));
                 }
                 Some(Suggestion::Request(request)) => {
-                    text.push_str(&format!("try: {}\n", self.display_follow_up(via, request)));
+                    // A correction already offered as a next call is shown
+                    // there once.
+                    let shown = self.display_follow_up(via, request);
+                    if !envelope
+                        .next
+                        .iter()
+                        .any(|next| self.display_follow_up(via, &next.request) == shown)
+                    {
+                        text.push_str(&format!("try: {shown}\n"));
+                    }
                 }
                 None => {}
             }

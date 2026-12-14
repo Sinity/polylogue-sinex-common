@@ -388,7 +388,11 @@ reference's matches, or known names close to an unknown one),
 refusal, `{name, fields}`: a stable name from the product's own closed set
 and the values it names as a JSON object. This crate carries it without
 knowing the set; it is present only when the product gives one, and the
-text renderers show the `message`, which stays the reason's sentence. One table maps every kind to one exit code
+text renderers show the `message`, which stays the reason's sentence. The
+text error line is `error (KIND): MESSAGE`, or `error (KIND: CODE): MESSAGE`
+when the product gave a code. A request correction already listed as a next
+call is not repeated as `try:`. Product text is shown with control and
+bidirectional formatting characters (such as U+202E) escaped. One table maps every kind to one exit code
 and one HTTP status:
 
 | Exit | Kinds | HTTP |
