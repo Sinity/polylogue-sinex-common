@@ -455,7 +455,7 @@ fn a_remembered_head_git_no_longer_has_rebuilds_the_roots() {
     };
     let (identity, known) =
         observe_reusing(dir.path(), Instant::now() + BUDGET, Some(&missing)).unwrap();
-    assert_eq!(identity.root_commits, [root.clone()]);
+    assert_eq!(identity.root_commits, std::slice::from_ref(&root));
     assert_eq!(known.root_commits, [root]);
 }
 
