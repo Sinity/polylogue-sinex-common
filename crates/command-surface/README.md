@@ -572,8 +572,10 @@ one process serves a session and its subagents. It parses with
 then applies `RunnableRequest::scoped_to(caller)`: for a caller whose
 authorship arrived via MCP, the marked ID becomes BLAKE3 over the computed
 author's text form, a NUL byte and the derived ID, the bytes Polylogue's daemon
-hashed before, so a retry across that change keeps its ID. An MCP or HTTP call
-whose explicit `request_id` starts with the marker is refused. Two sessions' identical calls are
+hashed before, so a retry across that change keeps its ID. A marked ID is
+scoped whoever wrote it, so a follow-up that repeats it repeats the same call,
+and no caller can name another author's derived request; from any other caller
+it is an ordinary ID. Two sessions' identical calls are
 two requests; one session's retry is a repeat. Another caller's request and an
 explicit ID are unchanged. The daemon must give a proxied MCP call's `Caller`
 its computed authorship with `via: mcp`.

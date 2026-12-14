@@ -395,14 +395,14 @@ async fn a_proxy_derived_id_is_scoped_by_the_computed_author() {
         )
         .unwrap();
     assert_eq!(explicit.request_id, "mine");
-    assert!(
-        declarations
-            .parse_mcp_proxy_call(
-                "example_read",
-                json!({"arguments": {"selection": "topic"}, "request_id": format!("{DERIVED_REQUEST}forged")})
-            )
-            .is_err()
-    );
+    // A follow-up repeats a marked ID; it is still the caller's own.
+    let repeated = declarations
+        .parse_mcp_proxy_call(
+            "example_read",
+            json!({"arguments": {"selection": "topic"}, "request_id": proxied.request_id.clone()}),
+        )
+        .unwrap();
+    assert_eq!(repeated.request_id, proxied.request_id);
 
     let run = |caller: Caller| {
         let table = &table;

@@ -903,11 +903,6 @@ impl OperationDeclarations {
     ) -> Result<RunnableRequest, Failure> {
         self.validate_steps(&operation, &call.arguments)?;
         let request_id = match call.request_id {
-            Some(id) if id.starts_with(DERIVED_REQUEST) => {
-                return Err(bad_request(format!(
-                    "request_id must not start with {DERIVED_REQUEST}, which marks an ID derived from the call"
-                )));
-            }
             Some(id) => id,
             None => canonical_json::canonical_hash(
                 "command-surface-request",
