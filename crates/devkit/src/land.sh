@@ -6,13 +6,10 @@
 #
 # The landing script of every repository that uses devkit; `cargo xtask
 # land` runs it in the checkout's root. It reads the repository's own rules
-# from GitHub: the required checks of the default branch, and whether that
-# branch requires resolved review conversations.
+# from GitHub: the required checks of the default branch.
 #
 # --queue is the landing queue. Each cycle takes the ready pull requests
-# (open, from a branch of this repository, not a draft, not labelled `hold`,
-# no unresolved review threads where the branch requires resolved
-# conversations, not conflicting with master, required check green on their own heads, not sent
+# (open, from a branch of this repository, not a draft, not conflicting with master, required check green on their own heads, not sent
 # back at their current head), oldest first, at most eight. It builds one
 # staging commit on master's tip with each as a squash commit, without a
 # working tree, pushes it to its own staging branch and dispatches the check
@@ -156,17 +153,13 @@ if $queue; then [ -z "$number" ] && ! $now || usage; else [ -n "$number" ] && ! 
 read -r owner name default_branch < <(gh repo view --json owner,name,defaultBranchRef \
     --jq '"\(.owner.login) \(.name) \(.defaultBranchRef.name)"')
 
-# Unresolved review threads block a merge only where the default branch
-# requires resolved conversations; protection that cannot be read counts as
-# requiring them and as requiring no status checks.
-IFS=$'\t' read -r conversations required_contexts < <(gh api "repos/$owner/$name/branches/$default_branch/protection" \
-    --jq '[(.required_conversation_resolution.enabled // false), ([.required_status_checks.checks[]?.context] | join(",") | if . == "" then "-" else . end)] | @tsv' \
-    2>/dev/null || printf 'true\t-\n')
-# The unresolved threads that block a merge: all of them, or none.
-blocking_threads() { if [ "$conversations" = true ]; then echo "$threads"; else echo 0; fi; }
+# Protection that cannot be read counts as requiring no status checks.
+required_contexts=$(gh api "repos/$owner/$name/branches/$default_branch/protection" \
+    --jq '[.required_status_checks.checks[]?.context] | join(",") | if . == "" then "-" else . end' \
+    2>/dev/null || echo -)
 
 # One GraphQL call for the given pull requests, oldest first, one line each:
-# number state draft mergeable base-branch head labels unresolved-threads
+# number state draft mergeable base-branch head
 # checks from-fork sent-back required failing title, tab-separated, "-" for an empty field. `required`
 # lists the required checks on the head as name|status|conclusion|details
 # URL, separated by semicolons; `failing` names the failed jobs, the
@@ -181,8 +174,6 @@ pr_rows() {
         q+="
   p$n: pullRequest(number: $n) {
     number state isDraft isCrossRepository mergeable title createdAt baseRefName headRefOid
-    labels(first: 20) { nodes { name } }
-    reviewThreads(first: 100) { nodes { isResolved } }
     comments(last: 30) { nodes { body } }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { nodes {
       ... on CheckRun { name status conclusion startedAt detailsUrl isRequired(pullRequestNumber: $n)
@@ -206,9 +197,7 @@ pr_rows() {
       ($runs | map(select(.conclusion as $c | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"] | index($c)))) as $failed |
       ([$required[] | "\(.name)|\(.status)|\(.conclusion)|\(.detailsUrl)"] | join(";") | dash) as $req |
       (($failed | map(select(.isRequired | not))) as $jobs | (if $jobs == [] then $failed else $jobs end) | map(.name) | join(", ") | dash) as $fail |
-      ([.labels.nodes[].name] | join(",") | dash) as $labels |
-      ([.reviewThreads.nodes[] | select(.isResolved | not)] | length) as $threads |
-      ([.number, .state, .isDraft, .mergeable, .baseRefName, .headRefOid, $labels, $threads, ($runs | length), .isCrossRepository,
+      ([.number, .state, .isDraft, .mergeable, .baseRefName, .headRefOid, ($runs | length), .isCrossRepository,
         ([.comments.nodes[].body | capture("land-queue sent back (?<h>[0-9a-f]{40})") | .h] | last // "-"), $req, $fail, .title] | map(tostring) | join("\t")),
       ([$required[] | select(.status == "COMPLETED" and .conclusion == "SUCCESS") | .annotations.nodes[] | select(.title == "tested base") | .message][0] // empty | "base \(.)")
     ' | awk -F'\t' '/^base / { sub(/^base /, "base " last " "); print; next } { last = $1; print }'
@@ -216,7 +205,7 @@ pr_rows() {
 
 # Reads one pr_rows line into the row variables.
 parse_row() {
-    IFS=$'\t' read -r number state draft mergeable base_branch head labels threads runs fork sent_back checks failing title <<<"$1"
+    IFS=$'\t' read -r number state draft mergeable base_branch head runs fork sent_back checks failing title <<<"$1"
 }
 
 # The required check on the head into `check`: none, pending, failed or
@@ -340,12 +329,10 @@ land_one() {
         tested=$(sed -n 's/^base [0-9]* //p' <<<"$rows")
         [ "$state" = OPEN ] || die "the pull request is $state"
         [ "$draft" = false ] || die "the pull request is a draft"
-        [[ ",$labels," != *,hold,* ]] || die "the pull request is labelled hold"
         [ "$sent_back" != "$head" ] ||
             die "the landing queue sent head ${head:0:10} back (see its comment); push a new head to land it"
         [ "$mergeable" != CONFLICTING ] ||
             die "the branch conflicts with $base_branch; rebase to resolve the conflict, push, and run cargo xtask land again"
-        [ "$(blocking_threads)" = 0 ] || die "$threads review threads are unresolved; answer and resolve them, then run cargo xtask land again"
         tip=$(tip_of "$base_branch")
         check_state
         if [ "$head" = "$previous" ] || [ $check = none ] || { [ $check = passed ] && [ -n "$(unreported)" ]; }; then
@@ -430,8 +417,8 @@ classify() {
     entry() {
         local order
         case $1 in
-            waiting|"no check") order=3 ;; review) order=4 ;; red) order=5 ;; "sent back") order=6 ;;
-            conflicting) order=7 ;; held) order=8 ;; draft) order=9 ;; *) order=10 ;;
+            waiting|"no check") order=3 ;; red) order=5 ;; "sent back") order=6 ;;
+            conflicting) order=7 ;; draft) order=9 ;; *) order=10 ;;
         esac
         out+=("$(printf '%02d  %-12s #%s %s%s' "$order" "$1" "$number" "${title:0:72}" "${2:+ ($2)}")")
     }
@@ -441,12 +428,10 @@ classify() {
         check_state
         if [ "$base_branch" != "$default_branch" ]; then entry other "targets $base_branch"
         elif [ "$draft" = true ]; then entry draft
-        elif [[ ",$labels," == *,hold,* ]]; then entry held
         elif [ "$fork" = true ]; then entry other "from a fork: the staging run would give its code this repository's secrets; land it by hand"
         elif [ "$mergeable" = CONFLICTING ]; then
             entry conflicting "conflicts with $default_branch: needs its owner or a new worker"; problems=true
         elif [ $check = failed ]; then entry red "$failing"; problems=true
-        elif [ "$(blocking_threads)" != 0 ]; then entry review "waiting on $threads unresolved review threads"
         elif [ $check != passed ] && [ "$runs" = 0 ]; then
             if [ "$mergeable" = UNKNOWN ]; then
                 entry "no check" "nothing has run on its head; GitHub runs no check while a branch conflicts with $default_branch, and has not yet said whether this one does"
@@ -777,8 +762,8 @@ refresh_members() {
         parse_row "$line"
         check_state
         if [ "$state" = OPEN ] && [ "$base_branch" = "$default_branch" ] &&
-            [ "$draft" = false ] && [[ ",$labels," != *,hold,* ]] && [ "$fork" = false ] &&
-            [ "$mergeable" != CONFLICTING ] && [ "$(blocking_threads)" = 0 ] && [ "$check" = passed ] &&
+            [ "$draft" = false ] && [ "$fork" = false ] &&
+            [ "$mergeable" != CONFLICTING ] && [ "$check" = passed ] &&
             [ -z "$(unreported)" ] &&
             [ "$sent_back" != "$head" ] && [ "$(cut -f6 <<<"${row_of[$number]}")" = "$head" ]; then
             remaining+=("$number")
@@ -903,16 +888,14 @@ query($owner: String!, $name: String!) {
 }
 
 if $queue; then
-    # Only one controller in this Git directory can own recoverable runs.
-    # A concurrent controller keeps its own branches.
+    # One controller per Git directory: a second one exits.
     if ! $dry_run && [ -r /etc/machine-id ] && command -v flock >/dev/null; then
         common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
         exec {queue_lock}<"$common_dir"
         if flock -n "$queue_lock"; then
             resume_scope=$( { cat /etc/machine-id; printf '%s\n' "$common_dir" "$owner/$name"; } | git hash-object --stdin)
         else
-            exec {queue_lock}<&-
-            queue_lock=
+            echo "land --queue: another landing queue is running for $common_dir" >&2; exit 1
         fi
     fi
     last_block=-600

@@ -27,30 +27,26 @@ Measure actual resource/throughput tradeoffs; host tuning belongs to the host.
 
 ## Development and delivery
 
-Enter `nix develop` or the declared direnv. [Development](docs/development.md)
-owns commands. `cargo xtask test -p <crate> [-E 'test(<name>)']` gives focused
-feedback; `cargo xtask check` performs the comprehensive checks. Native
-AgentCTL host operations are optional conveniences. Use the exact
-revision and verify real product behavior for shared interface changes.
+[Development](docs/development.md) owns commands. On the workstation run
+every Cargo or xtask build, check and test as a declared operation of the
+`polylogue_sinex_common` project: `agentctl job start --project <checkout>
+compile|focused|check -- <args>` (`focused -- -p <crate> -E 'test(<name>)'`).
+Cargo started from an agent shell has no memory ceiling and has caused a
+host OOM. Plain `cargo xtask` in `nix develop` is for cloud sessions. Verify
+real product behavior at the exact revision for shared interface changes.
 
-Develop one coherent batch across common and both callers; select shared
-or isolated checkouts according to overlap. Read the relevant consumers,
-edit connected changes, and review the integrated diff. Do not require
-one PR per helper or worker. Branch from `origin/master`, stage explicit
-paths, preserve other edits, commit why. Master requires hosted `check`.
-`cargo xtask land <n>` owns the normal tested landing; don't bypass
-protection. Rebase for actual conflicts. PRs describe behavior, reasons,
-verification and any product changes needed; include the owning
-`Task: <id>` where the workflow needs it. Fix a broken default branch.
+Change common and both callers as one batch. Branch from `origin/master`,
+stage explicit paths, preserve other edits, commit why. Master requires
+hosted `check`. `cargo xtask land <n>` owns the normal tested landing; don't
+bypass protection. Leave unfinished work as a draft PR. Rebase for actual
+conflicts. PRs describe behavior, reasons, verification and any product
+changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
 local linking. Use `cargo xtask link-common` in each affected product;
 unlink before committing its lock. Common's product matrix qualifies the
 combined changes. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
-Retire temporary worktrees and build/scratch artifacts once the integrated
-result is delivered. No permanent copy or wrapper to compensate for a
-migration not finished.
 
 Public code, docs, fixtures, PRs and task exports contain no private
 captures, credentials, personal data or excerpts of private analyses.
