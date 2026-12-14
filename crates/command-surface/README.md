@@ -570,9 +570,10 @@ one process serves a session and its subagents. It parses with
 `parse_mcp_proxy_call`, which marks an ID derived from the call alone with
 `DERIVED_REQUEST` (`mcp-derived:`). Every dispatch path of `OperationTable`
 then applies `RunnableRequest::scoped_to(caller)`: for a caller whose
-authorship arrived via MCP, the marked ID becomes BLAKE3 over the canonical
-JSON of the computed author and the derived ID, under the
-`command-surface-derived-request` domain. Two sessions' identical calls are
+authorship arrived via MCP, the marked ID becomes BLAKE3 over the computed
+author's text form, a NUL byte and the derived ID, the bytes Polylogue's daemon
+hashed before, so a retry across that change keeps its ID. An MCP or HTTP call
+whose explicit `request_id` starts with the marker is refused. Two sessions' identical calls are
 two requests; one session's retry is a repeat. Another caller's request and an
 explicit ID are unchanged. The daemon must give a proxied MCP call's `Caller`
 its computed authorship with `via: mcp`.
@@ -738,10 +739,13 @@ A line answers with `StepReport<R>` per step, `R` being the product's reply:
 `done` (reply and undo lines), `failed`, `stopped_early` (the part that took
 effect, its undo lines and the failure), `not_run` after a failure, and
 `would_do` for a dry run (what it would do and the refusal it would meet, which
-is not a failure). `steps_outcome(reports, value)` decides the line's outcome:
-`Ok` without a failure, `ErrorAfter` when the failing step stopped early or a
-step before it committed, so what completed reaches the caller beside the
-failure, and a plain `Error` when nothing took effect. These types are wire
+is not a failure). `steps_outcome(reports, merged, line_failure, value)`
+decides the line's outcome. The first failed step decides, then a failure of
+the line itself after its steps (an undelivered report), then `merged`, the
+`Ok`, `Empty` or `Degraded` outcome the completed steps merged to. A failure
+is `ErrorAfter` when the failing step stopped early or a step before it
+committed, so what completed reaches the caller beside the failure, and a
+plain `Error` when nothing took effect. These types are wire
 vocabulary and need no `runtime` feature.
 
 ## Generated declarations
@@ -775,5 +779,6 @@ failure)` adds the shared footer (caret, hint, suggestion, candidates).
 result every MCP server returns, including a proxy that forwards the call: the
 declared text rendering and footer as the text part, the answer as
 `structuredContent` with `used_tokens` measured on that text, and `isError`.
-With `format: text` a successful answer's rows travel in the text part only;
-the envelope says `value_in_text` and the structured part omits `value`.
+With `format: text` rendered rows travel in the text part only, including
+what completed before an `ErrorAfter` failure; the envelope says
+`value_in_text` and the structured part omits `value`.

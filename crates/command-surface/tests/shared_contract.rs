@@ -283,12 +283,15 @@ fn step_reports_round_trip_and_decide_the_outcome() {
     // After a committed step the failure travels with what completed.
     let reports = vec![done.clone(), failed.clone(), rest.clone()];
     assert!(matches!(
-        steps_outcome(&reports, "value"),
+        steps_outcome(&reports, Outcome::Ok(()), None, "value"),
         Outcome::ErrorAfter { value: "value", ref error } if error.message == "changed"
     ));
     // Nothing took effect: a plain error.
     let first = vec![failed.clone(), rest];
-    assert!(matches!(steps_outcome(&first, ()), Outcome::Error(_)));
+    assert!(matches!(
+        steps_outcome(&first, Outcome::Ok(()), None, ()),
+        Outcome::Error(_)
+    ));
     // A step that stopped early kept part of its effects.
     let partial = vec![StepReport {
         verb: "archive".into(),
@@ -300,7 +303,7 @@ fn step_reports_round_trip_and_decide_the_outcome() {
         },
     }];
     assert!(matches!(
-        steps_outcome(&partial, ()),
+        steps_outcome(&partial, Outcome::Ok(()), None, ()),
         Outcome::ErrorAfter { .. }
     ));
     // A dry run's refusal is not a failure.
@@ -312,7 +315,45 @@ fn step_reports_round_trip_and_decide_the_outcome() {
             refusal: Some(Failure::new(FailureKind::Refused, "needs all")),
         },
     }];
-    assert!(matches!(steps_outcome(&dry, ()), Outcome::Ok(())));
+    assert!(matches!(
+        steps_outcome(&dry, Outcome::Ok(()), None, ()),
+        Outcome::Ok(())
+    ));
+    // Completed steps keep what they merged to.
+    let done_only = vec![done.clone()];
+    assert_eq!(
+        steps_outcome(
+            &done_only,
+            Outcome::Degraded {
+                value: (),
+                missing: vec!["index".into()]
+            },
+            None,
+            1
+        ),
+        Outcome::Degraded {
+            value: 1,
+            missing: vec!["index".into()]
+        }
+    );
+    assert_eq!(
+        steps_outcome::<Value, _>(&[], Outcome::Empty(()), None, 1),
+        Outcome::Empty(1)
+    );
+    // A failure of the line after every step was done keeps their effects.
+    let delivery = Failure::new(FailureKind::Io, "report not delivered");
+    assert_eq!(
+        steps_outcome(&done_only, Outcome::Ok(()), Some(delivery.clone()), 1),
+        Outcome::ErrorAfter {
+            value: 1,
+            error: delivery.clone()
+        }
+    );
+    let read_only = vec![StepReport::<Value>::not_run("read")];
+    assert_eq!(
+        steps_outcome(&read_only, Outcome::Ok(()), Some(delivery.clone()), 1),
+        Outcome::Error(delivery)
+    );
     assert_eq!(steps_failure(&[done, failed]).unwrap().message, "changed");
 }
 
@@ -354,6 +395,14 @@ async fn a_proxy_derived_id_is_scoped_by_the_computed_author() {
         )
         .unwrap();
     assert_eq!(explicit.request_id, "mine");
+    assert!(
+        declarations
+            .parse_mcp_proxy_call(
+                "example_read",
+                json!({"arguments": {"selection": "topic"}, "request_id": format!("{DERIVED_REQUEST}forged")})
+            )
+            .is_err()
+    );
 
     let run = |caller: Caller| {
         let table = &table;
@@ -372,6 +421,16 @@ async fn a_proxy_derived_id_is_scoped_by_the_computed_author() {
     assert_ne!(run(mcp_caller("agent:codex:two")).await, one);
     // Only an MCP caller's derived ID is rewritten.
     let scoped = proxied.clone().scoped_to(&mcp_caller("agent:codex:one"));
+    // The bytes Polylogue's daemon hashed: author, NUL, derived ID.
+    let pinned = RunnableRequest {
+        request_id: format!("{DERIVED_REQUEST}same-call"),
+        ..proxied.clone()
+    }
+    .scoped_to(&mcp_caller("agent:codex:one"));
+    assert_eq!(
+        pinned.request_id,
+        "32e7cb0b0fbb9d57df8e46e29ca4d4e3cb898999f99f06165173528946ab5278"
+    );
     assert_eq!(scoped.request_id.len(), 64);
     assert_eq!(proxied.clone().scoped_to(&Caller::default()), proxied);
     assert_eq!(
@@ -403,6 +462,25 @@ fn the_mcp_result_sends_rendered_rows_once() {
     let result = declarations.mcp_result(Some(&json_request), Answer::ok(json!(["a"])));
     assert_eq!(result["structuredContent"]["value"], json!(["a"]));
 
+    // What completed before a failure is rendered once, in the text part.
+    let after = declarations.mcp_result(
+        Some(&request),
+        Answer {
+            outcome: Outcome::ErrorAfter {
+                value: json!(["a"]),
+                error: Failure::new(FailureKind::Conflict, "changed"),
+            },
+            envelope: Envelope::default(),
+        },
+    );
+    let text = after["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("rows: [\"a\"]\nerror (conflict): changed\n"),
+        "{text}"
+    );
+    assert!(after["structuredContent"].get("value").is_none());
+    assert_eq!(after["structuredContent"]["value_in_text"], true);
+    assert_eq!(after["isError"], true);
     let failed = declarations.mcp_result(
         None,
         Answer::error(Failure::new(FailureKind::BadRequest, "no").with_code("bad_request")),

@@ -766,7 +766,8 @@ impl RunnableRequest {
     /// The request with a proxy-derived ID ([`DERIVED_REQUEST`]) made the
     /// author's: BLAKE3 over the canonical JSON of the author the accepting
     /// transport computed and the derived ID. Only an MCP caller's derived ID
-    /// is scoped; any other request is returned unchanged. Every dispatch
+    /// is scoped; any other request is returned unchanged. The ID is BLAKE3
+    /// of the author's text form, a NUL byte and the derived ID. Every dispatch
     /// path of `OperationTable` applies it, so products need not.
     pub fn scoped_to(self, caller: &Caller) -> Self {
         let Some(authorship) = caller
@@ -778,13 +779,13 @@ impl RunnableRequest {
         let Some(derived) = self.request_id.strip_prefix(DERIVED_REQUEST) else {
             return self;
         };
-        let request_id = canonical_json::canonical_hash(
-            "command-surface-derived-request",
-            &(authorship.author.to_string(), derived),
-        )
-        .expect("text tuples serialize")
-        .to_hex()
-        .to_string();
+        // The bytes Polylogue's daemon hashed before this moved here, so a
+        // call retried across that change keeps its ID.
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(authorship.author.to_string().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(derived.as_bytes());
+        let request_id = hasher.finalize().to_hex().to_string();
         Self { request_id, ..self }
     }
 }
@@ -902,6 +903,11 @@ impl OperationDeclarations {
     ) -> Result<RunnableRequest, Failure> {
         self.validate_steps(&operation, &call.arguments)?;
         let request_id = match call.request_id {
+            Some(id) if id.starts_with(DERIVED_REQUEST) => {
+                return Err(bad_request(format!(
+                    "request_id must not start with {DERIVED_REQUEST}, which marks an ID derived from the call"
+                )));
+            }
             Some(id) => id,
             None => canonical_json::canonical_hash(
                 "command-surface-request",
@@ -957,12 +963,22 @@ impl OperationDeclarations {
     /// that forwards the call to its daemon builds its result here too.
     pub fn mcp_result(&self, request: Option<&RunnableRequest>, answer: Answer<Value>) -> Value {
         let format = request.map_or(Format::Text, |request| request.format);
+        // A failure's completed value is rendered only for a known request row.
+        let value_rendered = request.is_some_and(|request| {
+            self.spec_named(&request.operation)
+                .is_some_and(|spec| spec.kind != crate::OperationKind::Stream)
+        });
         let RenderedAnswer {
             mut answer,
             value_text,
             footer,
         } = self.render_answer(Via::Mcp, request, answer, TextStyle::Plain);
-        if format == Format::Text && !answer.is_error() {
+        let in_text = match &answer.outcome {
+            Outcome::Error(_) => false,
+            Outcome::ErrorAfter { .. } => value_rendered,
+            _ => true,
+        };
+        if format == Format::Text && in_text {
             // The rows are in the text part; the structured part says so
             // instead of sending them twice.
             answer.envelope.value_in_text = true;

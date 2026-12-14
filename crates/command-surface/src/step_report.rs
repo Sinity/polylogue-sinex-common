@@ -85,27 +85,38 @@ pub fn steps_failure<R>(reports: &[StepReport<R>]) -> Option<&Failure> {
     reports.iter().find_map(|report| report.outcome.failure())
 }
 
-/// The outcome of a line whose `value` holds `reports`. Without a failure it
-/// is `Ok`. A failure after committed steps, or in a step that stopped
-/// early, is `ErrorAfter`: the value travels beside the failure, so the
-/// completed steps' replies and undo lines reach the caller. A failure
-/// before anything took effect is a plain `Error`.
-pub fn steps_outcome<R, V>(reports: &[StepReport<R>], value: V) -> Outcome<V> {
-    let Some(failed) = reports
+/// The outcome of a line whose `value` holds `reports`.
+///
+/// `merged` is the outcome the completed steps merged to (`Ok`, `Empty` or
+/// `Degraded` with what is missing); `line_failure` is a failure of the line
+/// itself after its steps, such as an undelivered report. The first failed
+/// step decides first, then `line_failure`, then `merged`. A failure after
+/// committed steps, or in a step that stopped early, is `ErrorAfter`: the
+/// value travels beside the failure, so the completed steps' replies and
+/// undo lines reach the caller. A failure before anything took effect is a
+/// plain `Error`. An error `merged` is returned as it is.
+pub fn steps_outcome<R, V>(
+    reports: &[StepReport<R>],
+    merged: Outcome<()>,
+    line_failure: Option<Failure>,
+    value: V,
+) -> Outcome<V> {
+    let failed = reports
         .iter()
-        .position(|report| report.outcome.failure().is_some())
-    else {
-        return Outcome::Ok(value);
+        .position(|report| report.outcome.failure().is_some());
+    let (error, before) = match (failed, line_failure) {
+        (Some(failed), _) => (
+            reports[failed]
+                .outcome
+                .failure()
+                .expect("found a failure")
+                .clone(),
+            &reports[..=failed],
+        ),
+        (None, Some(error)) => (error, reports),
+        (None, None) => return merged.map(|()| value),
     };
-    let error = reports[failed]
-        .outcome
-        .failure()
-        .expect("found a failure")
-        .clone();
-    if reports[..=failed]
-        .iter()
-        .any(|report| report.outcome.committed())
-    {
+    if before.iter().any(|report| report.outcome.committed()) {
         Outcome::ErrorAfter { value, error }
     } else {
         Outcome::Error(error)
