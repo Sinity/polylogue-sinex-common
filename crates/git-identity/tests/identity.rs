@@ -2,7 +2,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use git_identity::{Unavailable, observe_reusing, observe_within, root_set, without_credentials};
+use git_identity::{
+    KnownRoots, Unavailable, observe_reusing, observe_within, remote, root_commits, root_set,
+    without_credentials,
+};
 
 const BUDGET: Duration = Duration::from_secs(20);
 
@@ -149,9 +152,10 @@ fn root_set_drops_boundaries_and_repeats() {
 #[test]
 fn outside_a_repository_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        observe_within(dir.path(), BUDGET),
-        Err(Unavailable::NotARepository)
+    let observed = observe_within(dir.path(), BUDGET);
+    assert!(
+        matches!(observed, Err(Unavailable::NotARepository)),
+        "{observed:?}"
     );
 }
 
@@ -160,9 +164,10 @@ fn a_passed_deadline_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     repo(dir.path());
     commit(dir.path(), "a");
-    assert_eq!(
-        observe_within(dir.path(), Duration::ZERO),
-        Err(Unavailable::DeadlinePassed)
+    let observed = observe_within(dir.path(), Duration::ZERO);
+    assert!(
+        matches!(observed, Err(Unavailable::DeadlinePassed)),
+        "{observed:?}"
     );
 }
 
@@ -188,21 +193,21 @@ fn the_parts_answer_alone() {
     repo(dir.path());
     let deadline = std::time::Instant::now() + BUDGET;
     assert_eq!(
-        git_identity::root_commits(dir.path(), deadline),
-        Ok(Vec::new())
+        git_identity::root_commits(dir.path(), deadline).unwrap(),
+        Vec::<String>::new()
     );
     git(
         dir.path(),
         &["remote", "add", "origin", "https://u:p@example.invalid/r"],
     );
     assert_eq!(
-        git_identity::remote(dir.path(), deadline),
-        Ok(Some("https://example.invalid/r".to_owned()))
+        git_identity::remote(dir.path(), deadline).unwrap(),
+        Some("https://example.invalid/r".to_owned())
     );
     let root = commit(dir.path(), "a");
     assert_eq!(
-        git_identity::root_commits(dir.path(), deadline),
-        Ok(vec![root])
+        git_identity::root_commits(dir.path(), deadline).unwrap(),
+        vec![root]
     );
 }
 
@@ -353,8 +358,86 @@ fn an_incomplete_walk_is_unavailable_instead_of_an_empty_known_set() {
         .join(&root[..2])
         .join(&root[2..]);
     std::fs::rename(object, dir.path().join("held-root-object")).unwrap();
+    let observed = observe_reusing(dir.path(), Instant::now() + BUDGET, None);
+    assert!(
+        matches!(&observed, Err(Unavailable::GitFailed { code: Some(128), stderr }) if !stderr.is_empty()),
+        "{observed:?}"
+    );
+}
+
+#[test]
+fn a_repository_without_a_commit_is_not_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    let observed = observe_within(dir.path(), BUDGET);
+    assert!(
+        matches!(observed, Err(Unavailable::NotARepository)),
+        "{observed:?}"
+    );
     assert_eq!(
-        observe_reusing(dir.path(), Instant::now() + BUDGET, None),
-        Err(Unavailable::Unreadable)
+        root_commits(dir.path(), Instant::now() + BUDGET).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_broken_configuration_is_reported_as_git_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    commit(dir.path(), "a");
+    std::fs::write(dir.path().join(".git/config"), "[core\nbroken").unwrap();
+    for observed in [
+        observe_within(dir.path(), BUDGET).map(drop),
+        remote(dir.path(), Instant::now() + BUDGET).map(drop),
+        root_commits(dir.path(), Instant::now() + BUDGET).map(drop),
+    ] {
+        let Err(error) = observed else {
+            panic!("a broken configuration gave an answer")
+        };
+        let message = error.to_string();
+        assert!(message.starts_with("git failed: 128: "), "{message}");
+        assert!(message.contains("config"), "{message}");
+    }
+}
+
+#[test]
+fn expected_negative_answers_are_not_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    let root = commit(dir.path(), "a");
+    let head = commit(dir.path(), "b");
+    git(dir.path(), &["checkout", "-q", "--detach"]);
+    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    assert_eq!(identity.branch, None);
+    assert_eq!(identity.remote, None);
+    assert_eq!(remote(dir.path(), Instant::now() + BUDGET).unwrap(), None);
+    // A known head that is not an ancestor of HEAD makes a full walk.
+    let unrelated = KnownRoots {
+        head: head.clone(),
+        shallow: String::new(),
+        root_commits: vec!["unrelated".to_owned()],
+    };
+    git(dir.path(), &["checkout", "-q", &root]);
+    let (identity, _) =
+        observe_reusing(dir.path(), Instant::now() + BUDGET, Some(&unrelated)).unwrap();
+    assert_eq!(identity.root_commits, [root]);
+}
+
+#[test]
+fn failures_name_their_cause() {
+    let error = Unavailable::GitFailed {
+        code: Some(128),
+        stderr: "fatal: detected dubious ownership".to_owned(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "git failed: 128: fatal: detected dubious ownership"
+    );
+    let missing = Unavailable::GitMissing(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+    assert!(std::error::Error::source(&missing).is_some());
+    assert!(
+        missing
+            .to_string()
+            .starts_with("git could not be started: ")
     );
 }

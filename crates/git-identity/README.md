@@ -34,8 +34,12 @@ replacement objects and lazy fetching off, so a caller's `GIT_DIR` or a
 partial clone cannot change the answer or reach the network. Output goes to a
 temporary file so a large answer never blocks Git, and every query shares the
 one deadline. `Unavailable` says why no identity could be read: not a
-repository with a commit, Git missing, the deadline passed, or an unreadable
-answer.
+repository with a commit, Git could not be started, the deadline passed, an
+unreadable answer, or Git failed (its exit code and the end of its stderr,
+as for dubious ownership, a corrupt repository or a broken configuration).
+Only a query's expected "no" is an answer rather than an error: `HEAD` not
+an ancestor, no `origin`, a detached `HEAD`. Git runs with `LC_ALL=C` so a
+missing repository is recognized by its message.
 
 `without_credentials`, `root_set` and `repository_of` are the pieces callers
 that already hold Git's output use.

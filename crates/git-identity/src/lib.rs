@@ -28,7 +28,7 @@
 //!   query shares one deadline.
 
 use std::fs;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -62,31 +62,62 @@ pub struct KnownRoots {
 }
 
 /// Why no identity could be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Unavailable {
     /// The directory is not inside a repository, or the repository has no
     /// commit yet.
     NotARepository,
     /// Git could not be started.
-    GitMissing,
+    GitMissing(std::io::Error),
     /// The deadline passed before Git answered.
     DeadlinePassed,
-    /// Git's answer was not text, or a temporary file could not be made.
-    Unreadable,
+    /// Git's answer was not text, or it or a temporary file could not be
+    /// read, written or waited for.
+    Unreadable(std::io::Error),
+    /// Git ran and failed, for example on dubious ownership, a corrupt
+    /// repository or a broken configuration.
+    GitFailed {
+        /// The exit code; none when Git was ended by a signal.
+        code: Option<i32>,
+        /// The end of what Git wrote to stderr, at most
+        /// [`STDERR_TAIL`] bytes.
+        stderr: String,
+    },
 }
+
+/// How many trailing bytes of Git's stderr a [`Unavailable::GitFailed`] keeps.
+pub const STDERR_TAIL: usize = 4096;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Unavailable::NotARepository => "not in a repository with a commit",
-            Unavailable::GitMissing => "git could not be started",
-            Unavailable::DeadlinePassed => "git did not answer before the deadline",
-            Unavailable::Unreadable => "git's answer could not be read",
-        })
+        match self {
+            Unavailable::NotARepository => f.write_str("not in a repository with a commit"),
+            Unavailable::GitMissing(error) => write!(f, "git could not be started: {error}"),
+            Unavailable::DeadlinePassed => f.write_str("git did not answer before the deadline"),
+            Unavailable::Unreadable(error) => write!(f, "git's answer could not be read: {error}"),
+            Unavailable::GitFailed { code, stderr } => {
+                match code {
+                    Some(code) => write!(f, "git failed: {code}")?,
+                    None => f.write_str("git failed: killed by a signal")?,
+                }
+                if stderr.is_empty() {
+                    Ok(())
+                } else {
+                    write!(f, ": {stderr}")
+                }
+            }
+        }
     }
 }
 
-impl std::error::Error for Unavailable {}
+impl std::error::Error for Unavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Unavailable::GitMissing(error) | Unavailable::Unreadable(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Reads the identity of the repository holding `dir`, giving up at
 /// `deadline`.
@@ -101,17 +132,16 @@ pub fn observe_reusing(
     deadline: Instant,
     known: Option<&KnownRoots>,
 ) -> Result<(Identity, KnownRoots), Unavailable> {
-    let run = |args: &[&str]| git(dir, args, deadline, None);
-    let common_dir = required(run(&[
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-    ]))?;
-    let head = required(run(&["rev-parse", "--verify", "HEAD"]))?;
+    let run = |args: &[&str], negative: &[i32]| git(dir, args, negative, deadline, None);
+    let common_dir = answer(run(
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        &[],
+    ))?;
+    let head = required(run(HEAD, &[1]))?;
     let shallow = shallow_state(&common_dir)?;
     let root_commits = root_commits_of(dir, &head, &shallow, known, deadline)?;
-    let branch =
-        run(&["symbolic-ref", "--quiet", "--short", "HEAD"])?.filter(|branch| !branch.is_empty());
+    let branch = run(&["symbolic-ref", "--quiet", "--short", "HEAD"], &[1])?
+        .filter(|branch| !branch.is_empty());
     let remote = remote(dir, deadline)?;
     let known = KnownRoots {
         head: head.clone(),
@@ -134,11 +164,12 @@ pub fn observe_reusing(
 /// sorted, shallow boundaries left out. Empty when `HEAD` names no commit or
 /// the history reaches no real root.
 pub fn root_commits(dir: &Path, deadline: Instant) -> Result<Vec<String>, Unavailable> {
-    match git(dir, &["rev-parse", "--verify", "HEAD"], deadline, None)? {
+    match git(dir, HEAD, &[1], deadline, None)? {
         Some(head) if !head.is_empty() => {
-            let common = required(git(
+            let common = answer(git(
                 dir,
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                &[],
                 deadline,
                 None,
             ))?;
@@ -151,16 +182,19 @@ pub fn root_commits(dir: &Path, deadline: Instant) -> Result<Vec<String>, Unavai
 /// The `origin` remote of the repository holding `dir`, with credentials
 /// removed; none when there is no `origin`.
 pub fn remote(dir: &Path, deadline: Instant) -> Result<Option<String>, Unavailable> {
-    Ok(git(dir, &["remote", "get-url", "origin"], deadline, None)?
-        .filter(|url| !url.is_empty())
-        .map(|url| without_credentials(&url)))
+    // `git remote get-url` exits 2 when the remote does not exist.
+    Ok(
+        git(dir, &["remote", "get-url", "origin"], &[2], deadline, None)?
+            .filter(|url| !url.is_empty())
+            .map(|url| without_credentials(&url)),
+    )
 }
 
 fn shallow_state(common_dir: &str) -> Result<String, Unavailable> {
     match fs::read_to_string(Path::new(common_dir).join("shallow")) {
         Ok(shallow) => Ok(shallow),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(_) => Err(Unavailable::Unreadable),
+        Err(error) => Err(Unavailable::Unreadable(error)),
     }
 }
 
@@ -183,14 +217,17 @@ fn root_commits_of(
     }
     // Git must walk the captured boundary state, not a different file installed
     // by a concurrent fetch while the query runs.
-    let mut snapshot = tempfile::NamedTempFile::new().map_err(|_| Unavailable::Unreadable)?;
+    let mut snapshot = tempfile::NamedTempFile::new().map_err(Unavailable::Unreadable)?;
     snapshot
         .write_all(shallow.as_bytes())
-        .map_err(|_| Unavailable::Unreadable)?;
-    let run = |args: &[&str]| git(dir, args, deadline, Some(snapshot.path()));
+        .map_err(Unavailable::Unreadable)?;
+    let run =
+        |args: &[&str], negative: &[i32]| git(dir, args, negative, deadline, Some(snapshot.path()));
     let mut roots = Vec::new();
     let exclude = match known {
-        Some(known) if run(&["merge-base", "--is-ancestor", &known.head, head])?.is_some() => {
+        Some(known)
+            if run(&["merge-base", "--is-ancestor", &known.head, head], &[1])?.is_some() =>
+        {
             roots.extend(known.root_commits.iter().cloned());
             Some(format!("^{}", known.head))
         }
@@ -200,7 +237,7 @@ fn root_commits_of(
     if let Some(exclude) = &exclude {
         arguments.push(exclude);
     }
-    let observed = run(&arguments)?.ok_or(Unavailable::Unreadable)?;
+    let observed = answer(run(&arguments, &[]))?;
     roots.extend(root_set(&observed, shallow));
     roots.sort();
     roots.dedup();
@@ -245,24 +282,37 @@ pub fn repository_of(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Names the commit `HEAD` names; exits 1 without output when there is none.
+const HEAD: &[&str] = &["rev-parse", "--verify", "--quiet", "HEAD"];
+
 fn required(answer: Result<Option<String>, Unavailable>) -> Result<String, Unavailable> {
     answer?
         .filter(|text| !text.is_empty())
         .ok_or(Unavailable::NotARepository)
 }
 
-/// Runs one Git query. `Ok(None)` means Git refused; a successful answer can
-/// be empty (as with --is-ancestor). `Err` means no answer could be obtained.
+/// The answer of a query that has no expected negative exit.
+fn answer(answer: Result<Option<String>, Unavailable>) -> Result<String, Unavailable> {
+    Ok(answer?.expect("a query without negative exits answers or fails"))
+}
+
+/// Runs one Git query. `Ok(None)` means Git gave one of the `negative` exit
+/// codes, the query's expected "no"; a successful answer can be empty (as
+/// with --is-ancestor). Any other failure is an error: outside a repository
+/// `NotARepository`, otherwise `GitFailed` with Git's exit code and the end
+/// of its stderr.
 fn git(
     dir: &Path,
     args: &[&str],
+    negative: &[i32],
     deadline: Instant,
     shallow: Option<&Path>,
 ) -> Result<Option<String>, Unavailable> {
     if Instant::now() >= deadline {
         return Err(Unavailable::DeadlinePassed);
     }
-    let mut output = tempfile::tempfile().map_err(|_| Unavailable::Unreadable)?;
+    let mut output = tempfile::tempfile().map_err(Unavailable::Unreadable)?;
+    let mut errors = tempfile::tempfile().map_err(Unavailable::Unreadable)?;
     let mut command = Command::new("git");
     command
         .arg("--no-optional-locks")
@@ -270,9 +320,11 @@ fn git(
         .arg(dir)
         .args(args)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(
+            errors.try_clone().map_err(Unavailable::Unreadable)?,
+        ))
         .stdout(Stdio::from(
-            output.try_clone().map_err(|_| Unavailable::Unreadable)?,
+            output.try_clone().map_err(Unavailable::Unreadable)?,
         ));
     for name in [
         "GIT_DIR",
@@ -285,7 +337,10 @@ fn git(
     ] {
         command.env_remove(name);
     }
+    // Untranslated messages, so "not a git repository" can be recognized.
     command
+        .env("LC_ALL", "C")
+        .env_remove("LANGUAGE")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env(
@@ -295,28 +350,52 @@ fn git(
     if let Some(shallow) = shallow {
         command.env("GIT_SHALLOW_FILE", shallow);
     }
-    let mut child = command.spawn().map_err(|_| Unavailable::GitMissing)?;
+    let mut child = command.spawn().map_err(Unavailable::GitMissing)?;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            _ => {
+            waited => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Unavailable::DeadlinePassed);
+                return Err(match waited {
+                    Err(error) => Unavailable::Unreadable(error),
+                    _ => Unavailable::DeadlinePassed,
+                });
             }
         }
     };
     if !status.success() {
-        return Ok(None);
+        if let Some(code) = status.code()
+            && negative.contains(&code)
+        {
+            return Ok(None);
+        }
+        let stderr = stderr_tail(&mut errors).map_err(Unavailable::Unreadable)?;
+        if stderr.contains("not a git repository") {
+            return Err(Unavailable::NotARepository);
+        }
+        return Err(Unavailable::GitFailed {
+            code: status.code(),
+            stderr,
+        });
     }
-    output.rewind().map_err(|_| Unavailable::Unreadable)?;
+    output.rewind().map_err(Unavailable::Unreadable)?;
     let mut text = String::new();
     output
         .read_to_string(&mut text)
-        .map_err(|_| Unavailable::Unreadable)?;
+        .map_err(Unavailable::Unreadable)?;
     let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
     Ok(Some(text))
+}
+
+/// The last [`STDERR_TAIL`] bytes Git wrote to stderr, trimmed.
+fn stderr_tail(errors: &mut fs::File) -> std::io::Result<String> {
+    let length = errors.seek(SeekFrom::End(0))?;
+    errors.seek(SeekFrom::Start(length.saturating_sub(STDERR_TAIL as u64)))?;
+    let mut tail = Vec::new();
+    errors.read_to_end(&mut tail)?;
+    Ok(String::from_utf8_lossy(&tail).trim().to_owned())
 }
