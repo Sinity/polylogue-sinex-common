@@ -317,3 +317,19 @@ fn bidirectional_overrides_in_product_text_are_escaped() {
         "error (bad_value): name \\u{202e}txt.exe\\u{2066}x\\u{2069}\n"
     );
 }
+
+#[test]
+fn controls_in_product_text_are_written_as_hex_escapes() {
+    let declarations = declarations();
+    let failure = Failure::new(FailureKind::BadValue, "red \u{1b}[31m bell \u{7} c1 \u{9b}");
+    let text = declarations.render_answer(
+        Via::Cli,
+        None,
+        Answer::<Value>::error(failure),
+        TextStyle::Plain,
+    );
+    assert_eq!(
+        text.value_text,
+        "error (bad_value): red \\x1b[31m bell \\x07 c1 \\x9b\n"
+    );
+}
