@@ -474,7 +474,7 @@ async fn terminal_timeout_prints_runnable_lifted_followup() {
     .await;
     assert_eq!(cli.exit_code, 7);
     assert!(cli.stdout.is_empty());
-    assert!(cli.stderr.contains("error (timeout):"));
+    assert!(cli.stderr.contains("error (timeout: deadline_exceeded): "));
     assert!(
         cli.stderr
             .contains("--request-id request-identity --deadline none")
