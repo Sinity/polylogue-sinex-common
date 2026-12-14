@@ -267,6 +267,17 @@ job, even a killed one), otherwise a child of `/dev/shm`. Tests of real
 filesystem durability use `TEST_DURABLE_TMPDIR`. Nextest 0.9.143 or newer is
 required.
 
+`devkit::wait::until(what, ready)` blocks until `ready` holds and
+`wait::until_async` (feature `tokio`) awaits it on the tokio timer. Both fail
+after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set, so
+tests do not each choose their own limit.
+
+`devkit::process::Held::start(test, configure)` re-executes the test binary to
+run one worker test and returns once that worker has stopped itself at
+`process::stop_here()`; `Held::kill` then kills it exactly there. The worker
+returns at once unless `process::is_held_worker()`, so ordinary runs pass it.
+hashed-blobs' crash tests use it.
+
 ### PostgreSQL
 
 With the `pg` feature, devkit provides PostgreSQL for products with

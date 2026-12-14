@@ -565,8 +565,7 @@ fn create_directories(path: &Path) -> Result<()> {
 #[cfg(test)]
 fn boundary(point: &str) {
     if std::env::var("HASHED_BLOBS_CRASH_BOUNDARY").is_ok_and(|value| value == point) {
-        unsafe { libc::raise(libc::SIGSTOP) };
-        unreachable!("parent kills the stopped crash worker");
+        devkit::process::stop_here();
     }
 }
 #[cfg(test)]

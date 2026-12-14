@@ -45,20 +45,23 @@ pub(crate) fn as_owner_of<'a>(command: &'a mut Command, dir: &Path) -> &'a mut C
 /// test runner neither kills it with the test nor waits for it. It runs as
 /// `dir`'s owner ([`as_owner_of`]), which may not signal the owner, so it
 /// checks `/proc` for the owner instead.
-pub(crate) fn watch(owner: u32, dir: &Path, cleanup: &str) {
+/// Returns the watchdog, or none when it could not be started; a caller
+/// that does not wait for it may drop it.
+pub(crate) fn watch(owner: u32, dir: &Path, cleanup: &str) -> Option<std::process::Child> {
     let quoted = shell_quote(&dir.display().to_string());
     let script = format!(
         "while [ -d /proc/{owner} ] && [ -d {quoted} ]; do sleep 2; done; \
          if [ -d {quoted} ]; then {cleanup}; fi"
     );
-    let _ = as_owner_of(&mut Command::new("sh"), dir)
+    as_owner_of(&mut Command::new("sh"), dir)
         .arg("-c")
         .arg(script)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0)
-        .spawn();
+        .spawn()
+        .ok()
 }
 
 /// Cleanup for a server led by its own process group.

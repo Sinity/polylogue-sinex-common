@@ -1,10 +1,10 @@
 //! Real SIGKILL probes. The durable descriptor file stands in for a product
 //! transaction: each test reopens exclusively from the committed descriptor.
 use crate::{Extent, Preparation, Reader, SegmentWriter};
+use devkit::process::{is_held_worker, stop_here, Held};
 use std::{
     fs::File,
     io::{Read, Write},
-    process::{Command, Stdio},
 };
 fn commit(root: &std::path::Path, extent: &Extent) {
     let path = root.join("committed.new");
@@ -14,16 +14,12 @@ fn commit(root: &std::path::Path, extent: &Extent) {
     std::fs::rename(path, root.join("committed")).unwrap();
     File::open(root).unwrap().sync_all().unwrap();
 }
-fn stop() {
-    unsafe { libc::raise(libc::SIGSTOP) };
-    unreachable!("parent kills the stopped worker")
-}
 #[test]
 fn crash_worker() {
-    let Some(root) = std::env::var_os("HASHED_BLOBS_CRASH_ROOT") else {
+    if !is_held_worker() {
         return;
-    };
-    let root = std::path::PathBuf::from(root);
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("HASHED_BLOBS_CRASH_ROOT").unwrap());
     let boundary = std::env::var("HASHED_BLOBS_CRASH_BOUNDARY").unwrap();
     let committed = Extent::decode(&std::fs::read(root.join("committed")).unwrap()).unwrap();
     let mut writer =
@@ -42,7 +38,7 @@ fn crash_worker() {
 
     commit(&root, &group.extents[0]);
     if boundary == "commit" {
-        stop();
+        stop_here();
     }
     writer.acknowledge(&group).unwrap();
     let tail = writer
@@ -80,26 +76,12 @@ fn crash_leaves_only_a_tail_at_append_sync_commit_and_truncate() {
         commit(dir.path(), &first.extents[0]);
         writer.acknowledge(&first).unwrap();
         drop(writer);
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("writer::tests::crash_worker")
-            .arg("--nocapture")
-            .env("HASHED_BLOBS_CRASH_ROOT", dir.path())
-            .env("HASHED_BLOBS_CRASH_BOUNDARY", boundary)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut status = 0;
-        assert_eq!(
-            unsafe { libc::waitpid(child.id() as i32, &mut status, libc::WUNTRACED) },
-            child.id() as i32
-        );
-        assert!(
-            libc::WIFSTOPPED(status),
-            "worker failed before boundary {boundary}: {status}"
-        );
-        child.kill().unwrap();
-        assert!(!child.wait().unwrap().success());
+        let worker = Held::start("writer::tests::crash_worker", |worker| {
+            worker
+                .env("HASHED_BLOBS_CRASH_ROOT", dir.path())
+                .env("HASHED_BLOBS_CRASH_BOUNDARY", boundary);
+        });
+        assert!(!worker.kill().success());
         let committed =
             Extent::decode(&std::fs::read(dir.path().join("committed")).unwrap()).unwrap();
         let _writer =

@@ -19,6 +19,9 @@ libc = "0.2"
 
 tempfile = "3"
 
+[dev-dependencies]
+devkit = { path = "../devkit", default-features = false }
+
 # One integration-test binary per crate: each test file is a module of
 # tests/main.rs, so the crate and its dependencies link once.
 [[test]]

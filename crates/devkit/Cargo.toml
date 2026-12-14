@@ -25,6 +25,8 @@ history = ["runner", "dep:rusqlite", "dep:zstd"]
 # Benchmarks: a stratified sample of a corpus drawn once, measured processes
 # under a memory limit in systemd units, and builds compared by their ranges.
 bench = ["history"]
+# `wait::until_async`, sleeping on the tokio timer.
+tokio = ["dep:tokio"]
 
 [dependencies]
 blake3 = "1"
@@ -38,6 +40,7 @@ serde_json = "1"
 syn = { version = "2", optional = true, features = ["full", "parsing"] }
 proc-macro2 = { version = "1", optional = true, features = ["span-locations"] }
 zstd = { version = "0.13", optional = true }
+tokio = { version = "1", features = ["time"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

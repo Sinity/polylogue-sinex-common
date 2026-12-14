@@ -214,5 +214,8 @@ pub fn source_hash_excluding(
     })
 }
 
+mod held;
+pub use held::{Held, is_held_worker, stop_here};
+
 #[cfg(test)]
 mod tests;

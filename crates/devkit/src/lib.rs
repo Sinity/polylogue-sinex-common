@@ -73,6 +73,7 @@ pub mod coverage;
 #[cfg(feature = "cli")]
 pub mod fuzz;
 pub mod process;
+pub mod wait;
 
 #[cfg(feature = "cli")]
 pub mod vm;

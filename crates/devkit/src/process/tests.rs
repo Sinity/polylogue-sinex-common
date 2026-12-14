@@ -231,3 +231,38 @@ while :; do sleep 1; done
     child.stop().unwrap();
     assert_eq!(fs::read_to_string(finished).unwrap(), "done");
 }
+
+#[test]
+fn held_worker_writes_then_stops() {
+    if !is_held_worker() {
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("HELD_FIXTURE_DIR").unwrap());
+    fs::write(dir.join("before"), "written").unwrap();
+    if std::env::var_os("HELD_FIXTURE_EXIT_EARLY").is_some() {
+        std::process::exit(3);
+    }
+    stop_here()
+}
+
+#[test]
+fn a_held_worker_dies_exactly_at_its_fault_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = Held::start("process::tests::held_worker_writes_then_stops", |worker| {
+        worker.env("HELD_FIXTURE_DIR", dir.path());
+    });
+    assert!(dir.path().join("before").exists());
+    let status = held.kill();
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+}
+
+#[test]
+#[should_panic(expected = "ended before its fault point")]
+fn a_worker_that_exits_first_fails_the_test() {
+    let dir = tempfile::tempdir().unwrap();
+    Held::start("process::tests::held_worker_writes_then_stops", |worker| {
+        worker
+            .env("HELD_FIXTURE_DIR", dir.path())
+            .env("HELD_FIXTURE_EXIT_EARLY", "1");
+    });
+}
