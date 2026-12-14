@@ -275,7 +275,8 @@ required.
 
 `devkit::wait::until(what, ready)` blocks until `ready` holds and
 `wait::until_async` (feature `tokio`) awaits it on the tokio timer. Both fail
-after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set, so
+after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set (a
+positive number, at most 2880; anything else panics), so
 tests do not each choose their own limit.
 
 `devkit::process::Held::start(test, configure)` re-executes the test binary to

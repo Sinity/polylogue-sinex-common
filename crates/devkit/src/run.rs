@@ -550,12 +550,17 @@ impl Run {
         }
     }
 
-    /// Takes the reported test outcomes. A failed test fails the run even
-    /// when the test runner exited successfully.
+    /// Takes one step's reported test outcomes. A failed test among them
+    /// fails the step even when the test runner exited successfully; an
+    /// earlier step's failures are that step's.
     fn report_tests(&mut self, outcomes: Vec<TestOutcome>) -> Result {
+        let failed = outcomes
+            .iter()
+            .filter(|outcome| outcome.status == TestStatus::Failed)
+            .count();
         self.tests.extend(outcomes);
         self.test_reported = true;
-        match self.count(TestStatus::Failed) {
+        match failed {
             0 => Ok(()),
             failed => Err(format!("{failed} reported tests failed").into()),
         }

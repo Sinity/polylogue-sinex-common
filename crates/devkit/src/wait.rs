@@ -7,14 +7,32 @@
 
 use std::time::{Duration, Instant};
 
-/// How long one wait may take before it fails the test.
+/// The largest `DEVKIT_WAIT_SCALE` used: a day per wait is already longer
+/// than any test runner allows.
+const MAX_SCALE: f64 = 2880.0;
+
+/// How long one wait may take before it fails the test. Panics when
+/// `DEVKIT_WAIT_SCALE` is set to anything but a positive number, rather than
+/// quietly waiting the unscaled time.
 pub fn deadline() -> Duration {
-    let scale = std::env::var("DEVKIT_WAIT_SCALE")
-        .ok()
-        .and_then(|scale| scale.parse::<f64>().ok())
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-        .unwrap_or(1.0);
+    let scale = match std::env::var("DEVKIT_WAIT_SCALE") {
+        Err(std::env::VarError::NotPresent) => 1.0,
+        Ok(text) => scale(&text)
+            .unwrap_or_else(|| panic!("DEVKIT_WAIT_SCALE must be a positive number, not {text:?}")),
+        Err(std::env::VarError::NotUnicode(text)) => {
+            panic!("DEVKIT_WAIT_SCALE must be a positive number, not {text:?}")
+        }
+    };
     Duration::from_secs(30).mul_f64(scale)
+}
+
+/// A positive finite scale, at most [`MAX_SCALE`]; none for anything else.
+fn scale(text: &str) -> Option<f64> {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .map(|scale| scale.min(MAX_SCALE))
 }
 
 /// How often a wait asks again.

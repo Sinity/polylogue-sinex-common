@@ -46,3 +46,14 @@ fn until_async_keeps_the_runtime_running() {
         task.await.unwrap();
     });
 }
+
+#[test]
+fn a_scale_is_positive_finite_and_bounded() {
+    assert_eq!(scale("2"), Some(2.0));
+    assert_eq!(scale(" 0.5 "), Some(0.5));
+    assert_eq!(scale("1e300"), Some(MAX_SCALE));
+    Duration::from_secs(30).mul_f64(scale("1e300").unwrap());
+    for invalid in ["", "fast", "0", "-1", "inf", "NaN"] {
+        assert_eq!(scale(invalid), None, "{invalid}");
+    }
+}

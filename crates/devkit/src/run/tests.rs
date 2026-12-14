@@ -149,3 +149,19 @@ fn a_reported_failure_fails_the_run_whatever_the_runner_exit() {
     });
     assert!(report.is_ok() && passing.failure.is_none());
 }
+
+#[test]
+fn a_report_step_counts_only_its_own_failures() {
+    let mut run = Run::unrecorded("fixture", "test", &[]);
+    let outcome = |status| TestOutcome {
+        binary: "fixture".into(),
+        name: "a test".into(),
+        status,
+        duration: Duration::ZERO,
+        output: None,
+    };
+    let first = run.report_tests(vec![outcome(TestStatus::Failed)]);
+    assert_eq!(first.unwrap_err().to_string(), "1 reported tests failed");
+    // A later step whose own tests all passed is not failed by the earlier one.
+    assert!(run.report_tests(vec![outcome(TestStatus::Passed)]).is_ok());
+}
