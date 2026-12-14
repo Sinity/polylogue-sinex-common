@@ -29,17 +29,26 @@ clone did not fetch, so it is not a root, and a shallow clone whose history
 reaches no real root has an empty set rather than looking like a different
 repository.
 
-Git runs with the repository environment variables removed and with
-replacement objects and lazy fetching off, so a caller's `GIT_DIR` or a
-partial clone cannot change the answer or reach the network. Output goes to a
-temporary file so a large answer never blocks Git, and every query shares the
-one deadline. `Unavailable` says why no identity could be read: not a
-repository with a commit, Git could not be started, the deadline passed, an
-unreadable answer, or Git failed (its exit code and the end of its stderr,
-as for dubious ownership, a corrupt repository or a broken configuration).
-Only a query's expected "no" is an answer rather than an error: `HEAD` not
-an ancestor, no `origin`, a detached `HEAD`. Git runs with `LC_ALL=C` so a
-missing repository is recognized by its message.
+It needs Git 2.31 or newer, for `rev-parse --path-format=absolute`.
+
+Git runs with the repository environment variables and `GIT_TRACE*` removed
+and with replacement objects and lazy fetching off, so a caller's `GIT_DIR`
+or a partial clone cannot change the answer or reach the network. Output goes
+to a temporary file so a large answer never blocks Git, and every query
+shares the one deadline. `Unavailable` says why no identity could be read:
+not a repository with a commit, Git could not be started, the deadline
+passed, an unreadable answer, or Git failed (its exit code and the last two
+lines of its stderr, at most 512 bytes, as for dubious ownership, a corrupt
+repository or a broken configuration). Only a query's expected "no" is an
+answer rather than an error: `HEAD` not an ancestor, no `origin`, a detached
+`HEAD`. Git runs with `LC_ALL=C` so a missing repository is recognized by its
+message.
+
+Two failures do not sink the identity. A remembered head Git cannot use
+(collected, amended away) makes `observe_reusing` walk the full history. An
+`origin` Git refuses to show (as with `transfer.credentialsInUrl=die`)
+leaves `remote` empty and its reason in `remote_unavailable`, with the root
+commits and branch read as usual.
 
 `without_credentials`, `root_set` and `repository_of` are the pieces callers
 that already hold Git's output use.

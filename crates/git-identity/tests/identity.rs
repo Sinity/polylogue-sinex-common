@@ -179,6 +179,7 @@ fn an_identity_serializes_with_plain_field_names() {
         head: "h".into(),
         branch: None,
         remote: None,
+        remote_unavailable: None,
     };
     let value = serde_json::to_value(&identity).unwrap();
     assert_eq!(
@@ -440,4 +441,59 @@ fn failures_name_their_cause() {
             .to_string()
             .starts_with("git could not be started: ")
     );
+}
+
+#[test]
+fn a_remembered_head_git_no_longer_has_rebuilds_the_roots() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    let root = commit(dir.path(), "a");
+    let missing = KnownRoots {
+        head: "0123456789012345678901234567890123456789".to_owned(),
+        shallow: String::new(),
+        root_commits: vec!["stale".to_owned()],
+    };
+    let (identity, known) =
+        observe_reusing(dir.path(), Instant::now() + BUDGET, Some(&missing)).unwrap();
+    assert_eq!(identity.root_commits, [root.clone()]);
+    assert_eq!(known.root_commits, [root]);
+}
+
+#[test]
+fn a_remote_git_refuses_to_show_leaves_the_rest_of_the_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    let root = commit(dir.path(), "a");
+    git(
+        dir.path(),
+        &["remote", "add", "origin", "https://u:p@example.invalid/r"],
+    );
+    git(dir.path(), &["config", "transfer.credentialsInUrl", "die"]);
+    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    assert_eq!(identity.root_commits, [root]);
+    assert_eq!(identity.branch.as_deref(), Some("main"));
+    assert_eq!(identity.remote, None);
+    let reason = identity.remote_unavailable.unwrap();
+    assert!(reason.starts_with("git failed: 128: "), "{reason}");
+    assert!(reason.contains("plaintext credentials"), "{reason}");
+    assert!(!reason.contains(":p@"), "{reason}");
+}
+
+#[test]
+fn a_failure_keeps_only_the_last_lines_of_stderr_without_trace_output() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    commit(dir.path(), "a");
+    std::fs::write(dir.path().join(".git/config"), "[core\nbroken").unwrap();
+    // SAFETY: only this test's own Git children read the variable, and
+    // nextest runs each test in its own process.
+    unsafe { std::env::set_var("GIT_TRACE", "1") };
+    let observed = observe_within(dir.path(), BUDGET);
+    unsafe { std::env::remove_var("GIT_TRACE") };
+    let Err(Unavailable::GitFailed { stderr, .. }) = observed else {
+        panic!("{observed:?}")
+    };
+    assert!(stderr.lines().count() <= 2, "{stderr}");
+    assert!(stderr.len() <= git_identity::STDERR_KEPT, "{stderr}");
+    assert!(!stderr.contains("trace"), "{stderr}");
 }

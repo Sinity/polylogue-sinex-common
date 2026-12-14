@@ -48,8 +48,13 @@ pub struct Identity {
     pub head: String,
     /// The checked-out branch; none when `HEAD` is detached.
     pub branch: Option<String>,
-    /// The `origin` remote without credentials; none when there is none.
+    /// The `origin` remote without credentials; none when there is none or
+    /// it could not be read.
     pub remote: Option<String>,
+    /// Why the `origin` remote could not be read (as with
+    /// `transfer.credentialsInUrl=die`); none when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_unavailable: Option<String>,
 }
 
 /// Previously observed roots, reusable only with the same shallow state.
@@ -79,14 +84,16 @@ pub enum Unavailable {
     GitFailed {
         /// The exit code; none when Git was ended by a signal.
         code: Option<i32>,
-        /// The end of what Git wrote to stderr, at most
-        /// [`STDERR_TAIL`] bytes.
+        /// The last two lines Git wrote to stderr, at most
+        /// [`STDERR_KEPT`] bytes: the reason, without trace output.
         stderr: String,
     },
 }
 
-/// How many trailing bytes of Git's stderr a [`Unavailable::GitFailed`] keeps.
-pub const STDERR_TAIL: usize = 4096;
+/// At most how many bytes of Git's stderr a [`Unavailable::GitFailed`] keeps.
+pub const STDERR_KEPT: usize = 512;
+/// How much of the end of stderr is read to find its last lines.
+const STDERR_READ: u64 = 4096;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -142,7 +149,12 @@ pub fn observe_reusing(
     let root_commits = root_commits_of(dir, &head, &shallow, known, deadline)?;
     let branch = run(&["symbolic-ref", "--quiet", "--short", "HEAD"], &[1])?
         .filter(|branch| !branch.is_empty());
-    let remote = remote(dir, deadline)?;
+    // A remote Git refuses to show leaves the rest of the identity standing.
+    let (remote, remote_unavailable) = match remote(dir, deadline) {
+        Ok(remote) => (remote, None),
+        Err(error @ Unavailable::GitFailed { .. }) => (None, Some(error.to_string())),
+        Err(error) => return Err(error),
+    };
     let known = KnownRoots {
         head: head.clone(),
         shallow,
@@ -155,6 +167,7 @@ pub fn observe_reusing(
             head,
             branch,
             remote,
+            remote_unavailable,
         },
         known,
     ))
@@ -224,10 +237,16 @@ fn root_commits_of(
     let run =
         |args: &[&str], negative: &[i32]| git(dir, args, negative, deadline, Some(snapshot.path()));
     let mut roots = Vec::new();
+    // A remembered head Git cannot use (collected, amended away, another
+    // clone) is no reason to fail: the full walk does not need it.
+    let extends =
+        |known: &KnownRoots| match run(&["merge-base", "--is-ancestor", &known.head, head], &[1]) {
+            Ok(answer) => Ok(answer.is_some()),
+            Err(Unavailable::GitFailed { .. }) => Ok(false),
+            Err(error) => Err(error),
+        };
     let exclude = match known {
-        Some(known)
-            if run(&["merge-base", "--is-ancestor", &known.head, head], &[1])?.is_some() =>
-        {
+        Some(known) if extends(known)? => {
             roots.extend(known.root_commits.iter().cloned());
             Some(format!("^{}", known.head))
         }
@@ -337,6 +356,15 @@ fn git(
     ] {
         command.env_remove(name);
     }
+    // Trace output would fill stderr, and with it the kept reason.
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_str()
+            .is_some_and(|name| name.starts_with("GIT_TRACE"))
+        {
+            command.env_remove(name);
+        }
+    }
     // Untranslated messages, so "not a git repository" can be recognized.
     command
         .env("LC_ALL", "C")
@@ -391,11 +419,23 @@ fn git(
     Ok(Some(text))
 }
 
-/// The last [`STDERR_TAIL`] bytes Git wrote to stderr, trimmed.
+/// The last two non-empty lines Git wrote to stderr, at most
+/// [`STDERR_KEPT`] bytes, cut at a character boundary from the front.
 fn stderr_tail(errors: &mut fs::File) -> std::io::Result<String> {
     let length = errors.seek(SeekFrom::End(0))?;
-    errors.seek(SeekFrom::Start(length.saturating_sub(STDERR_TAIL as u64)))?;
+    errors.seek(SeekFrom::Start(length.saturating_sub(STDERR_READ)))?;
     let mut tail = Vec::new();
     errors.read_to_end(&mut tail)?;
-    Ok(String::from_utf8_lossy(&tail).trim().to_owned())
+    let text = String::from_utf8_lossy(&tail);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let kept = lines[lines.len().saturating_sub(2)..].join("\n");
+    let mut start = kept.len().saturating_sub(STDERR_KEPT);
+    while !kept.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(kept[start..].to_owned())
 }
