@@ -1,6 +1,7 @@
 //! Commands every project's xtask includes: `status`, `history …`,
 //! `changed` and `land`. A project flattens [`Command`] into its own clap enum and
-//! passes it to [`execute`].
+//! passes it to [`execute`]. `link-common` and `unlink-common` are
+//! [`CommonLink`], flattened the same way and run by [`common_link`].
 use crate::{
     history::{RunRow, Store},
     select,
@@ -12,8 +13,11 @@ use std::{
     process::{Command as Process, ExitCode},
 };
 
+mod common_link;
 #[cfg(feature = "pg")]
 pub mod db;
+
+pub use common_link::{COMMON_PATCH_FILE, CommonLink, common_link};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {

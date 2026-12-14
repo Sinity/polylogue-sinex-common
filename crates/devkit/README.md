@@ -109,8 +109,14 @@ passes explicit package selectors through to Cargo.
 
 `devkit::local_link::LocalLink` builds several Cargo workspaces against one
 checkout of a Git dependency. The product supplies the repository URL, patch
-path, and each workspace's existing lock and original-backup paths. Its CLI
-owns checkout discovery and user-facing messages.
+path, and each workspace's existing lock and original-backup paths.
+
+`devkit::cli::CommonLink` is the `link-common [CHECKOUT]` and `unlink-common`
+pair for polylogue-sinex-common, which a product's xtask flattens and passes
+to `devkit::cli::common_link(command, extra_locks)`. The checkout defaults to
+`$POLYLOGUE_SINEX_COMMON`, else `../polylogue-sinex-common`; the patch is
+`COMMON_PATCH_FILE`. `extra_locks` names further workspaces' locks (Polylogue:
+`fuzz/Cargo.lock`), each linked when it exists or a link left its backup.
 
 `link(checkout)` discovers the shared crates, writes the Cargo patch, keeps
 the original locks and resolves every workspace. A crate still resolving to
