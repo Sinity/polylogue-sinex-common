@@ -32,12 +32,17 @@ interfaces page).
 | author, `via` | computed by the daemon, never supplied |
 
 Every author may write, revise, enable and withdraw rules, agents included.
-A rule is an authored record, written through each product's ordinary write
-verb, never through a separate signals command: `polylogue QUERY watch`,
-`polylogue assert signal:NAME …` and `sinexctl write signal:NAME …` write
-rules; acknowledging and snoozing a delivery are acts; `QUERY wait` and
-`signal:NAME backtest` are queries. Over MCP these are rows of each product's
-write, act and query tools, and `wait` is an option of the query tool.
+A rule is an authored record, written through each product's own surface:
+
+- Polylogue stores a rule as a `notice_rule` annotation. `save NAME --watch`
+  writes a watch, `note RULE-JSON --as notice_rule` on the watched selection
+  writes any rule, and `edit` and `withdraw` revise and take it back.
+- Sinex stores a rule as a `signal.rule` event, written and inspected today <!-- plain-words: allow (Sinex event kind) -->
+  with `sinexctl watch add|list|enable|disable|remove`.
+
+How a product waits on a query, replays a rule over history, and lets the
+operator acknowledge or defer a delivery is that product's interface (Sinex:
+`--wait`, `read --view backtest`, `judge`); the semantics are this crate's.
 
 - A **watch** is a rule with `fires: on_change` and `deliver: notice`; there is
   no second watch mechanism.
