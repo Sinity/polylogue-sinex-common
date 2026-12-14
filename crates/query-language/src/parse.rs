@@ -2296,7 +2296,7 @@ pub(crate) fn kind_name(kind: &FieldKind) -> String {
 }
 /// Known names within two typing mistakes of an unknown one, nearest first.
 /// Transposition counts as one mistake; words under four letters never match.
-pub(crate) fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Vec<String> {
     let length = word.chars().count();
     let bound = if length < 4 {
         return Vec::new();
