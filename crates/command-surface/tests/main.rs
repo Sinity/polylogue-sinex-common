@@ -15,6 +15,7 @@ mod protocol;
 mod query_failure;
 mod request_identity;
 mod runtime;
+mod shared_contract;
 mod steps;
 mod surfaces;
 mod tiers;

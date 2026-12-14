@@ -639,9 +639,6 @@ impl OperationTable {
             .map(|a| &a.author)
             .unwrap_or(&crate::Author::UnidentifiedAgent);
         let parsed = self.parse_mcp_call_as(tool, arguments, author);
-        let format = parsed
-            .as_ref()
-            .map_or(Format::Text, |request| request.format);
         let (request, answer) = match parsed {
             Err(failure) => (None, Answer::error(failure)),
             Ok(request) => {
@@ -651,27 +648,144 @@ impl OperationTable {
                 (Some(request), answer)
             }
         };
-        let RenderedAnswer {
-            mut answer,
-            value_text,
-            footer,
-        } = self.render_answer(Via::Mcp, request.as_ref(), answer, TextStyle::Plain);
-        if format == Format::Text && !answer.is_error() {
-            // The rows are in the text part; the structured part says so
-            // instead of sending them twice.
-            answer.envelope.value_in_text = true;
+        self.mcp_result(request.as_ref(), answer)
+    }
+}
+
+/// The fixed sentences of a generated tool description, around the lines
+/// generated from the declarations.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolText {
+    /// What the tool is, ending where its verb lines start.
+    pub opening: String,
+    /// What follows the operations line; may be empty.
+    pub closing: String,
+    /// One example call's JSON; may be empty.
+    pub example: String,
+}
+
+impl OperationDeclarations {
+    /// `name(argument, optional?)`: the listed request fields of
+    /// `operation` that `tool` offers, optional ones followed by `?`.
+    pub fn operation_signature(&self, operation: &str, tool: &str) -> Option<String> {
+        let forms = self.forms();
+        let row = forms.description(operation)?;
+        let tool = forms.tool(tool)?;
+        let required = row.input_schema["required"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let fields: Vec<String> = row.input_schema["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, _)| name)
+            .filter(|name| {
+                row.spec
+                    .argument(name)
+                    .is_none_or(|argument| argument.listed)
+            })
+            .filter(|name| forms.offers_argument(row, name, tool))
+            .map(|name| {
+                let optional = !required.contains(&Value::from(name.as_str()));
+                format!("{name}{}", if optional { "?" } else { "" })
+            })
+            .collect();
+        Some(format!("{operation}({})", fields.join(", ")))
+    }
+
+    /// A tool's description generated from its declarations: the opening,
+    /// one line per step verb this tool adds (offered to agents at exactly
+    /// its access) with its signature and the first sentence of its help,
+    /// the signatures of the rows whose home it is and of a larger tool's
+    /// rows it offers without some arguments, the closing and the example.
+    /// A smaller tool's verbs and rows are left to that tool's description.
+    pub fn tool_description(&self, tool: &str, text: &ToolText) -> Result<String, Failure> {
+        let forms = self.forms();
+        let family = forms
+            .tool(tool)
+            .ok_or_else(|| bad_request(format!("unknown tool {tool}")))?;
+        let rows = forms.offered_rows(family);
+        let mut description = format!("{}\n", text.opening);
+        let mut seen: Vec<&str> = vec![];
+        for ((operation, _), steps) in &forms.steps {
+            if !rows.iter().any(|row| row.spec.name == *operation) {
+                continue;
+            }
+            for verb in steps.verbs() {
+                if verb.offered_to_agents()
+                    && verb.access() == family.access
+                    && !seen.contains(&verb.verb())
+                {
+                    seen.push(verb.verb());
+                    description.push_str(&format!("  {} {}\n", verb.signature(), verb.sentence()));
+                }
+            }
         }
-        let mut structured = serde_json::to_value(&answer).expect("answers serialize");
-        if answer.envelope.value_in_text
-            && let Some(object) = structured.as_object_mut()
-        {
-            object.remove("value");
+        let operations: Vec<String> = rows
+            .iter()
+            .filter(|row| {
+                row.spec.tool() == Some(tool) || forms.offered_without_some_arguments(row, family)
+            })
+            .filter_map(|row| self.operation_signature(&row.spec.name, tool))
+            .collect();
+        if !operations.is_empty() {
+            description.push_str(&format!("Operations: {}\n", operations.join(" | ")));
         }
-        json!({
-            "isError": answer.is_error(),
-            "structuredContent": structured,
-            "content": [{"type": "text", "text": format!("{value_text}{footer}")}],
-        })
+        if !text.closing.is_empty() {
+            description.push_str(&format!("{}\n", text.closing));
+        }
+        if !text.example.is_empty() {
+            description.push_str(&format!("Example: {}", text.example));
+        }
+        Ok(description.trim_end().to_owned())
+    }
+}
+
+impl crate::DeclarationsBuilder {
+    /// Replace `tool`'s description with the one generated from the rows
+    /// and step verbs declared so far ([`OperationDeclarations::tool_description`]).
+    /// Call it after declaring them.
+    pub fn describe_tool(&mut self, tool: &str, text: &ToolText) -> Result<(), Failure> {
+        let description = self.tool_description(tool, text)?;
+        std::sync::Arc::make_mut(&mut self.declarations.forms)
+            .tools
+            .iter_mut()
+            .find(|family| family.name == tool)
+            .expect("described tool exists")
+            .description = description;
+        Ok(())
+    }
+}
+
+/// The prefix of a request ID an MCP proxy derived from the call alone,
+/// before the daemon scoped it by the call's computed author.
+pub const DERIVED_REQUEST: &str = "mcp-derived:";
+
+impl RunnableRequest {
+    /// The request with a proxy-derived ID ([`DERIVED_REQUEST`]) made the
+    /// author's: BLAKE3 over the canonical JSON of the author the accepting
+    /// transport computed and the derived ID. Only an MCP caller's derived ID
+    /// is scoped; any other request is returned unchanged. Every dispatch
+    /// path of `OperationTable` applies it, so products need not.
+    pub fn scoped_to(self, caller: &Caller) -> Self {
+        let Some(authorship) = caller
+            .authorship()
+            .filter(|authorship| authorship.via == Via::Mcp)
+        else {
+            return self;
+        };
+        let Some(derived) = self.request_id.strip_prefix(DERIVED_REQUEST) else {
+            return self;
+        };
+        let request_id = canonical_json::canonical_hash(
+            "command-surface-derived-request",
+            &(authorship.author.to_string(), derived),
+        )
+        .expect("text tuples serialize")
+        .to_hex()
+        .to_string();
+        Self { request_id, ..self }
     }
 }
 
@@ -682,6 +796,26 @@ impl OperationDeclarations {
     /// typed arguments and the caller's grants remain checked at dispatch.
     pub fn parse_mcp_call(&self, name: &str, arguments: Value) -> Result<RunnableRequest, Failure> {
         self.parse_mcp_call_as(name, arguments, &crate::Author::UnidentifiedAgent)
+    }
+    /// Parse a call in an MCP server that forwards it to a daemon and cannot
+    /// tell its callers apart (one server process serves a session and its
+    /// subagents). A call without `request_id` gets an ID derived from the
+    /// call alone, marked with [`DERIVED_REQUEST`]; the daemon's dispatch
+    /// scopes it by the author it computes for the call
+    /// ([`RunnableRequest::scoped_to`]), so two sessions' identical calls are
+    /// two requests and one session's retry is a repeat.
+    pub fn parse_mcp_proxy_call(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<RunnableRequest, Failure> {
+        let derived = arguments.get("request_id").is_none_or(Value::is_null);
+        let mut request =
+            self.parse_mcp_call_as(name, arguments, &crate::Author::UnidentifiedAgent)?;
+        if derived {
+            request.request_id = format!("{DERIVED_REQUEST}{}", request.request_id);
+        }
+        Ok(request)
     }
     /// Parse with the author computed by the accepting transport. The request
     /// cannot supply or override that author.
@@ -813,6 +947,43 @@ impl OperationDeclarations {
             |tool| self.forms().tool_name(tool),
         );
         self.request_from_call(call, &name, operation, author)
+    }
+    /// The MCP `tools/call` result for `answer` to `request` (none when the
+    /// call could not be parsed): the declared text rendering and footer as
+    /// the text part, the answer as `structuredContent` with `used_tokens`
+    /// measured on that text, and `isError`. With `format: text` a
+    /// successful answer's rows are in the text part only: the envelope
+    /// says `value_in_text` and the structured part omits `value`. A proxy
+    /// that forwards the call to its daemon builds its result here too.
+    pub fn mcp_result(&self, request: Option<&RunnableRequest>, answer: Answer<Value>) -> Value {
+        let format = request.map_or(Format::Text, |request| request.format);
+        let RenderedAnswer {
+            mut answer,
+            value_text,
+            footer,
+        } = self.render_answer(Via::Mcp, request, answer, TextStyle::Plain);
+        if format == Format::Text && !answer.is_error() {
+            // The rows are in the text part; the structured part says so
+            // instead of sending them twice.
+            answer.envelope.value_in_text = true;
+        }
+        let mut structured = serde_json::to_value(&answer).expect("answers serialize");
+        if answer.envelope.value_in_text
+            && let Some(object) = structured.as_object_mut()
+        {
+            object.remove("value");
+        }
+        json!({
+            "isError": answer.is_error(),
+            "structuredContent": structured,
+            "content": [{"type": "text", "text": format!("{value_text}{footer}")}],
+        })
+    }
+    /// A failure as a program reports it: `failure_line(prefix, …)` and
+    /// the shared footer (caret, hint, suggestion, candidates) for `via`.
+    pub fn failure_text(&self, prefix: &str, via: Via, failure: &Failure) -> String {
+        crate::failure_line(prefix, failure)
+            + &self.render_footer(via, &Answer::error(failure.clone()))
     }
     /// The envelope's presentation, without decoding or rendering the response value.
     pub fn render_footer(&self, via: Via, answer: &Answer<Value>) -> String {

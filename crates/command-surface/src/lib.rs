@@ -19,6 +19,7 @@ pub mod line;
 #[cfg(feature = "runtime")]
 mod operation;
 mod status;
+mod step_report;
 #[cfg(feature = "runtime")]
 mod steps;
 #[cfg(feature = "runtime")]
@@ -28,7 +29,7 @@ mod transport;
 mod values;
 
 #[cfg(feature = "runtime")]
-pub use arguments::{CliArgument, ParsedCommand, ValueKind};
+pub use arguments::{CliArgument, ParsedCommand, ValueKind, arguments_from_schema};
 pub use authorship::*;
 pub use envelope::*;
 pub use event::*;
@@ -38,12 +39,13 @@ pub use operation::*;
 pub use query_language::coverage::CoverageState;
 pub use schemars::JsonSchema;
 pub use status::*;
+pub use step_report::*;
 #[cfg(feature = "runtime")]
-pub use steps::{StepDeclaration, StepDeclarations};
+pub use steps::{LineOption, StepDeclaration, StepDeclarations};
 #[cfg(feature = "runtime")]
 pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "runtime")]
-pub use tools::RenderedAnswer;
+pub use tools::{DERIVED_REQUEST, RenderedAnswer, ToolText};
 #[cfg(feature = "runtime")]
 pub use transport::*;
 pub use values::*;

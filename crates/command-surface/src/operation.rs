@@ -1046,22 +1046,7 @@ impl OperationDeclarations {
         answer: &Answer<Value>,
         style: TextStyle,
     ) -> Result<String, Failure> {
-        let error_line = |error: &Failure| {
-            // Agents branch on the product's code, so it is shown with the kind.
-            match &error.code {
-                Some(code) => format!(
-                    "error ({}: {}): {}\n",
-                    error.kind.name(),
-                    terminal_text(code),
-                    terminal_text(&error.message)
-                ),
-                None => format!(
-                    "error ({}): {}\n",
-                    error.kind.name(),
-                    terminal_text(&error.message)
-                ),
-            }
-        };
+        let error_line = |error: &Failure| failure_line("error", error);
         let rendered = |value: &Value| {
             self.answer_renderer(operation)?(value.clone(), Some(style))
                 .map(|text| text.expect("text style requests rendering"))
@@ -1694,6 +1679,7 @@ impl OperationTable {
         cancellation: CancellationToken,
         arguments: Option<Box<dyn Any + Send>>,
     ) -> Answer<Value> {
+        let request = request.scoped_to(&caller);
         let authorship = caller.authorship.clone();
         let mut answer = self
             .dispatch(request, via, caller, metadata, cancellation, arguments)
@@ -1864,6 +1850,7 @@ impl OperationTable {
         caller: Caller,
         cancellation: CancellationToken,
     ) -> Result<Events, Failure> {
+        let request = request.scoped_to(&caller);
         let (description, row) = self.check_request(&request, &caller)?;
         let declared_deadline = self.deadlines.get(description.spec.latency);
         let no_event_delivery = || {
@@ -2023,6 +2010,33 @@ fn bidi_control(c: char) -> bool {
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
+}
+
+/// The first line of a failure as a person or model reads it:
+/// `PREFIX (KIND: CODE): MESSAGE`. Answers use the prefix `error`; a
+/// program reporting its own failure uses its name (`sinexctl`). The
+/// product's code is shown beside the kind, since agents branch on it,
+/// unless it only repeats the kind's name. Text is escaped for a terminal.
+pub fn failure_line(prefix: &str, error: &Failure) -> String {
+    match error
+        .code
+        .as_deref()
+        .filter(|code| *code != error.kind.name())
+    {
+        Some(code) => format!(
+            "{} ({}: {}): {}\n",
+            terminal_text(prefix),
+            error.kind.name(),
+            terminal_text(code),
+            terminal_text(&error.message)
+        ),
+        None => format!(
+            "{} ({}): {}\n",
+            terminal_text(prefix),
+            error.kind.name(),
+            terminal_text(&error.message)
+        ),
+    }
 }
 
 /// Text from a product made safe for a terminal: control characters are

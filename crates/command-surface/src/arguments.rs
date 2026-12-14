@@ -1278,3 +1278,81 @@ fn natural_words(
     }
     Some((flags, positional_words))
 }
+
+/// One argument per property of a request type's JSON schema, in field
+/// order, so a field is declared once, on its type. Its doc comment is its
+/// help. How it is written on the command line is the schema key
+/// `argument_form` (`positional`, `words`, `rest`, …, set with
+/// `#[schemars(extend("argument_form" = "positional"))]`); without one a
+/// boolean is a flag, a list a repeated `--name` whose values may also be
+/// comma-separated, and anything else `--name VALUE`. The key `unlisted`
+/// (`true`) leaves a field out of the MCP tool list. `calling_process` marks
+/// every argument as acting on the calling machine and staying out of the
+/// request. An `argument_form` that names no form is a typed failure.
+pub fn arguments_from_schema(
+    schema: &Value,
+    calling_process: bool,
+) -> Result<Vec<ArgumentSpec>, Failure> {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
+    properties
+        .iter()
+        .map(|(name, property)| {
+            let form = match property.get("argument_form") {
+                Some(form) => serde_json::from_value(form.clone()).map_err(|_| {
+                    bad_request(format!(
+                        "{name}: argument_form {form} names no argument form"
+                    ))
+                })?,
+                None => match single_type(property, schema) {
+                    Some("boolean") => ArgumentForm::Flag,
+                    Some("array") => ArgumentForm::Repeated,
+                    _ => ArgumentForm::Named,
+                },
+            };
+            let mut argument = ArgumentSpec::new(
+                name.as_str(),
+                form,
+                property
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
+            argument.calling_process = calling_process;
+            argument.listed = property.get("unlisted") != Some(&Value::Bool(true));
+            argument.value_delimiter = (form == ArgumentForm::Repeated).then_some(',');
+            Ok(argument)
+        })
+        .collect()
+}
+
+/// The one JSON type a property holds apart from `null`, following `$ref`
+/// into `$defs` and a single non-null `anyOf` branch.
+fn single_type<'a>(schema: &'a Value, root: &'a Value) -> Option<&'a str> {
+    let schema = resolve(schema, root);
+    if let Some(branches) = schema.get("anyOf").and_then(Value::as_array) {
+        let mut types = branches
+            .iter()
+            .filter_map(|branch| single_type(branch, root))
+            .filter(|kind| *kind != "null");
+        return match (types.next(), types.next()) {
+            (Some(kind), None) => Some(kind),
+            _ => None,
+        };
+    }
+    match schema.get("type")? {
+        Value::String(kind) => Some(kind),
+        Value::Array(kinds) => {
+            let mut kinds = kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|kind| *kind != "null");
+            match (kinds.next(), kinds.next()) {
+                (Some(kind), None) => Some(kind),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}

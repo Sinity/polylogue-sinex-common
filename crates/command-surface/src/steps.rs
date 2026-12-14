@@ -26,6 +26,43 @@ pub struct StepDeclaration {
 pub struct StepDeclarations {
     pub(crate) verbs: Vec<StepDeclaration>,
     pub(crate) cli_selection: Option<(String, String)>,
+    pub(crate) line_options: Vec<LineOption>,
+}
+
+/// An option of a whole line rather than of one step, declared once at the
+/// request level beside its selection: `--all` and `--dry-run` on the
+/// command line, `all` and `dry_run` in the request's arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LineOption {
+    /// Every row a selection matches, which a multi-row write needs.
+    All,
+    /// Resolve the rows and say what each step would do, writing nothing.
+    DryRun,
+}
+
+impl LineOption {
+    /// The request field.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::DryRun => "dry_run",
+        }
+    }
+    /// The option's flag declaration.
+    pub fn argument(self) -> ArgumentSpec {
+        ArgumentSpec::new(
+            self.name(),
+            ArgumentForm::Flag,
+            match self {
+                Self::All => "act on every matched row",
+                Self::DryRun => "say what each step would do without doing it",
+            },
+        )
+    }
+    /// Whether the option is set in a request's arguments.
+    pub fn given(self, arguments: &Value) -> bool {
+        arguments.get(self.name()) == Some(&Value::Bool(true))
+    }
 }
 
 impl StepDeclaration {
@@ -63,6 +100,21 @@ impl StepDeclarations {
         self.cli_selection = Some((selection.into(), references.into()));
         self
     }
+    /// Declare options of the whole line. Each is a boolean field of the
+    /// operation's request; `declare_steps` adds its flag where the row
+    /// does not declare one already.
+    pub fn line_options(mut self, options: &[LineOption]) -> Self {
+        for option in options {
+            if !self.line_options.contains(option) {
+                self.line_options.push(*option);
+            }
+        }
+        self
+    }
+    /// The declared line options.
+    pub fn declared_line_options(&self) -> &[LineOption] {
+        &self.line_options
+    }
     /// The declarations in help and schema order.
     pub fn verbs(&self) -> &[StepDeclaration] {
         &self.verbs
@@ -70,6 +122,19 @@ impl StepDeclarations {
 }
 
 impl StepDeclaration {
+    /// The first sentence of the verb's help: its step type's doc comment,
+    /// after a leading `` `verb WORDS`: `` that names it.
+    pub fn sentence(&self) -> String {
+        let help = self.input_schema()["description"]
+            .as_str()
+            .unwrap_or_default();
+        let help = help.split_once("`: ").map_or(help, |(_, rest)| rest);
+        let help = help.split("\n\n").next().unwrap_or(help).replace('\n', " ");
+        match help.find(". ") {
+            Some(end) => help[..=end].to_owned(),
+            None => help,
+        }
+    }
     /// A one-line signature, with optional fields followed by `?`.
     pub fn signature(&self) -> String {
         let fields = crate::arguments::projection(&self.description, &[])
@@ -303,9 +368,36 @@ impl DeclarationsBuilder {
                 "{operation}.{argument} has step declarations already"
             )));
         }
-        Arc::make_mut(&mut self.declarations.forms)
-            .steps
-            .insert(key, steps);
+        let mut description = description.clone();
+        for option in &steps.line_options {
+            let field = &description.input_schema["properties"][option.name()];
+            if !schema_has_type(field, &description.input_schema, "boolean") {
+                return Err(bad_request(format!(
+                    "{operation} needs a boolean {} field for its line option",
+                    option.name()
+                )));
+            }
+            match description.spec.argument(option.name()) {
+                Some(declared) if declared.form != ArgumentForm::Flag => {
+                    return Err(bad_request(format!(
+                        "{operation}: line option {} is a flag",
+                        option.name()
+                    )));
+                }
+                Some(_) => {}
+                None => description.spec.arguments.push(option.argument()),
+            }
+        }
+        if !description.spec.command.is_empty() {
+            check_arguments(&description, true)?;
+        }
+        let forms = Arc::make_mut(&mut self.declarations.forms);
+        *forms
+            .descriptions
+            .iter_mut()
+            .find(|row| row.spec.name == operation)
+            .expect("declared operation") = description;
+        forms.steps.insert(key, steps);
         Ok(())
     }
 }
@@ -316,6 +408,16 @@ impl OperationDeclarations {
         self.forms()
             .steps
             .get(&(operation.to_owned(), argument.to_owned()))
+    }
+
+    /// Whether `option` is declared for `operation`'s line and set in
+    /// `arguments`.
+    pub fn line_option(&self, operation: &str, option: LineOption, arguments: &Value) -> bool {
+        self.forms()
+            .steps
+            .iter()
+            .any(|((row, _), steps)| row == operation && steps.line_options.contains(&option))
+            && option.given(arguments)
     }
 
     /// The access a call needs beyond its row's own: the highest of its

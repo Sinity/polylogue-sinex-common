@@ -565,6 +565,18 @@ an operation without an MCP tool uses the product name in that position.
 HTTP calls name their operation explicitly. The shared HTTP adapter uses the
 transport's author. The CLI keeps the fresh ID supplied per invocation.
 
+An MCP server that forwards calls to a daemon cannot tell its callers apart:
+one process serves a session and its subagents. It parses with
+`parse_mcp_proxy_call`, which marks an ID derived from the call alone with
+`DERIVED_REQUEST` (`mcp-derived:`). Every dispatch path of `OperationTable`
+then applies `RunnableRequest::scoped_to(caller)`: for a caller whose
+authorship arrived via MCP, the marked ID becomes BLAKE3 over the canonical
+JSON of the computed author and the derived ID, under the
+`command-surface-derived-request` domain. Two sessions' identical calls are
+two requests; one session's retry is a repeat. Another caller's request and an
+explicit ID are unchanged. The daemon must give a proxied MCP call's `Caller`
+its computed authorship with `via: mcp`.
+
 The product's writer records the request identity, intent and result
 atomically with its mutation, so a write retried after a lost reply, a write
 sent twice at once, and a retry after a restart are each applied once, and a
@@ -714,3 +726,54 @@ selection. The product owns first-word rules and splitting the line; the shared
 step parser owns each verb's fields. Fields without a command-line form return
 a typed failure rather than a command that loses part of the request. Other
 operations retain their declared command words.
+
+`StepDeclarations::line_options(&[LineOption::All, LineOption::DryRun])`
+declares options of the whole line beside its selection: each is a boolean
+field of the request (`all`, `dry_run`), `--all` and `--dry-run` on the
+command line, and `declare_steps` adds its flag when the row does not declare
+one. `OperationDeclarations::line_option(operation, option, arguments)` says
+whether a request sets it.
+
+A line answers with `StepReport<R>` per step, `R` being the product's reply:
+`done` (reply and undo lines), `failed`, `stopped_early` (the part that took
+effect, its undo lines and the failure), `not_run` after a failure, and
+`would_do` for a dry run (what it would do and the refusal it would meet, which
+is not a failure). `steps_outcome(reports, value)` decides the line's outcome:
+`Ok` without a failure, `ErrorAfter` when the failing step stopped early or a
+step before it committed, so what completed reaches the caller beside the
+failure, and a plain `Error` when nothing took effect. These types are wire
+vocabulary and need no `runtime` feature.
+
+## Generated declarations
+
+`arguments_from_schema(schema, calling_process)` reads a request type's
+argument declarations from its JSON schema, in field order, so a field is
+declared once on its type: the doc comment is its help, the schema key
+`argument_form` (`#[schemars(extend("argument_form" = "positional"))]`) its
+command-line form, otherwise a boolean is a flag, a list a repeated `--name`
+whose values may also be comma-separated, and anything else `--name VALUE`;
+`"unlisted" = true` keeps it off the tool list.
+
+`OperationDeclarations::tool_description(tool, &ToolText)` generates a tool's
+description: the opening, one line per step verb the tool adds (its signature
+and `StepDeclaration::sentence`, the first sentence of the step type's doc
+comment after a leading `` `verb WORDS`: ``), the signatures of the rows whose
+home it is and of a larger tool's rows it offers without some arguments
+(`operation_signature`), the closing and an example call.
+`DeclarationsBuilder::describe_tool` installs it as the tool's description once
+the rows and steps are declared.
+
+## Failure text and MCP results
+
+`failure_line(prefix, failure)` is the first line of a failure:
+`PREFIX (KIND: CODE): MESSAGE`, without the code when it only repeats the
+kind's name. Answers use the prefix `error`; a program reporting its own
+failure passes its name. `OperationDeclarations::failure_text(prefix, via,
+failure)` adds the shared footer (caret, hint, suggestion, candidates).
+
+`OperationDeclarations::mcp_result(request, answer)` is the `tools/call`
+result every MCP server returns, including a proxy that forwards the call: the
+declared text rendering and footer as the text part, the answer as
+`structuredContent` with `used_tokens` measured on that text, and `isError`.
+With `format: text` a successful answer's rows travel in the text part only;
+the envelope says `value_in_text` and the structured part omits `value`.
