@@ -119,3 +119,33 @@ fn diagnostics_keep_warnings_and_errors_only() {
     note["message"]["level"] = "note".into();
     assert!(diagnostic(&note).is_none());
 }
+
+#[test]
+fn a_reported_failure_fails_the_run_whatever_the_runner_exit() {
+    let mut run = Run::unrecorded("fixture", "test", &[]);
+    let outcome = |name: &str, status| TestOutcome {
+        binary: "fixture".into(),
+        name: name.into(),
+        status,
+        duration: Duration::ZERO,
+        output: None,
+    };
+    let report = run.step("test report", |run| {
+        run.report_tests(vec![
+            outcome("passes", TestStatus::Passed),
+            outcome("fails", TestStatus::Failed),
+        ])
+    });
+    assert!(report.is_err());
+    assert_eq!(
+        run.failure.as_deref(),
+        Some("test report: 1 reported tests failed")
+    );
+    assert_eq!(run.result_json(None)["status"], "failed");
+
+    let mut passing = Run::unrecorded("fixture", "test", &[]);
+    let report = passing.step("test report", |run| {
+        run.report_tests(vec![outcome("passes", TestStatus::Passed)])
+    });
+    assert!(report.is_ok() && passing.failure.is_none());
+}
