@@ -35,6 +35,44 @@ impl fmt::Display for Hash {
         write!(f, "blake3:{}", self.hex())
     }
 }
+/// Parses the canonical `blake3:<64 lowercase hex digits>` form [`Hash`]
+/// displays, and only that form, so a parsed name displays back unchanged.
+impl std::str::FromStr for Hash {
+    type Err = InvalidHash;
+    fn from_str(text: &str) -> std::result::Result<Self, InvalidHash> {
+        let invalid = || InvalidHash(text.to_owned());
+        let hex = text.strip_prefix("blake3:").ok_or_else(invalid)?;
+        if hex.len() != 64 {
+            return Err(invalid());
+        }
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        let mut raw = [0; 32];
+        for (byte, pair) in raw.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+            *byte = digit(pair[0])
+                .zip(digit(pair[1]))
+                .map(|(high, low)| high << 4 | low)
+                .ok_or_else(invalid)?;
+        }
+        Ok(Hash(raw))
+    }
+}
+/// Text that is not a canonical `blake3:<hex>` hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidHash(pub String);
+impl fmt::Display for InvalidHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "not a blake3:<64 lowercase hex digits> hash: {:?}",
+            self.0
+        )
+    }
+}
+impl std::error::Error for InvalidHash {}
 impl fmt::Debug for Hash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
