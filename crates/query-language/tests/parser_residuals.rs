@@ -161,3 +161,32 @@ fn incomplete_saved_boolean_completion_uses_the_enclosing_native_domain() {
         );
     }
 }
+
+/// `last` and `this` read the next word only when together they spell a
+/// period; otherwise the word is a plain value and `OR` stays an operator.
+#[test]
+fn time_words_leave_boolean_operators_alone() {
+    let native = support::sinex();
+    let field = catalogs()[1].1;
+    let query = parse(&format!("{field} = last OR {field} = who"), &native).unwrap();
+    let Source::Unit {
+        condition: Some(condition),
+        ..
+    } = &query.source
+    else {
+        panic!("no condition");
+    };
+    let ConditionKind::Or { conditions } = &condition.kind else {
+        panic!("not a disjunction: {condition:?}");
+    };
+    assert_eq!(conditions.len(), 2);
+    for (text, phrase) in [
+        ("when > last week", "last week"),
+        ("when > this month", "this month"),
+        ("when > last 3 days", "last 3 days"),
+        ("when > last 2h", "last 2h"),
+    ] {
+        let query = parse(text, &native).unwrap();
+        assert!(format!("{query:?}").contains(phrase), "{text}: {query:?}");
+    }
+}

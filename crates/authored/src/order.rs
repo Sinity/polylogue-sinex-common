@@ -6,7 +6,9 @@
 //! their byte order). Comparing keys as strings therefore compares the
 //! fractions, and a key always exists strictly between any two keys, so
 //! inserting never rewrites a neighbour and there is no precision limit.
-//! Each new key is the midpoint plus a random suffix, so two writers
+//! A key inside a gap is its midpoint; a key past either end steps a
+//! fixed-width window of the end key by one, so repeated appends and prepends
+//! keep keys short. Either way a random suffix follows, so two writers
 //! inserting into the same gap get distinct keys. Equal keys, which only
 //! imports can produce, are ordered by record root ([`SortKey`]).
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,9 @@ const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 const BASE: u32 = 62;
 /// Digits a `u32` suffix takes: 62^6 > 2^32.
 const SUFFIX_DIGITS: usize = 6;
+/// Width of the window stepped past an end of the list: 61 * 62^3 (about
+/// 14.5 million) successive appends or prepends add one digit.
+const STEP_DIGITS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -88,9 +93,14 @@ impl OrderKey {
         }
         let low = before.map(OrderKey::digits).unwrap_or_default();
         let high = after.map(OrderKey::digits);
-        let mut key = midpoint(&low, high.as_deref());
-        // The midpoint is never a prefix of `after`, so any extension of it
-        // stays below `after`, and any extension stays above `before`.
+        let mut key = match (before, high.as_deref()) {
+            (Some(_), None) => step_up(&low),
+            (None, Some(high)) => step_down(high),
+            (_, high) => midpoint(&low, high),
+        };
+        // The key differs from `after` within its own length and is below
+        // it there, so any extension of it stays below `after`, and any
+        // extension stays above `before`.
         let mut rest = suffix;
         let mut tail = [0u8; SUFFIX_DIGITS];
         for place in tail.iter_mut().rev() {
@@ -137,6 +147,54 @@ impl OrderKey {
             })
             .collect()
     }
+}
+
+/// A key above `low`: after its leading `z`s, the next [`STEP_DIGITS`]
+/// digits (zero-padded) plus one. The window does not start with `z`, so the
+/// sum fits the window, and a carry into `z` just lengthens the run of `z`s
+/// the next step skips. The length therefore stays that of the `z` run plus
+/// the window, unlike halving toward 1, which adds a digit every few steps.
+fn step_up(low: &[u8]) -> Vec<u8> {
+    let run = low.iter().take_while(|d| **d == BASE as u8 - 1).count();
+    let mut key = window(low, run);
+    let mut place = key.len();
+    loop {
+        place -= 1;
+        if key[place] == BASE as u8 - 1 {
+            key[place] = 0;
+        } else {
+            key[place] += 1;
+            break;
+        }
+    }
+    key
+}
+
+/// A key below `high`: after its leading `0`s, the next [`STEP_DIGITS`]
+/// digits (zero-padded) minus one. The window does not start with `0` (a key
+/// ends in a nonzero digit), so the difference does not go below zero; a
+/// borrow into `0` just lengthens the run of `0`s the next step skips.
+fn step_down(high: &[u8]) -> Vec<u8> {
+    let run = high.iter().take_while(|d| **d == 0).count();
+    let mut key = window(high, run);
+    let mut place = key.len();
+    loop {
+        place -= 1;
+        if key[place] == 0 {
+            key[place] = BASE as u8 - 1;
+        } else {
+            key[place] -= 1;
+            break;
+        }
+    }
+    key
+}
+
+/// The first `run + STEP_DIGITS` digits of `digits`, padded with zeros.
+fn window(digits: &[u8], run: usize) -> Vec<u8> {
+    (0..run + STEP_DIGITS)
+        .map(|place| digits.get(place).copied().unwrap_or(0))
+        .collect()
 }
 
 /// The midpoint of two digit strings `low < high` (`low` may be empty for 0;

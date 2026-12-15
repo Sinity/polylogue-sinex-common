@@ -634,3 +634,70 @@ fn native_only_schema_does_not_acquire_cli_reserved_word_restrictions() {
         .unwrap();
     assert!(declarations.finish().cli_arguments("native").is_err());
 }
+
+/// An HTTP write the server computed no author for is unattributed; only a
+/// caller whose authorship names the operator writes as the operator.
+#[tokio::test]
+async fn http_without_computed_authorship_writes_unattributed() {
+    let mut declarations = OperationDeclarations::builder("example", Deadlines::default());
+    declarations.declare_tool(tool()).unwrap();
+    declarations
+        .declare::<Text, String>(
+            declaration(
+                "endpoint",
+                &[],
+                None,
+                Some("/v1/extension/report"),
+                Access::Write,
+                true,
+            ),
+            |text, style| styled(text, style),
+        )
+        .unwrap();
+    let mut table = OperationTable::new(declarations.finish());
+    table.bind("endpoint", RequestIdentity).unwrap();
+    let body = json!({"operation": "endpoint", "arguments": {"text": "value"}});
+    let derived = |author: &Author| {
+        table
+            .parse_http_call(body.clone(), author)
+            .unwrap()
+            .request_id
+    };
+    let sent = |caller: Caller| {
+        let table = &table;
+        let body = body.clone();
+        async move {
+            let request = http::Request::post("/v1/extension/report")
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(serde_json::to_vec(&body).unwrap())
+                .unwrap();
+            let response = table
+                .http_as(request, caller, CancellationToken::new())
+                .await;
+            assert_eq!(response.status(), 200);
+            let answer: Answer<String> = serde_json::from_slice(response.body()).unwrap();
+            answer.value().unwrap().clone()
+        }
+    };
+    let unattributed = derived(&Author::Unattributed);
+    assert_ne!(unattributed, derived(&Author::Operator));
+    assert_eq!(
+        sent(Caller::authenticated("reader", ()).with_access(Access::Write)).await,
+        unattributed
+    );
+    let operator = Caller::authenticated("operator", ())
+        .with_access(Access::Write)
+        .with_authorship(Authorship {
+            author: Author::Operator,
+            via: Via::Web,
+        });
+    assert_eq!(sent(operator).await, derived(&Author::Operator));
+}
+struct RequestIdentity;
+impl Operation for RequestIdentity {
+    type Request = Text;
+    type Response = String;
+    fn execute(&self, _: Text, context: RequestContext) -> OperationFuture<'_, Answer<String>> {
+        Box::pin(async move { Answer::ok(context.request_id) })
+    }
+}

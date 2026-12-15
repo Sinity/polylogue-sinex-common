@@ -63,6 +63,14 @@ fn check(run: &mut Run) -> devkit::Result {
             ],
         )?;
     }
+    // Sinex's serde_json has no arbitrary_precision; built alone, this
+    // package checks canonical-json the way Sinex links it.
+    run.command(
+        "plain-canonical-json",
+        devkit::cargo_command()
+            .args(["test", "--locked", "-p", "canonical-json-plain"])
+            .env("CANONICAL_JSON_PLAIN", "1"),
+    )?;
     run.cargo(
         "devkit-service-fixtures",
         &[

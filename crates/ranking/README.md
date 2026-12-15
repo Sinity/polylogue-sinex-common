@@ -16,7 +16,8 @@ A **judgment** is one judge's ordering of k targets, best first. Each element
 of its order is a **tie group**: targets in one group are equally placed. A
 pair is a judgment of two groups of one target; a k-ordering is k groups of one
 target each. A judgment needs two distinct targets, no target may appear
-twice, and no tie group may be empty. Malformed judgments are refused.
+twice, and no tie group may be empty. A fit refuses a malformed judgment
+its judge set counts; judgments by other judges are not read.
 
 A **judge set** chooses which judges count: every judge, or a named set. A
 product resolves its own lens or saved fragment into names. The fit reads only

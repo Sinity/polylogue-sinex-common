@@ -51,9 +51,9 @@ can take a new commit of this repository on its own schedule.
 [Development](docs/development.md) describes the declared Rust toolchain,
 development shell and local overrides.
 
-- The operator's rulings are quoted with their date and a locator, following
-  [Polylogue's citation convention](https://github.com/Sinity/polylogue/blob/master/docs/README.md).
-  Everything unlabelled is the design.
+- An operator decision is stated in plain words with its date. Its source
+  conversation stays private: no quotation, session identifier or locator
+  appears in this repository. Everything unlabelled is the design.
 
 - Words the repository replaced live in
   [`dev/plain-words.txt`](dev/plain-words.txt), one `word -> replacement`

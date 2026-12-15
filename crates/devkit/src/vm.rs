@@ -29,7 +29,9 @@ fn select(requested: &[String], exported: &[String]) -> Result<Vec<String>, Stri
     Ok(selected)
 }
 pub fn execute(run: &mut Run, options: &Vm, defaults: &[&str]) -> Result<(), String> {
-    execute_with(run, options, defaults, || Command::new("nix"))
+    let result = execute_with(run, options, defaults, || Command::new("nix"));
+    run.fail_with(&result);
+    result
 }
 
 fn execute_with(

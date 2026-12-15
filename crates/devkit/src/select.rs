@@ -671,14 +671,40 @@ pub(crate) fn nextest_args(root: &Path, args: &[String]) -> Result<(Vec<String>,
     if !enabled {
         return Ok((remaining, false));
     }
-    let selection = changed(root, &base)?;
+    let workspace = Workspace::read(root)?;
+    let selection = workspace.changed(&base)?;
     if selection.is_empty() {
         return Ok((remaining, true));
     }
     if let Some(filter) = selection.filterset() {
         remaining = intersect_filter(&remaining, &filter)?;
     }
+    // Build only the packages whose tests can run, unless the caller chose
+    // the packages itself.
+    if let Some(packages) = workspace.packages_to_build(&selection)
+        && !names_packages(&remaining)
+    {
+        let options = remaining
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(remaining.len());
+        let scope = packages
+            .into_iter()
+            .flat_map(|package| ["-p".to_owned(), package]);
+        remaining.splice(options..options, scope);
+    }
     Ok((remaining, false))
+}
+
+/// Whether nextest arguments (before `--`) already choose packages.
+fn names_packages(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .any(|arg| {
+            matches!(arg.as_str(), "-p" | "--package" | "--workspace" | "--all")
+                || arg.starts_with("--package=")
+                || (arg.starts_with("-p") && arg.len() > 2)
+        })
 }
 
 fn intersect_filter(args: &[String], changed: &str) -> Result<Vec<String>, String> {

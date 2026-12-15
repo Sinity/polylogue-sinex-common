@@ -388,7 +388,9 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         args,
         files(&[
             "-E",
-            "(test(reads)) & ((package(=test-selection) & (test(reads))))"
+            "(test(reads)) & ((package(=test-selection) & (test(reads))))",
+            "-p",
+            "test-selection"
         ])
     );
     assert_eq!(
@@ -396,6 +398,22 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         (args, false)
     );
     assert!(nextest_args(root, &files(&["--base"])).is_err());
+    // A caller's own package choice is kept, and arguments after `--` stay last.
+    assert_eq!(
+        nextest_args(
+            root,
+            &files(&["--base=HEAD", "--workspace", "--", "--nocapture"])
+        )
+        .unwrap()
+        .0,
+        files(&[
+            "--workspace",
+            "-E",
+            "(package(=test-selection) & (test(reads)))",
+            "--",
+            "--nocapture"
+        ])
+    );
     std::fs::write(
         root.join("src/lib.rs"),
         source.replace("u8 { 1 }", "u8 { 2 }"),

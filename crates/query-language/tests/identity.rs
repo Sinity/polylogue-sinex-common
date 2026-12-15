@@ -320,3 +320,97 @@ fn default_names_spelled_out_are_the_same_question() {
         );
     }
 }
+
+/// An expression literal's kind comes from its spelling, so quoted text that
+/// spells a duration or number is a different value; equal durations remain
+/// one question.
+#[test]
+fn quoted_expression_literals_keep_their_text_kind() {
+    let native = catalog();
+    let form = |text: &str| {
+        normal_form(
+            &query_language::parse::parse(text, &native).unwrap(),
+            &native,
+        )
+        .unwrap()
+    };
+    for (typed, text) in [
+        (
+            "events | fields 1s as x",
+            "events | fields \"1000000000ns\" as x",
+        ),
+        ("events | fields 5 as x", "events | fields \"5\" as x"),
+        (
+            "events | fields 2.90usd as x",
+            "events | fields \"2.90usd\" as x",
+        ),
+    ] {
+        assert_ne!(form(typed), form(text), "{typed} / {text}");
+    }
+    assert_eq!(
+        form("events | fields 1s as x"),
+        form("events | fields 1000ms as x")
+    );
+    // A field gives a compared value its kind, whatever its quotes.
+    assert_eq!(
+        form("events where duration = \"1s\""),
+        form("events where duration = 1000ms")
+    );
+}
+
+/// Each top-level pattern counts toward whether `matches` may follow, so a
+/// repeated one is a different question.
+#[test]
+fn repeated_top_level_patterns_keep_their_count() {
+    let native = crate::support::polylogue();
+    let form = |text: &str| {
+        normal_form(
+            &query_language::parse::parse(text, &native).unwrap(),
+            &native,
+        )
+        .unwrap()
+    };
+    assert_ne!(
+        form("sessions where exists tool_calls()"),
+        form("sessions where exists tool_calls() AND exists tool_calls()")
+    );
+    assert_ne!(
+        form("sessions where seq(tool:Bash -> tool:Edit)"),
+        form("sessions where seq(tool:Bash -> tool:Edit) seq(tool:Bash -> tool:Edit)")
+    );
+}
+
+/// A parameter name starts with a letter or `_`; `$2.90` is an amount.
+#[test]
+fn dollar_amounts_are_not_parameters() {
+    let native = catalog();
+    let parse = |text: &str| query_language::parse::parse(text, &native).unwrap();
+    let amount = parse("events where cost = $2.90");
+    assert!(!format!("{amount:?}").contains("Parameter"), "{amount:?}");
+    assert_eq!(
+        normal_form(&amount, &native).unwrap(),
+        normal_form(&parse("events where cost = 2.90usd"), &native).unwrap()
+    );
+    assert!(format!("{:?}", parse("events where cost = $limit")).contains("Parameter"));
+    assert!(format!("{:?}", parse("events where cost = $_limit")).contains("Parameter"));
+    let mut written = parse("events where host = $name");
+    let Source::Unit {
+        condition: Some(condition),
+        ..
+    } = &mut written.source
+    else {
+        panic!("no condition");
+    };
+    if let ConditionKind::Compare {
+        right: Expression::Value { value },
+        ..
+    } = &mut condition.kind
+    {
+        *value = Value::Parameter {
+            name: "2.90".into(),
+        };
+    } else {
+        panic!("not a comparison: {condition:?}");
+    }
+    assert!(query_language::format::format_query(&written, &native).is_err());
+}

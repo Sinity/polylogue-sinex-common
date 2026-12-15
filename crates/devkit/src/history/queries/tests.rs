@@ -198,7 +198,9 @@ fn diagnostic_groups_include_only_the_named_project_and_checkouts() {
             [],
         )
         .unwrap();
-    let out = s.diagnostic_groups("demo", &selected(), "error").unwrap();
+    let out = s
+        .diagnostic_groups("demo", &selected(), Level::Error)
+        .unwrap();
     assert_eq!(out["diagnostics"].as_array().unwrap().len(), 1);
     assert_eq!(
         out["diagnostics"][0]["occurrences"]
@@ -208,7 +210,8 @@ fn diagnostic_groups_include_only_the_named_project_and_checkouts() {
         2
     );
     assert_eq!(
-        s.diagnostic_groups("demo", &selected(), "warning").unwrap()["diagnostics"]
+        s.diagnostic_groups("demo", &selected(), Level::Warning)
+            .unwrap()["diagnostics"]
             .as_array()
             .unwrap()
             .len(),

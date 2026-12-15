@@ -144,6 +144,32 @@ pub struct DiagnosticRow {
     pub text: String,
 }
 
+/// The least severe compiler diagnostic a query reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+pub enum Level {
+    /// Errors only.
+    Error,
+    /// Warnings and errors.
+    Warning,
+}
+
+impl Level {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Level::Error => "error",
+            Level::Warning => "warning",
+        }
+    }
+    /// The recorded levels this one includes.
+    fn levels(self) -> &'static [&'static str] {
+        match self {
+            Level::Error => &["error"],
+            Level::Warning => &["error", "warning"],
+        }
+    }
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -186,6 +212,19 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })
+    }
+
+    /// Runs `report` in one read transaction, so every query it makes sees
+    /// the same committed state: a run that finishes meanwhile is seen
+    /// either unfinished or with its final observation and results, never
+    /// half of each.
+    pub fn read<T>(&self, report: impl FnOnce(&Self) -> T) -> rusqlite::Result<T> {
+        // Deferred: the snapshot is taken by the first read and kept until
+        // the transaction ends; nothing is written, so it is rolled back.
+        let transaction = self.conn.unchecked_transaction()?;
+        let result = report(self);
+        transaction.rollback()?;
+        Ok(result)
     }
 
     pub(crate) fn begin(&self, run: &Run) -> rusqlite::Result<i64> {
@@ -326,12 +365,8 @@ impl Store {
     }
 
     /// Diagnostics of a run at `level` or above (`warning` includes errors).
-    pub fn diagnostics(&self, run: i64, level: &str) -> rusqlite::Result<Vec<DiagnosticRow>> {
-        let levels: &[&str] = if level == "error" {
-            &["error"]
-        } else {
-            &["error", "warning"]
-        };
+    pub fn diagnostics(&self, run: i64, level: Level) -> rusqlite::Result<Vec<DiagnosticRow>> {
+        let levels = level.levels();
         let mut statement = self.conn.prepare(
             "SELECT d.package, d.level, d.code, d.file, d.line, t.text
              FROM diagnostics d JOIN diagnostic_texts t ON t.hash = d.text_hash

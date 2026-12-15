@@ -91,6 +91,17 @@ fn order_bearing(node: &Value) -> bool {
     })
 }
 
+/// A top-level `exists` or `seq` conjunct is one match pattern; their
+/// number decides whether `matches` may follow, so repeats are kept.
+fn pattern(node: &Value) -> bool {
+    let kind = node.get("kind");
+    let kind = kind
+        .filter(|kind| kind.is_object())
+        .and_then(|kind| kind.get("kind"))
+        .or(kind);
+    matches!(kind.and_then(Value::as_str), Some("exists" | "sequence"))
+}
+
 fn normalize(value: &mut Value) {
     crate::depth::deeper(|| {
         match value {
@@ -159,7 +170,8 @@ fn normalize(value: &mut Value) {
                             for value in std::mem::take(values) {
                                 let repeat = kept.last().is_some_and(|last| {
                                     crate::depth::json::equal(last, &value)
-                                        && (kind != "and" || !order_bearing(&value))
+                                        && (kind != "and"
+                                            || !(order_bearing(&value) || pattern(&value)))
                                 });
                                 if repeat {
                                     crate::depth::json::drop(value);

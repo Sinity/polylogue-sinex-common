@@ -77,7 +77,7 @@ Correction paths produce edits to the original query. The outer parser chains
 those edits until the whole query parses, then checks the resulting tree
 against the catalog once. An intermediate correction need not be runnable.
 
-There is no command-name typo guessing. (ruling 2026-07-05, cc:900c6128-99a3-4986-8ed4-d5d7aacb38fe:e5f52f29-85e8-4cfc-9088-b5ea79b7bccc).
+There is no command-name typo guessing. (Decided 2026-07-05.)
 Near-miss suggestions for fields, units and transforms inside a query
 remain. A misspelled unquoted source unit returns `not_a_query` with a
 runnable catalog-derived correction, inserting `where` before its conditions.
@@ -125,7 +125,8 @@ own compilers. A set inside a set adds its values: `(a|(b|c))` is `(a|b|c)`.
 
 - **Values:** a word, a `"quoted"` string with backslash escapes, a set
   `(a|b|c)`, `*` (names the field without restricting it and drops its
-  default), `unknown`, `known`, a `$` parameter.
+  default), `unknown`, `known`, a `$` parameter. A parameter name starts
+  with a letter or `_`; `$2.90` is money.
 - **Comparisons:** `> >= < <= = !=`; durations in `ms s m h d w`; money as
   `2.90` or `2.90usd`. The compact `field:>=N` is refused with
   `field >= N` as the suggestion.
@@ -341,7 +342,7 @@ matches` exposes the alias as `parent.source` with its original type and provena
 ## Ranking
 
 Conditions select and ranking orders; ranking never changes membership or
-`count`. (ruling 2026-01-24, cc:1d6c0b33-94c7-4a2a-9957-347e5383f5c5:0bdc45a3-7aca-41a6-9b70-6f6fb086bbbe).
+`count`. (Decided 2026-01-24.)
 
 - **Ranked lists.** A query's lists are `relevance` when text terms are
   present; each ranking atom (`similar:"text"`, `similar:REF`,
@@ -388,8 +389,14 @@ product supplies its lists.
   namespace, surface references and saved names resolved to stored forms,
   scalars canonicalised by field type, commutative operands sorted, spans
   and spelling dropped, and relative times kept as written (`since:7d`, not
-  the instant). Numeric-looking text stays text. OR retains its default-binding
-  boundary even after identical operands reduce to one.
+  the instant). Numeric-looking text stays text: a quoted expression literal
+  spelled like a number, duration or amount keeps a text marker, so
+  `fields "1000000000ns" as x` differs from `fields 1s as x` while `1s` and
+  `1000ms` stay one literal. A compared value takes its kind from the other
+  side, so its quotes never matter. OR retains its default-binding
+  boundary even after identical operands reduce to one. A repeated
+  top-level `exists` or `seq` conjunct stays repeated, because the number
+  of top-level patterns decides whether `matches` may follow.
 The normal form has an explicit semantic encoding, independent of Rust AST
 serialization: each construct has one tag and one shape. Source spans,
 known-output markers and display spellings are absent; parameter declarations
@@ -607,7 +614,7 @@ the pinned commit position.
 A **logical day** is the day a person reads: from a configured start hour in
 a named zone to the same hour the next day. `DaySetting` is that pair, and it
 has one implementation, used by queries, SQL generation, derivations,
-analysis and rendering in both products. (ruling 2026-10-11, cc:e3e37f29-2490-47ae-89ef-fd40b6242e9a:d716993a-f5d6-4422-aa5e-97d91e430d93).
+analysis and rendering in both products. (Decided 2026-10-11.)
 
 - The zone is an IANA name and travels with its name, so generated SQL never
   falls back to UTC. A `DaySetting` is constructed only from a resolved zone

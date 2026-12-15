@@ -795,24 +795,24 @@ fn written_operands_keep_their_order_paths_and_types_across_aliases() {
         assert_eq!(operand.unit, Some("events"));
         assert_eq!(operand.result.field.name, name);
         assert_eq!(operand.result.field.kind, kind);
-        assert_eq!(typing.operand(&path), Some(operand));
+        assert_eq!(typing.operand(&path), Ok(Some(operand)));
     }
     assert!(operands.next().is_none());
     // Literals are part of lineage. A field's own lineage is not syntax
     // written at its use site.
-    let sum = typing.operand(&input).unwrap();
+    let sum = typing.operand(&input).unwrap().unwrap();
     assert!(
         matches!(&sum.result.origin, Origin::Function { name, arguments, rule: TypeRule::Fixed }
         if name == "+" && arguments[1].field.kind == FieldKind::Integer
         && matches!(&arguments[0].origin, Origin::Catalog { field, .. } if field == "cost"))
     );
-    assert!(typing.operand(&input.field("right")).is_none());
+    assert!(typing.operand(&input.field("right")).is_err());
     let alias = column(1, 0).field("left");
     assert_eq!(
-        typing.operand(&alias).unwrap().result.origin,
-        typing.operand(&share).unwrap().result.origin
+        typing.operand(&alias).unwrap().unwrap().result.origin,
+        typing.operand(&share).unwrap().unwrap().result.origin
     );
-    assert!(typing.operand(&alias.field("left")).is_none());
+    assert!(typing.operand(&alias.field("left")).is_err());
 }
 
 #[test]

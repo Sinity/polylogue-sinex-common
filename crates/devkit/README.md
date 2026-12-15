@@ -221,9 +221,19 @@ checkout's last run. `cargo xtask history` queries the store; output is
 formatted JSON, or one line per record with `--json`. Queries read the
 current checkout by default; repeat `--checkout /absolute/path` to read
 several worktrees of the same product, including ones that no longer exist.
-Other products' runs are never included. An explicit run ID may select another
+Other products' runs are never included, except that `explain
+--other-projects` names the other projects' runs that overlapped on the same
+host (without it they are only counted). An explicit run ID may select another
 checkout of the invoking product; a foreign product's ID is refused before
 its diagnostics or test output are read.
+
+Each command reads the store in one read transaction, so a run that finishes
+while a report is read is seen either unfinished or with its final
+observation and results together. A missing run, a checkout without runs
+for `failures` or `diagnostics`, or any other failure exits nonzero; with
+`--json` the failure is the answer on standard output, `{"error": {"message":
+...}}`. `status` of a checkout without runs is an answer: `{"run": null}`.
+`--level` accepts only `error` or `warning`.
 
 Each run records its HEAD, the Git tree object of that commit and a hash of
 its uncommitted changes (tracked diffs and untracked files). If Git fails, an
@@ -238,7 +248,7 @@ records why in `observation_error` and has no tree.
 | `durations COMMAND [--args-json ARGS] [--stage NAME]` | minimum, median and maximum over passed runs of the command with exactly these arguments (default none), or over the successful stage. Every selected run is listed; one left out of the summary says why (`run not passed`, `stage not recorded`, `stage failed`, `duration not recorded`) |
 | `diagnostic-groups [--level error\|warning]` | compiler messages grouped by text across worktrees, each occurrence with its run, checkout, HEAD, command, package and location |
 | `compare BEFORE AFTER` | two passed runs with identical command, arguments, host and toolchain: checkout and Git identity, signed duration changes per run and stage, and slower, faster or stable trends. A stage on one side only shows its duration and an unknown change; a percentage against zero stays null; different scopes or a source observation error are refused |
-| `explain RUN` | every test by duration, pass rate over passed, failed and flaky outcomes, stages, and the recorded runs that overlapped it on the same host. Parallel test durations are never added into wall time, and overlap alone is not reported as contention. The job runner's queue wait is linked through the `job_id` recorded from `DEVKIT_JOB_ID`, not measured here |
+| `explain RUN [--other-projects]` | every test by duration, pass rate over passed, failed and flaky outcomes, stages, and the recorded runs of this project that overlapped it on the same host, with the count of other projects' overlapping runs (`--other-projects` names them). Parallel test durations are never added into wall time, and overlap alone is not reported as contention. The job runner's queue wait is linked through the `job_id` recorded from `DEVKIT_JOB_ID`, not measured here |
 | `compare-days DAY DAY` | this checkout's runs on two UTC days, grouped by exact command, arguments, host and toolchain: run and pass counts and mean passed-run durations. A group present on one day only keeps that day's figures with null changes; failed source observations and invalid durations are left out of means |
 
 Load and cache state at the time of a run are not recorded, so durations are
@@ -414,10 +424,14 @@ checks that each report exists, passes a caller-chosen line threshold to
 `cargo llvm-cov report --fail-under-lines`, and records the exact selection
 and the line regions mapped through each function's file table. Build
 diagnostics, stages and test outcomes enter the same history as ordinary
-runs. An empty test selection fails. The instrumentation directory is created
-exclusively before any build, so concurrent coverage invocations cannot share
-one output. Failed runs retain their output; output is never reused or broadly
-removed.
+runs. An empty test selection fails. Instrumented builds stay in the
+checkout's `<target>/llvm-cov-target`, so a later run rebuilds only what
+changed; a lock there keeps two coverage runs of one checkout from mixing their
+profiles. The output directory holds only reports and is reserved exclusively
+before any build, so concurrent coverage invocations cannot share one output.
+Failed runs retain their output; output is never reused or broadly removed.
+An error `coverage`, `fuzz` or `vm` returns is also the run's failure
+(`Run::fail_with`), so `Run::finish` cannot report success after it.
 
 **Fuzz.** Saved inputs are replayed once as ordinary tests, so a crash found
 once stays a test. Longer runs use the same harness: targets are discovered

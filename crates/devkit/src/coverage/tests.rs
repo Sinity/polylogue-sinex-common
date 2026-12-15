@@ -42,6 +42,12 @@ fn invalid_threshold_and_reused_output_fail_before_running() {
             .unwrap_err()
             .contains("threshold")
     );
+    // An error outside any step still fails a caller that drops it.
+    assert!(
+        run.failure
+            .as_deref()
+            .is_some_and(|f| f.contains("threshold"))
+    );
     options.threshold = None;
     fs::write(dir.path().join("coverage.json"), "{}").unwrap();
     assert!(
@@ -182,7 +188,7 @@ fn nextest_report() {
 }
 
 #[test]
-fn concurrent_coverage_reserves_its_real_build_directory_before_starting_a_tool() {
+fn concurrent_coverage_reserves_its_output_before_starting_a_tool() {
     use std::sync::{
         Arc, Barrier,
         atomic::{AtomicUsize, Ordering},
@@ -230,7 +236,7 @@ fn concurrent_coverage_reserves_its_real_build_directory_before_starting_a_tool(
     );
     assert_eq!(started.load(Ordering::SeqCst), 1);
     assert!(
-        output.join("build").is_dir(),
+        output.join(RESERVATION).is_file(),
         "a spawn failure retains its owned output"
     );
     assert!(!output.join("coverage.json").exists());

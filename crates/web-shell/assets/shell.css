@@ -112,10 +112,11 @@ dialog input{display:block;width:100%;margin-block:var(--space-2) var(--space-3)
 .view-state,.stale,.unavailable{padding:var(--space-2) var(--space-3);border:1px solid var(--line);background:var(--surface-sunk);margin:0 0 var(--space-3)}
 .view-state:empty{display:none}
 .value-state{display:inline-block;padding:0 .3rem;border-radius:var(--radius)}
-[data-state=known],[data-state=current]{padding:0}
+[data-state=value],[data-state=inherited]{padding:0}
 [data-state=error]{color:var(--failure-ink);background:var(--failure-ground)}
-[data-state=unknown],[data-state=not-recorded]{color:var(--unknown-ink);background:var(--unknown-ground)}
-[data-state=partial]{color:var(--partial-ink);background:var(--partial-ground)}
+[data-state=unknown],[data-state=not-recorded],[data-state=unavailable]{color:var(--unknown-ink);background:var(--unknown-ground)}
+[data-state=pending],[data-state=deferred]{color:var(--muted-ink)}
+[data-state=partial],[data-state=stale]{color:var(--partial-ink);background:var(--partial-ground)}
 [data-state=inferred]{color:var(--inferred-ink);background:var(--inferred-ground)}
 [data-state=not-applicable]{color:var(--not-applicable-ink);background:var(--not-applicable-ground)}
 [data-missing]{background-image:var(--missing-pattern);min-height:1rem}

@@ -19,8 +19,13 @@ pub struct Coverage {
     pub args: Vec<String>,
 }
 
+/// Marks an output directory as taken by one coverage run.
+const RESERVATION: &str = ".devkit-coverage";
+
 pub fn execute(run: &mut Run, options: &Coverage, env: &[(String, String)]) -> Result<(), String> {
-    execute_with(run, options, env, cargo_command)
+    let result = execute_with(run, options, env, cargo_command);
+    run.fail_with(&result);
+    result
 }
 
 fn execute_with(
@@ -44,22 +49,34 @@ fn execute_with(
     if summary.exists() {
         return Err("coverage output already used; choose a new directory".into());
     }
-    // Reserving the actual instrumentation directory gives this invocation
-    // exclusive output ownership before any compiler or report command runs.
-    fs::create_dir(output.join("build")).map_err(|error| {
+    // Reserving the output gives this invocation exclusive ownership of its
+    // reports before any compiler or report command runs.
+    fs::File::create_new(output.join(RESERVATION)).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "coverage output already used; choose a new directory".to_owned()
         } else {
-            format!("coverage build directory: {error}")
+            format!("coverage output: {error}")
         }
     })?;
+    // Instrumented builds stay in the checkout's target directory, so a
+    // later run rebuilds only what changed. The lock keeps another coverage
+    // run of this checkout from mixing its profiles into this one's.
+    let build = run
+        .target_dir()
+        .map_err(|e| e.to_string())?
+        .join("llvm-cov-target");
+    fs::create_dir_all(&build).map_err(|e| format!("{}: {e}", build.display()))?;
+    let lock = fs::File::create(build.join(".devkit-coverage.lock"))
+        .map_err(|e| format!("coverage build lock: {e}"))?;
+    lock.lock()
+        .map_err(|e| format!("coverage build lock: {e}"))?;
     let mut env = env.to_vec();
     for name in [
         "CARGO_TARGET_DIR",
         "CARGO_LLVM_COV_TARGET_DIR",
         "CARGO_LLVM_COV_BUILD_DIR",
     ] {
-        env.push((name.into(), output.join("build").display().to_string()));
+        env.push((name.into(), build.display().to_string()));
     }
     let explicit_scope = options
         .args
@@ -105,9 +122,9 @@ fn execute_with(
         let mut command = cargo();
         command
             .args(["llvm-cov", "report"])
-            .env("CARGO_TARGET_DIR", output.join("build"))
-            .env("CARGO_LLVM_COV_TARGET_DIR", output.join("build"))
-            .env("CARGO_LLVM_COV_BUILD_DIR", output.join("build"));
+            .env("CARGO_TARGET_DIR", &build)
+            .env("CARGO_LLVM_COV_TARGET_DIR", &build)
+            .env("CARGO_LLVM_COV_BUILD_DIR", &build);
         let expected = if options.format == "html" {
             command.args(["--html", "--output-dir"]).arg(&output);
             output.join("html/index.html")

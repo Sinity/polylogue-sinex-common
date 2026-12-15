@@ -19,8 +19,9 @@
 //! was handed over fails to start ([`open`]), so the client reports a
 //! stopped server rather than waiting on its requests.
 //!
-//! The product's handler marks a refused reply with [`mark_refused`], in
-//! any reply format, and serves through [`Transport`], which relaunches when
+//! The product's handler marks a refused reply with [`mark_refused`] (a
+//! tool result, in any reply format) or [`mark_refused_error`] (an error
+//! reply), and serves through [`Transport`], which relaunches when
 //! it writes a marked reply.
 //!
 //! So that no input byte is lost, the reader hands rmcp at most one line
@@ -448,7 +449,7 @@ fn replace(relaunch: &Relaunch, session: &Mutex<Session>, continuation: &OsStr) 
 /// The `_meta` key [`mark_refused`] sets and [`Transport`] removes.
 const REFUSED: &str = "mcp-relaunch/refused";
 
-/// Marks `result` as the daemon's refusal of this server's protocol, so
+/// Marks a tool `result` as the daemon's refusal of this server's protocol, so
 /// [`Transport`] relaunches before writing it. The mark is in `_meta`, not
 /// in the answer, so it holds whichever format the reply is written in.
 /// A server already relaunched ([`Relaunching::relaunched`]) does not mark
@@ -458,6 +459,53 @@ pub fn mark_refused(result: &mut rmcp::model::CallToolResult) {
         .meta
         .get_or_insert_default()
         .insert(REFUSED.into(), Value::Bool(true));
+}
+
+/// Marks an error reply as the daemon's refusal of this server's protocol,
+/// as [`mark_refused`] does for a tool result. Requests other than a tool
+/// call (completion, resource reads) answer a refusal with an error; the
+/// mark goes in the error's `data` object and is removed before writing.
+/// Non-object `data` is kept under `"data"` beside the mark.
+pub fn mark_refused_error(error: &mut rmcp::model::ErrorData) {
+    let mut data = match error.data.take() {
+        Some(Value::Object(object)) => object,
+        None => serde_json::Map::new(),
+        Some(other) => serde_json::Map::from_iter([("data".to_owned(), other)]),
+    };
+    data.insert(REFUSED.into(), Value::Bool(true));
+    error.data = Some(Value::Object(data));
+}
+
+/// Removes a refusal mark from `item`, in either reply form, and reports
+/// whether it was there.
+pub(crate) fn take_refusal(item: &mut rmcp::service::TxJsonRpcMessage<rmcp::RoleServer>) -> bool {
+    use rmcp::model::{JsonRpcMessage, ServerResult};
+    match item {
+        JsonRpcMessage::Response(reply) => {
+            let ServerResult::CallToolResult(call) = &mut reply.result else {
+                return false;
+            };
+            let Some(meta) = &mut call.meta else {
+                return false;
+            };
+            let refused = meta.remove(REFUSED).is_some();
+            if meta.is_empty() {
+                call.meta = None;
+            }
+            refused
+        }
+        JsonRpcMessage::Error(error) => {
+            let Some(Value::Object(data)) = &mut error.error.data else {
+                return false;
+            };
+            let refused = data.remove(REFUSED).is_some();
+            if data.is_empty() {
+                error.error.data = None;
+            }
+            refused
+        }
+        _ => false,
+    }
 }
 
 /// What a server serving standard input needs to relaunch.
@@ -562,16 +610,7 @@ impl<T: rmcp::transport::Transport<rmcp::RoleServer>> rmcp::transport::Transport
         mut item: rmcp::service::TxJsonRpcMessage<rmcp::RoleServer>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
         use rmcp::model::{JsonRpcMessage, ServerResult};
-        let mut refused = false;
-        if let JsonRpcMessage::Response(reply) = &mut item
-            && let ServerResult::CallToolResult(call) = &mut reply.result
-            && let Some(meta) = &mut call.meta
-        {
-            refused = meta.remove(REFUSED).is_some();
-            if meta.is_empty() {
-                call.meta = None;
-            }
-        }
+        let refused = take_refusal(&mut item);
         let relaunching = self.relaunching.clone();
         let refused = refused
             && relaunching

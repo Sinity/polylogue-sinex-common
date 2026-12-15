@@ -17,17 +17,20 @@ function dialog(id: string): HTMLDialogElement | null { return document.getEleme
 function activeContent(fragment: ParentNode): boolean { return Boolean(fragment.querySelector("script,style,[style],iframe,object,embed")); }
 let lastFocusedRow: HTMLElement | null = null;
 let heldRow: HTMLElement | null = null;
-function openDialog(id: string): void {
+export function openDialog(id: string): void {
   const element = dialog(id);
   if (!element || element.open) return;
   heldRow = focusedRow() ?? lastFocusedRow;
   element.addEventListener("close", () => { heldRow = null; requests.cancel("palette"); }, { once: true });
+  // Actions fetched for an earlier selection carry that selection's request;
+  // none stays available until this selection's actions arrive.
+  const route = id === "palette" ? actionsRoute() : undefined;
+  if (route) one<HTMLElement>("[data-palette-actions]")?.replaceChildren();
   element.showModal();
-  if (id === "palette") void refreshActions().catch(report);
+  if (route) void refreshActions(route).catch(report);
 }
-async function refreshActions(): Promise<void> {
-  const route = heldRow?.dataset.actionsRoute ?? document.body.dataset.actionsRoute;
-  if (!route) return;
+function actionsRoute(): string | undefined { return heldRow?.dataset.actionsRoute ?? document.body.dataset.actionsRoute; }
+async function refreshActions(route: string): Promise<void> {
   const references = all<HTMLElement>('[data-row][aria-selected="true"]').map(row => row.dataset.reference ?? row.id);
   if (!references.length && heldRow) references.push(heldRow.dataset.reference ?? heldRow.id);
   const address = url(route); address.searchParams.set("references", JSON.stringify(references));
@@ -172,6 +175,9 @@ export async function presentSnapshot(snapshot: Refresh, receive: (update: Fragm
 
 /** Receive immediately so newer full snapshots can supersede older requests,
  * but advance the resume position only after preceding events are accounted for. */
+/** Each event carries every update one committed event gives the subscription;
+ * its position is recorded only once all of them are applied, so a reconnection
+ * never resumes between two updates of one commit. */
 export function bindFeed(source: FeedSource, receive: (update: FragmentUpdate) => Promise<void>, recordPosition: (position: string) => void, showStatus: (message: string) => void = status): { settled: () => Promise<void>; close: () => void; requiresReload: () => boolean } {
   let stopped = false;
   let reloadRequired = false;
@@ -180,7 +186,10 @@ export function bindFeed(source: FeedSource, receive: (update: FragmentUpdate) =
   source.addEventListener(FRAGMENT_EVENT, event => {
     if (stopped) return;
     try {
-      const received = receive(readUpdate(JSON.parse(event.data)));
+      const values: unknown = JSON.parse(event.data);
+      if (!Array.isArray(values) || !values.length) throw new Error("Invalid fragment event");
+      const updates = values.map(readUpdate);
+      const received = Promise.all(updates.map(update => receive(update)));
       // Attach a rejection handler immediately even if an older event is pending.
       const accounted = received.then(() => ({ ok: true as const }), error => ({ ok: false as const, error }));
       ordered = ordered.then(async () => {
@@ -237,6 +246,15 @@ function hub(): { postMessage(message: TabMessage): void } {
   return port;
 }
 interface Following { bound: ReturnType<typeof bindFeed> }
+const feedKeys = new WeakMap<HTMLElement, string>();
+let nextFeedKey = 0;
+/** A refresh supersedes only the same feed's earlier refresh: two feeds of one
+ * reference each read their own snapshot. */
+export function refreshKey(element: HTMLElement): string {
+  let key = feedKeys.get(element);
+  if (!key) { key = `refresh:${nextFeedKey++}`; feedKeys.set(element, key); }
+  return key;
+}
 const following = new WeakMap<HTMLElement, Following>();
 const feeds = new Set<HTMLElement>();
 let visibilityGeneration = 0;
@@ -247,7 +265,7 @@ async function follow(element: HTMLElement, refresh: boolean, generation: number
   const current = () => generation === visibilityGeneration && !document.hidden && element.isConnected && !following.has(element);
   if (refresh && refreshRoute) {
     let snapshot: Refresh | undefined;
-    const applied = await requests.run(`refresh:${reference}`, async signal => {
+    const applied = await requests.run(refreshKey(element), async signal => {
       const response = await fetch(url(refreshRoute), { signal, credentials: "same-origin", headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error(`Refresh unavailable (${response.status})`);
       return await response.json() as Refresh;
@@ -402,7 +420,8 @@ export function keydown(event: KeyboardEvent): void {
     prefix = ""; return;
   }
   const directAction = resolveKey(event.key, event.ctrlKey);
-  if (element?.id === "palette-query" && (directAction === "open" || directAction === "next")) {
+  // In the query field only named keys (Enter, ArrowDown) navigate; letters type.
+  if (element?.id === "palette-query" && event.key.length > 1 && (directAction === "open" || directAction === "next")) {
     const item = all<HTMLElement>("[data-action], [data-palette-navigation]", dialog("palette") ?? document).find(item => !item.closest("[hidden]") && !item.hasAttribute("disabled"));
     if (item) { event.preventDefault(); if (directAction === "open") item.click(); else item.focus(); } return;
   }
@@ -868,12 +887,7 @@ function defineElements(): void {
     private started = false;
     connectedCallback(): void {
       if (this.started) return; this.started = true;
-      // Ctrl-Enter sends from any editor or composer.
-      this.addEventListener("keydown", event => {
-        if (event.key !== "Enter" || !event.ctrlKey) return;
-        const form = (event.target as HTMLElement).closest("form") ?? one<HTMLFormElement>("form", this);
-        if (form) { event.preventDefault(); form.requestSubmit(); }
-      });
+      this.addEventListener("keydown", event => editorKeydown(event, this));
     }
   });
   define("shell-seen", class extends HTMLElement {
@@ -906,16 +920,44 @@ function defineElements(): void {
   define("shell-preview", previewElement());
 }
 
+/** The button a form's implicit submission uses: its first submit button. */
+const DEFAULT_SUBMIT = 'button:not([type]),button[type="submit"],input[type="submit"]';
+/** Ctrl-Enter in an editor or composer submits its form as its default button
+ * would, so the keyboard and the button run the same submission. */
+export function editorKeydown(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "target" | "preventDefault">, editor: HTMLElement): void {
+  if (event.key !== "Enter" || !event.ctrlKey) return;
+  const form = (event.target as HTMLElement).closest<HTMLFormElement>("form") ?? one<HTMLFormElement>("form", editor);
+  if (!form) return;
+  event.preventDefault(); form.requestSubmit(one<HTMLElement>(DEFAULT_SUBMIT, form));
+}
+/** A form submitted by a button carrying an action runs that action, however
+ * the submission started: a click, Enter or Ctrl-Enter. */
+export function submitAction(event: { submitter: HTMLElement | null; preventDefault(): void }): void {
+  const action = event.submitter?.dataset.action;
+  if (!action) return;
+  event.preventDefault(); void runAction(JSON.parse(action) as Action).catch(report);
+}
+/** The action a click runs directly; a form's submit button runs through its
+ * form's submission instead. */
+export function clickedAction(element: HTMLElement | null): Action | null {
+  const action = element?.closest<HTMLElement>("[data-action]");
+  if (!action?.dataset.action) return null;
+  const control = action as HTMLButtonElement;
+  if (control.form && control.type === "submit") return null;
+  return JSON.parse(action.dataset.action) as Action;
+}
+
 function boot(): void {
   document.addEventListener("focusin", event => { const row = target(event)?.closest<HTMLElement>("[data-row]"); if (row) lastFocusedRow = row; });
   document.addEventListener("keydown", keydown);
+  document.addEventListener("submit", submitAction);
   document.addEventListener("click", event => {
     const element = target(event);
     if (element?.closest("[data-open-palette]")) openDialog("palette");
     if (element?.closest("[data-open-help]")) toggleHelp();
     if (element?.closest("[data-close-dialog]")) element.closest<HTMLDialogElement>("dialog")?.close();
-    const action = element?.closest<HTMLElement>("[data-action]");
-    if (action?.dataset.action) { event.preventDefault(); void runAction(JSON.parse(action.dataset.action) as Action).catch(report); }
+    const action = clickedAction(element);
+    if (action) { event.preventDefault(); void runAction(action).catch(report); }
     const follow = element?.closest<HTMLElement>("[data-toggle-follow]");
     if (follow) {
       const reader = document.getElementById(follow.dataset.toggleFollow ?? "");

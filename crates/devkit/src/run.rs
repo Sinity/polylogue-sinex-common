@@ -295,6 +295,14 @@ impl Run {
         None
     }
 
+    /// Makes an error outside any step the run's failure, unless a step
+    /// already failed, so a caller that drops the error cannot finish green.
+    pub fn fail_with<T, E: std::fmt::Display>(&mut self, result: &std::result::Result<T, E>) {
+        if let Err(error) = result {
+            self.failure.get_or_insert_with(|| error.to_string());
+        }
+    }
+
     /// Runs one timed step. The first failing step's message becomes the
     /// run's failure.
     pub fn step<T>(&mut self, name: &str, step: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {

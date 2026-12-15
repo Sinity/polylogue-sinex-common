@@ -15,7 +15,9 @@ A product:
    `continuation` names the daemon (socket or endpoint), and serves rmcp on
    the returned standard input through `Transport::new(inner, relaunching)`;
 3. calls `mark_refused(&mut result)` on a tool result the daemon refused by
-   protocol, in any reply format, unless `Relaunching::relaunched()`: a
+   protocol, in any reply format, or `mark_refused_error(&mut error)` on an
+   error reply that carries the same refusal (completion and other requests
+   that answer with a JSON-RPC error), unless `Relaunching::relaunched()`: a
    server already relaunched is the installed program, so it says the daemon
    is not the installed build instead.
 

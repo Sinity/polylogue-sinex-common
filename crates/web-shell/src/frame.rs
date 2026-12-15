@@ -20,13 +20,13 @@ pub enum Product {
     Sinex,
 }
 impl Product {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Polylogue => "Polylogue",
             Self::Sinex => "Sinex",
         }
     }
-    fn class(self) -> &'static str {
+    pub(crate) fn class(self) -> &'static str {
         match self {
             Self::Polylogue => "polylogue",
             Self::Sinex => "sinex",

@@ -299,12 +299,16 @@ fn deep_partial_calls_keep_known_paths_through_unknown_inputs() {
                     PathElement::Index(0),
                 ]);
             }
-            let conditional = typing.operand(&path).unwrap();
+            let conditional = typing.operand(&path).unwrap().unwrap();
             assert!(matches!(conditional.result.origin, Origin::Generated));
-            assert!(typing.operand(&path.field("arguments").index(0)).is_none());
+            assert!(matches!(
+                typing.operand(&path.field("arguments").index(0)),
+                Ok(None)
+            ));
             assert_eq!(
                 typing
                     .operand(&path.field("arguments").index(2))
+                    .unwrap()
                     .unwrap()
                     .result
                     .field

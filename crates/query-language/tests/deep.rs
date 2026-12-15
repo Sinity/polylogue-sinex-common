@@ -146,7 +146,7 @@ fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
                 .field("columns")
                 .index(0)
                 .field("expression");
-            let root = typing.operand(&path).unwrap();
+            let root = typing.operand(&path).unwrap().unwrap();
             assert_eq!(root.result.field.kind, FieldKind::Integer);
             assert_eq!(
                 root.result.field.name,
@@ -160,12 +160,12 @@ fn deep_arithmetic_keeps_its_lineage_and_identity_on_a_small_stack() {
                     .unwrap()
                     .origin
             );
-            let prefix = typing.operand(&path.field("left")).unwrap();
+            let prefix = typing.operand(&path.field("left")).unwrap().unwrap();
             assert!(prefix.result.field.name.is_empty());
             assert_eq!(prefix.result.field.kind, FieldKind::Integer);
             path.0
                 .extend((1..terms).map(|_| PathElement::Field("left".into())));
-            let first = typing.operand(&path).unwrap();
+            let first = typing.operand(&path).unwrap().unwrap();
             assert!(
                 matches!(&first.result.origin, Origin::Catalog { unit, field }
                 if unit == "commands" && field == "exit_code")

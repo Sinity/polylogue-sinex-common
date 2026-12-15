@@ -184,7 +184,7 @@ var FeedHub = class {
       const entry = this.entries.get(value.subscription);
       if (!entry || entry.route !== route) return;
       if (event.lastEventId) entry.since = event.lastEventId;
-      entry.port.postMessage({ kind: "fragment", id: entry.tabId, position: event.lastEventId, data: JSON.stringify(value.update) });
+      entry.port.postMessage({ kind: "fragment", id: entry.tabId, position: event.lastEventId, data: JSON.stringify(value.updates) });
     });
     stream.addEventListener(RELOAD_EVENT, (event) => {
       if (!current()) return;
@@ -348,12 +348,15 @@ function openDialog(id) {
     heldRow = null;
     requests.cancel("palette");
   }, { once: true });
+  const route = id === "palette" ? actionsRoute() : void 0;
+  if (route) one("[data-palette-actions]")?.replaceChildren();
   element.showModal();
-  if (id === "palette") void refreshActions().catch(report);
+  if (route) void refreshActions(route).catch(report);
 }
-async function refreshActions() {
-  const route = heldRow?.dataset.actionsRoute ?? document.body.dataset.actionsRoute;
-  if (!route) return;
+function actionsRoute() {
+  return heldRow?.dataset.actionsRoute ?? document.body.dataset.actionsRoute;
+}
+async function refreshActions(route) {
   const references = all('[data-row][aria-selected="true"]').map((row) => row.dataset.reference ?? row.id);
   if (!references.length && heldRow) references.push(heldRow.dataset.reference ?? heldRow.id);
   const address = url(route);
@@ -523,7 +526,10 @@ function bindFeed(source, receive, recordPosition, showStatus = status) {
   source.addEventListener(FRAGMENT_EVENT, (event) => {
     if (stopped) return;
     try {
-      const received = receive(readUpdate(JSON.parse(event.data)));
+      const values = JSON.parse(event.data);
+      if (!Array.isArray(values) || !values.length) throw new Error("Invalid fragment event");
+      const updates = values.map(readUpdate);
+      const received = Promise.all(updates.map((update) => receive(update)));
       const accounted = received.then(() => ({ ok: true }), (error) => ({ ok: false, error }));
       ordered = ordered.then(async () => {
         const result = await accounted;
@@ -597,6 +603,16 @@ function hub() {
   hubPort = port;
   return port;
 }
+var feedKeys = /* @__PURE__ */ new WeakMap();
+var nextFeedKey = 0;
+function refreshKey(element) {
+  let key = feedKeys.get(element);
+  if (!key) {
+    key = `refresh:${nextFeedKey++}`;
+    feedKeys.set(element, key);
+  }
+  return key;
+}
 var following = /* @__PURE__ */ new WeakMap();
 var feeds = /* @__PURE__ */ new Set();
 var visibilityGeneration = 0;
@@ -610,7 +626,7 @@ async function follow(element, refresh, generation) {
   const current = () => generation === visibilityGeneration && !document.hidden && element.isConnected && !following.has(element);
   if (refresh && refreshRoute) {
     let snapshot;
-    const applied = await requests.run(`refresh:${reference}`, async (signal) => {
+    const applied = await requests.run(refreshKey(element), async (signal) => {
       const response = await fetch(url(refreshRoute), { signal, credentials: "same-origin", headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error(`Refresh unavailable (${response.status})`);
       return await response.json();
@@ -815,7 +831,7 @@ function keydown(event) {
     return;
   }
   const directAction = resolveKey(event.key, event.ctrlKey);
-  if (element?.id === "palette-query" && (directAction === "open" || directAction === "next")) {
+  if (element?.id === "palette-query" && event.key.length > 1 && (directAction === "open" || directAction === "next")) {
     const item = all("[data-action], [data-palette-navigation]", dialog("palette") ?? document).find((item2) => !item2.closest("[hidden]") && !item2.hasAttribute("disabled"));
     if (item) {
       event.preventDefault();
@@ -1519,14 +1535,7 @@ function defineElements() {
     connectedCallback() {
       if (this.started) return;
       this.started = true;
-      this.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" || !event.ctrlKey) return;
-        const form = event.target.closest("form") ?? one("form", this);
-        if (form) {
-          event.preventDefault();
-          form.requestSubmit();
-        }
-      });
+      this.addEventListener("keydown", (event) => editorKeydown(event, this));
     }
   });
   define("shell-seen", class extends HTMLElement {
@@ -1573,21 +1582,43 @@ function defineElements() {
   define("shell-timeline", timelineElement());
   define("shell-preview", previewElement());
 }
+var DEFAULT_SUBMIT = 'button:not([type]),button[type="submit"],input[type="submit"]';
+function editorKeydown(event, editor) {
+  if (event.key !== "Enter" || !event.ctrlKey) return;
+  const form = event.target.closest("form") ?? one("form", editor);
+  if (!form) return;
+  event.preventDefault();
+  form.requestSubmit(one(DEFAULT_SUBMIT, form));
+}
+function submitAction(event) {
+  const action = event.submitter?.dataset.action;
+  if (!action) return;
+  event.preventDefault();
+  void runAction(JSON.parse(action)).catch(report);
+}
+function clickedAction(element) {
+  const action = element?.closest("[data-action]");
+  if (!action?.dataset.action) return null;
+  const control = action;
+  if (control.form && control.type === "submit") return null;
+  return JSON.parse(action.dataset.action);
+}
 function boot() {
   document.addEventListener("focusin", (event) => {
     const row = target(event)?.closest("[data-row]");
     if (row) lastFocusedRow = row;
   });
   document.addEventListener("keydown", keydown);
+  document.addEventListener("submit", submitAction);
   document.addEventListener("click", (event) => {
     const element = target(event);
     if (element?.closest("[data-open-palette]")) openDialog("palette");
     if (element?.closest("[data-open-help]")) toggleHelp();
     if (element?.closest("[data-close-dialog]")) element.closest("dialog")?.close();
-    const action = element?.closest("[data-action]");
-    if (action?.dataset.action) {
+    const action = clickedAction(element);
+    if (action) {
       event.preventDefault();
-      void runAction(JSON.parse(action.dataset.action)).catch(report);
+      void runAction(action).catch(report);
     }
     const follow2 = element?.closest("[data-toggle-follow]");
     if (follow2) {
@@ -1652,13 +1683,18 @@ export {
   SubscriptionSource,
   bindFeed,
   boardPointers,
+  clickedAction,
   copyTarget,
   deliver,
   displayed,
+  editorKeydown,
   enhanceWindow,
   keydown,
+  openDialog,
   presentSnapshot,
   protectedTarget,
   pruneWindow,
-  resolveKey
+  refreshKey,
+  resolveKey,
+  submitAction
 };

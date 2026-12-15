@@ -5,6 +5,7 @@
 //! to the product's committed end and finishes its recorded punches. A stream
 //! rewritten whole is planned as content-defined chunks, so a new revision
 //! appends only the chunks the product does not hold.
+#![deny(unsafe_code)]
 mod chunking;
 pub use chunking::{ChunkSizes, Chunked, Chunker, Chunks};
 mod codec;

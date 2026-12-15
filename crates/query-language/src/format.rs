@@ -50,7 +50,7 @@ fn render_query(query: &Query, catalog: &Catalog) -> Result<String, Error> {
 /// Puts `query` in its canonical order, the one its formatted text parses
 /// to, without printing it: the operands of every AND and OR in the order
 /// of their text, a repeated operand once (under AND only when it bears no
-/// order relation), a lone OR operand twice, as `(a OR a)` reads, the
+/// order relation and is not an `exists` or `seq` pattern), a lone OR operand twice, as `(a OR a)` reads, the
 /// values of every set in the order of their text, each once, and every
 /// value quoted as the text writes it (all but a bare literal inside an
 /// expression; a compared value is always quoted). Formatting
@@ -293,7 +293,9 @@ impl Canonical<'_> {
                     .map(|part| Ok((self.renderer.condition(&part)?, part)))
                     .collect::<Result<Vec<_>, Error>>()?;
                 keyed.sort_by(|a, b| a.0.cmp(&b.0));
-                keyed.dedup_by(|a, b| a.0 == b.0 && (!and || !order_bearing(&a.1)));
+                keyed.dedup_by(|a, b| {
+                    a.0 == b.0 && (!and || !(order_bearing(&a.1) || pattern(&a.1)))
+                });
                 if !and && keyed.len() == 1 {
                     keyed.push(keyed[0].clone());
                 }
@@ -336,6 +338,13 @@ fn set(value: &mut Value) -> Result<(), Error> {
 }
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidQuery, message, 0)
+}
+/// A top-level `exists` or `seq` conjunct counts toward match exposure.
+fn pattern(condition: &Condition) -> bool {
+    matches!(
+        condition.kind,
+        ConditionKind::Exists { .. } | ConditionKind::Sequence { .. }
+    )
 }
 fn order_bearing(condition: &Condition) -> bool {
     crate::depth::deeper(|| match &condition.kind {
@@ -990,7 +999,14 @@ fn value(value: &Value) -> Result<String, Error> {
             Value::Any => "*".into(),
             Value::Unknown => "unknown".into(),
             Value::Known => "known".into(),
-            Value::Parameter { name: parameter } => format!("${}", name(parameter)?),
+            Value::Parameter { name: parameter } => {
+                if !crate::parse::is_parameter_name(parameter) {
+                    return Err(invalid(
+                        "a parameter name starts with a letter or underscore",
+                    ));
+                }
+                format!("${}", name(parameter)?)
+            }
         })
     })
 }

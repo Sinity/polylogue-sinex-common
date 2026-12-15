@@ -216,7 +216,7 @@ pub struct QueryScope {
     pub transforms: Vec<TransformScope>,
 }
 mod operands;
-pub use operands::TypedOperand;
+pub use operands::{MissingOperand, TypedOperand};
 pub(crate) use operands::{OperandNode, OperandRoot, Step as Input};
 
 /// Associated only with the tree returned alongside it by shared binding.
@@ -226,6 +226,9 @@ pub(crate) use operands::{OperandNode, OperandRoot, Step as Input};
 pub struct Typing {
     pub queries: Vec<QueryScope>,
     pub(crate) roots: Vec<OperandRoot>,
+    /// Each root's position by its path, so a lookup walks the requested
+    /// path's prefixes instead of every root.
+    pub(crate) root_index: std::collections::BTreeMap<Vec<PathElement>, usize>,
 }
 impl PartialEq for Typing {
     fn eq(&self, other: &Self) -> bool {
@@ -252,6 +255,17 @@ impl PartialEq for Typing {
     }
 }
 impl Typing {
+    pub(crate) fn new(queries: Vec<QueryScope>, roots: Vec<OperandRoot>) -> Self {
+        let mut root_index = std::collections::BTreeMap::new();
+        for (index, root) in roots.iter().enumerate() {
+            root_index.entry(root.path.0.clone()).or_insert(index);
+        }
+        Self {
+            queries,
+            roots,
+            root_index,
+        }
+    }
     pub fn query(&self, path: &NodePath) -> Option<&QueryScope> {
         self.queries.iter().find(|query| &query.path == path)
     }

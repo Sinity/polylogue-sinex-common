@@ -184,7 +184,12 @@ no precision limit.
 `OrderKey::between(before, after, suffix)` returns the midpoint of the gap
 followed by a suffix the caller draws at random. The midpoint is never a
 prefix of `after`, so the suffixed key stays inside the gap, and two writers
-inserting into one gap from the same snapshot get distinct keys. Equal keys,
+inserting into one gap from the same snapshot get distinct keys. Past either
+end of the list (no `after`, or no `before`) it instead steps a four-digit
+window of the end key, after its leading `z`s or `0`s, by one, so a list that
+only grows at one end keeps keys of about ten characters: one more digit every
+14.5 million appends, where halving toward the end would add one every few.
+Keys written by earlier versions keep their order and stay valid ends. Equal keys,
 which only imports can produce, are ordered by record root (`SortKey`).
 `OrderKey::evenly(n)` gives `n` evenly spread keys for building a list at
 once, such as converting another ordering.

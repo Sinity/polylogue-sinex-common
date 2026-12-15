@@ -648,3 +648,19 @@ proptest! {
         prop_assert_eq!(home.parse(&local).unwrap(), reference);
     }
 }
+
+#[test]
+fn a_pattern_must_produce_a_kind_its_product_declares() {
+    // A pattern whose output names an undeclared kind, or no fixed kind,
+    // would never match; the catalog refuses it when it is declared.
+    for output in ["sesion:chatgpt:{id}", "{id}:x", "chatgpt:{id}"] {
+        let polylogue = polylogue().with_patterns(vec![
+            UrlPattern::new("chatgpt.com", "/c/{id}", &[], output).unwrap(),
+        ]);
+        assert!(
+            Catalog::new(Product::Polylogue, vec![polylogue, sinex()]).is_err(),
+            "{output}"
+        );
+    }
+    catalog(Product::Polylogue);
+}

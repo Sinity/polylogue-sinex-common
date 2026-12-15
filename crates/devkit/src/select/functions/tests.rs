@@ -14,10 +14,25 @@ fn helper_changes_and_partial_hunk_coverage_select_the_package() {
     assert!(names_for_diff(source, source, "@@ -1 +1 @@").is_none());
     assert!(names_for_diff(source, source, "@@ -1,5 +1,5 @@").is_none());
     assert!(names_for_diff(source, source, "@@ -4,2 +4,3 @@").is_none());
-    assert!(names_for_diff(source, source, "@@ -4,0 +4,1 @@").is_none());
-    assert!(names_for_diff(source, source, "@@ -4 +4,0 @@").is_none());
+    // A line added or removed right after the test's closing brace, or
+    // before its first line, is outside it.
+    assert!(names_for_diff(source, source, "@@ -5,0 +6 @@").is_none());
+    assert!(names_for_diff(source, source, "@@ -1,0 +2 @@").is_none());
+    assert!(names_for_diff(source, source, "@@ -6 +5,0 @@").is_none());
     assert!(names_for_diff(source, "not Rust", "@@ -4 +4 @@").is_none());
     assert!(names_for_diff(source, source, "").is_none());
+}
+
+#[test]
+fn lines_added_or_removed_inside_a_test_select_the_test() {
+    let before = "fn helper() {}\n#[test]\nfn reads() {\n    helper();\n}\n";
+    let added = "fn helper() {}\n#[test]\nfn reads() {\n    helper();\n    helper();\n}\n";
+    let reads = BTreeSet::from(["reads".to_owned()]);
+    assert_eq!(
+        names_for_diff(before, added, "@@ -4,0 +5 @@"),
+        Some(reads.clone())
+    );
+    assert_eq!(names_for_diff(added, before, "@@ -5 +4,0 @@"), Some(reads));
 }
 
 #[test]
