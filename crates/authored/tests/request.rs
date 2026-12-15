@@ -90,7 +90,7 @@ fn request_atomic() {
         refused.refusal,
         Refusal::Stale {
             base: first.clone(),
-            heads: vec![Revision::new("a", "c.2")],
+            heads: vec![Revision::new("a", "c.2").unwrap()],
         }
     );
     // Nothing of the request can be committed.
@@ -133,9 +133,9 @@ fn request_numbering() {
     let w = written(&plan.add(withdrawal(Target::Revision(a.clone()))).unwrap());
     let b = written(&plan.add(note("b")).unwrap());
     let b2 = written(&plan.add(revise(&b, "b, revised")).unwrap());
-    assert_eq!(w, Revision::new("r.1", "r.1"));
-    assert_eq!(b, Revision::new("r.2", "r.2"));
-    assert_eq!(b2, Revision::new("r.2", "r.3"));
+    assert_eq!(w, Revision::new("r.1", "r.1").unwrap());
+    assert_eq!(b, Revision::new("r.2", "r.2").unwrap());
+    assert_eq!(b2, Revision::new("r.2", "r.3").unwrap());
     let planned = plan.finish().unwrap();
     assert_eq!(
         planned.affected_roots,
@@ -229,7 +229,7 @@ fn base_stale_refused() {
         refused.refusal,
         Refusal::Stale {
             base: first.clone(),
-            heads: vec![Revision::new("a", "b")],
+            heads: vec![Revision::new("a", "b").unwrap()],
         }
     );
 
@@ -244,7 +244,10 @@ fn base_stale_refused() {
     assert!(state.conflict());
     assert_eq!(
         state.heads(),
-        vec![Revision::new("a", "b"), Revision::new("a", "d")]
+        vec![
+            Revision::new("a", "b").unwrap(),
+            Revision::new("a", "d").unwrap()
+        ]
     );
 
     // One revision of both heads resolves it.
@@ -255,7 +258,7 @@ fn base_stale_refused() {
     commit(&mut history, "e", OnStale::Refuse, vec![resolve]);
     assert_eq!(
         CurrentRevisions::new(&mut history).heads("a").unwrap(),
-        vec![Revision::new("a", "e")]
+        vec![Revision::new("a", "e").unwrap()]
     );
 }
 
@@ -275,7 +278,7 @@ fn bases_and_targets_must_exist_and_share_a_root() {
         Refusal::BasesSpanRoots(vec![a.clone(), b.clone()])
     );
 
-    let missing = Revision::new("a", "nope");
+    let missing = Revision::new("a", "nope").unwrap();
     let mut plan = Plan::new("d", 1, arrival(OnStale::Fork), &mut history);
     assert_eq!(
         plan.add(revise(&missing, "x")).unwrap_err().refusal,
@@ -289,4 +292,28 @@ fn bases_and_targets_must_exist_and_share_a_root() {
             .refusal,
         Refusal::UnknownTarget(Target::Root("nope".into()))
     );
+}
+
+#[test]
+fn write_ids_of_distinct_requests_differ_whatever_the_request_holds() {
+    assert_eq!(write_id("foo", 1, 2), "foo.1");
+    assert_eq!(write_id("foo.1", 1, 1), "foo%2E1");
+    assert_eq!(write_id("a@b%", 2, 2), "a%40b%25.2");
+    // Every written ID is a valid revision ID.
+    assert!(Revision::first(write_id("x@y", 1, 1)).is_ok());
+    assert!(Revision::new("a@b", "c").is_err());
+    assert!(Revision::first("").is_err());
+}
+
+proptest::proptest! {
+    #[test]
+    fn write_id_is_injective(
+        a in "[a.@%1-]{0,6}", an in 1usize..4, ac in 1usize..4,
+        b in "[a.@%1-]{0,6}", bn in 1usize..4, bc in 1usize..4,
+    ) {
+        let (an, bn) = (an.min(ac), bn.min(bc));
+        if (a.as_str(), an, ac == 1) != (b.as_str(), bn, bc == 1) {
+            proptest::prop_assert_ne!(write_id(&a, an, ac), write_id(&b, bn, bc));
+        }
+    }
 }

@@ -22,7 +22,7 @@ fn record(root: &str, rev: &str, revises: &[&Revision], withdraws: &[Target]) ->
 }
 
 fn revision(root: &str, rev: &str) -> Revision {
-    Revision::new(root, rev)
+    Revision::new(root, rev).unwrap()
 }
 
 /// The current revisions of record `x`; withdrawals are records too, and are
@@ -218,7 +218,7 @@ fn withdrawing_a_revision_recomputes_the_heads_of_its_other_base_families() {
 fn unknown_authored_time_is_distinct_from_a_recorded_epoch_without_changing_identity() {
     let mut known = record("x", "x", &[], &[]);
     let revision = known.revision();
-    assert_eq!(known.revision(), Revision::new("x", "x"));
+    assert_eq!(known.revision(), Revision::new("x", "x").unwrap());
     // This is the complete predecessor encoding with its scalar timestamp.
     assert_eq!(
         serde_json::to_string(&known).unwrap(),
