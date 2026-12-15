@@ -12,9 +12,6 @@ inherit = ["HOME", "USER", "PATH", "LANG", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]
 unset = ["CARGO_TARGET_DIR", "DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "SQLX_OFFLINE"]
 
 [environment.values]
-# Builds run several at once; -j8 each keeps them
-# inside their memory ceilings instead of each spawning one rustc per thread.
-CARGO_BUILD_JOBS = "8"
 # Incremental state is half of each target directory and the drive is write-bound;
 # agent builds rarely reuse it across commits.
 CARGO_INCREMENTAL = "0"
@@ -44,7 +41,6 @@ pool = "bulk"
 result = "exit"
 timeout_seconds = 1800
 cache = "none"
-unit_properties = ["MemoryHigh=8G"]
 
 [operations.focused]
 description = "Selected shared-crate tests with a typed run result"
