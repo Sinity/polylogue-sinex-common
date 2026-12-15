@@ -326,14 +326,8 @@ async function submit(action: Action, signal?: AbortSignal): Promise<string> {
 async function runAction(action: Action): Promise<void> {
   const reason = "reason" in action.availability ? action.availability.reason : action.availability.state;
   if (!["enabled", "partial"].includes(action.availability.state)) { status(`${action.label}: ${reason}`); return; }
-  if (!action.write) {
-    const address = url(action.route);
-    const request = JSON.parse(action.request) as { arguments: Record<string, unknown> };
-    for (const [key, value] of Object.entries(request.arguments)) {
-      if (value !== null && value !== undefined) address.searchParams.set(key, typeof value === "string" ? value : JSON.stringify(value));
-    }
-    location.assign(address.href); return;
-  }
+  // A read navigates to the link the server built from the operation table.
+  if (!action.write) { location.assign(url(action.href ?? action.route).href); return; }
   await requests.run(`operation:${action.operation}`, signal => submit(action, signal), html => {
     status(`${action.label} completed`);
     // The operation may return a server-rendered fragment; an opaque typed JSON answer

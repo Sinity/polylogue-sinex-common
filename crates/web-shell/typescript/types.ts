@@ -12,7 +12,12 @@ export type FragmentUpdate = { "kind": "append", target: string, html: string, }
 export type Completion = { value: string, label: string, };
 export type Refresh = { position: string, fragments: Array<FragmentUpdate>, };
 export type Availability = { "state": "enabled" } | { "state": "disabled", reason: string, } | { "state": "partial", reason: string, } | { "state": "loading" } | { "state": "unavailable", reason: string, };
-export type Action = { operation: string, label: string, cli: string, key: string | null, route: string, write: boolean, availability: Availability, request: string, };
+export type Action = { operation: string, label: string, cli: string, key: string | null, route: string, write: boolean, availability: Availability, request: string,
+/**
+ * Where a read navigates: its route with the whole request, envelope
+ * options included, as the query the table reads back. None for a write.
+ */
+href: string | null, };
 export type Subscription = { id: string,
 /**
  * What is followed: a reference, a saved query or a product stream name

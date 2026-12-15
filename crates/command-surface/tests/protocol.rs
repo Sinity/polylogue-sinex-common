@@ -151,6 +151,36 @@ fn resume_from_last_event_id_or_reload() {
     assert!(SseEvent::json("id\ninjection", "message", &0).is_err());
 }
 #[test]
+fn a_log_started_at_the_daemons_position_resumes_from_it_without_reload() {
+    let start = Position::new("g:2", 40);
+    let mut log = EventLog::starting_at(start.clone());
+    let Resume::Events(events) = log.resume(Some(&start.event_id())) else {
+        panic!("a subscriber at the starting position is followed")
+    };
+    assert!(events.is_empty());
+    log.append(CommittedEvent {
+        position: Position::new("g:2", 41),
+        event: "append".into(),
+        value: "41",
+    })
+    .unwrap();
+    assert!(
+        log.append(CommittedEvent {
+            position: start.clone(),
+            event: "append".into(),
+            value: "again",
+        })
+        .is_err()
+    );
+    let Resume::Events(events) = log.resume(Some("g:2:40")) else {
+        panic!()
+    };
+    assert_eq!(events.iter().map(|e| e.value).collect::<Vec<_>>(), ["41"]);
+    for earlier in ["g:2:39", "g:1:40"] {
+        assert!(matches!(log.resume(Some(earlier)), Resume::Reload { .. }));
+    }
+}
+#[test]
 fn sse_comments_multiline_crlf_and_persistent_ids() {
     let mut decoder = SseDecoder::new();
     let events = decoder

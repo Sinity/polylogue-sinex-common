@@ -234,6 +234,17 @@ impl<T> EventLog<T> {
             base: None,
         }
     }
+    /// A log that begins at the product's current `position`, typically
+    /// the daemon's position when it starts serving. A subscriber resuming
+    /// from that position receives the events committed after it instead of
+    /// a reload; earlier positions of the same generation still reload.
+    pub fn starting_at(position: Position) -> Self {
+        Self {
+            generation: position.generation.clone(),
+            events: VecDeque::new(),
+            base: Some(position),
+        }
+    }
     pub fn append(&mut self, event: CommittedEvent<T>) -> Result<(), Failure> {
         if event.position.generation != self.generation {
             return Err(bad_request("event belongs to a different generation"));
