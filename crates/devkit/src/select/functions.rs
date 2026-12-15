@@ -79,13 +79,16 @@ fn range(text: &str) -> Option<(usize, usize)> {
     Some((line.parse().ok()?, count.parse().ok()?))
 }
 
-/// A partial overlap never covers a hunk. Insertions and deletions need
-/// changed test lines in both versions to avoid narrowing away removed code.
+/// A partial overlap never covers a hunk. An empty side (a pure insertion or
+/// deletion) is the gap after line `start`: it is covered by a test holding
+/// the lines on both sides of the gap, so the change is inside that test in
+/// both versions.
 fn covering(tests: &[TestFunction], start: usize, count: usize) -> Option<&TestFunction> {
-    if count == 0 {
-        return None;
-    }
-    let end = start.checked_add(count.checked_sub(1)?)?;
+    let (start, end) = if count == 0 {
+        ((start > 0).then_some(start)?, start.checked_add(1)?)
+    } else {
+        (start, start.checked_add(count - 1)?)
+    };
     tests
         .iter()
         .find(|test| test.start <= start && test.end >= end)

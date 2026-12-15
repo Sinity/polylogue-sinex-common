@@ -69,8 +69,10 @@ pub fn targets(root: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn execute(run: &mut Run, options: &Fuzz) -> Result<(), String> {
-    let names = targets(&run.root)?;
-    execute_with(run, options, names, cargo_command)
+    let result =
+        targets(&run.root).and_then(|names| execute_with(run, options, names, cargo_command));
+    run.fail_with(&result);
+    result
 }
 
 fn execute_with(

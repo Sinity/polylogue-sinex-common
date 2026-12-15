@@ -413,10 +413,14 @@ checks that each report exists, passes a caller-chosen line threshold to
 `cargo llvm-cov report --fail-under-lines`, and records the exact selection
 and the line regions mapped through each function's file table. Build
 diagnostics, stages and test outcomes enter the same history as ordinary
-runs. An empty test selection fails. The instrumentation directory is created
-exclusively before any build, so concurrent coverage invocations cannot share
-one output. Failed runs retain their output; output is never reused or broadly
-removed.
+runs. An empty test selection fails. Instrumented builds stay in the
+checkout's `<target>/llvm-cov-target`, so a later run rebuilds only what
+changed; a lock there keeps two coverage runs of one checkout from mixing their
+profiles. The output directory holds only reports and is reserved exclusively
+before any build, so concurrent coverage invocations cannot share one output.
+Failed runs retain their output; output is never reused or broadly removed.
+An error `coverage`, `fuzz` or `vm` returns is also the run's failure
+(`Run::fail_with`), so `Run::finish` cannot report success after it.
 
 **Fuzz.** Saved inputs are replayed once as ordinary tests, so a crash found
 once stays a test. Longer runs use the same harness: targets are discovered
