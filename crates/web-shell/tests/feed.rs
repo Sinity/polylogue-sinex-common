@@ -119,6 +119,44 @@ fn live_events_go_to_every_subscription_they_concern() {
 }
 
 #[test]
+fn one_committed_event_is_one_batch_per_subscription() {
+    // A committed value that changes a list and its count reaches the
+    // subscription as one event at its position, so a reconnection resumes
+    // either before both updates or after both, never between them.
+    let subscriptions = [subscription("0.s0", "session:a", "5")];
+    let event = CommittedEvent {
+        position: position("6"),
+        event: "fragment".into(),
+        value: "session:a".to_owned(),
+    };
+    let both = |_: &Subscription, _: &String| {
+        vec![
+            FragmentUpdate::Append {
+                target: "list".into(),
+                html: "<li>x</li>".into(),
+            },
+            FragmentUpdate::Replace {
+                target: "count".into(),
+                html: "2".into(),
+            },
+        ]
+    };
+    let events = decode(&feed::live(&event, &subscriptions, both).unwrap());
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].id.as_deref(),
+        Some(position("6").event_id().as_str())
+    );
+    let value: FeedEvent = serde_json::from_str(&events[0].data).unwrap();
+    assert_eq!(value.updates, both(&subscriptions[0], &event.value));
+    let none = decode(&feed::live(&event, &subscriptions, |_, _| Vec::new()).unwrap());
+    assert!(
+        none.is_empty(),
+        "a value that concerns no subscription sends nothing"
+    );
+}
+
+#[test]
 fn subscriptions_parameter_is_checked() {
     let list = vec![subscription("0.s0", "session:a", "1")];
     let text = serde_json::to_string(&list).unwrap();

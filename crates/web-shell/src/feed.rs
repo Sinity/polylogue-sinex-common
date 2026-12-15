@@ -55,13 +55,15 @@ pub fn subscriptions(parameter: &str) -> Result<Vec<Subscription>, Failure> {
     Ok(list)
 }
 
-/// A fragment for one subscription.
+/// Every fragment one committed event gives one subscription, in order. The
+/// tab applies them together before it records the event's position, so a
+/// reconnection resumes before or after the whole commit, never inside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(deny_unknown_fields)]
 pub struct FeedEvent {
     pub subscription: String,
-    pub update: FragmentUpdate,
+    pub updates: Vec<FragmentUpdate>,
 }
 
 /// The shared `reload` event: one subscription, or the whole stream when
@@ -148,20 +150,19 @@ fn encode<T>(
     event: &CommittedEvent<T>,
     updates: &impl Fn(&Subscription, &T) -> Vec<FragmentUpdate>,
 ) -> Result<String, Failure> {
-    updates(subscription, &event.value)
-        .into_iter()
-        .map(|update| {
-            SseEvent::json(
-                event.position.event_id(),
-                FRAGMENT_EVENT,
-                &FeedEvent {
-                    subscription: subscription.id.clone(),
-                    update,
-                },
-            )?
-            .encode()
-        })
-        .collect()
+    let updates = updates(subscription, &event.value);
+    if updates.is_empty() {
+        return Ok(String::new());
+    }
+    SseEvent::json(
+        event.position.event_id(),
+        FRAGMENT_EVENT,
+        &FeedEvent {
+            subscription: subscription.id.clone(),
+            updates,
+        },
+    )?
+    .encode()
 }
 
 /// A `<shell-feed>` element: follow `reference` through the product's union

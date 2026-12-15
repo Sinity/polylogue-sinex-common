@@ -71,7 +71,10 @@ primary buttons; an accent never carries a state.
   `--observed-bg` behind live states.
 - **The operator's palette:** when a palette file exists (pywal's, or one a
   setting names), grounds and ink derive from it while the semantic colours
-  and contrast checks stay; a palette that fails the contrast checks falls
+  and contrast checks stay. A palette is checked for the product serving it:
+  ink against each ground, and that product's accent (its designed light or
+  dark one), the only accent the palette's stylesheet sets. A palette that
+  fails the contrast checks falls
   back to the designed one, and the theme view says why. It is on by
   default.
 - **Meaning is never colour alone.** Failure, unknown, partial, inferred and
@@ -434,7 +437,10 @@ subscription the product cannot evaluate is answered with
 commit broadcast before reading the log, so nothing falls between the two.
 
 Each SSE `event: fragment` carries generated `FeedEvent { subscription,
-update }` JSON, and its ID is the product's committed position. `append` and
+updates }` JSON: every fragment one committed event gives that subscription,
+in order, and its ID is the product's committed position. The tab applies the
+whole list before it records the position, so a reconnection never resumes
+between two updates of one commit. `append` and
 `replace` contain rendered HTML; `ref` contains the same-origin URL of that
 rendered fragment. A `ref` URL identifies the read position of its event, so
 its HTML excludes later appends. The shared `reload` event carries
