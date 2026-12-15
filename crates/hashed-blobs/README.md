@@ -80,6 +80,18 @@ and that writer is the only process appending to its segments.
 3. hands the new extents back, and the product commits them in the same
    database transaction as the rows that cite them.
 
+**Placing a large encoding by reference.** An encoding of at least 1 MiB in
+a file on the segment's file system is cloned into the segment rather than
+copied (`FICLONERANGE`, on btrfs and XFS), at the first block boundary at or
+after the segment's end, so its bytes are written once, by its preparation.
+The few skipped bytes before it are a hole no extent cites. The writer then
+reads the placed bytes back and checks the encoded digest, as a copy checks
+what it writes. Where the file system cannot share extents (another file
+system, no reflink support, an in-memory encoding) the segment's length is
+restored and the encoding is copied. Either way the group's single data sync
+makes the bytes durable, and a crash before the commit leaves only an
+uncommitted tail.
+
 One sync per group rather than per blob is the design because syncs, not
 compression, set the pace for small blobs. Extents become real only when the
 product commits them; until then they are an uncommitted tail.

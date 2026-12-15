@@ -281,36 +281,26 @@ impl SegmentWriter {
                 extents.push(extent);
                 continue;
             }
-            let offset = self.end;
+            // A copy hashes what it writes; a clone is hashed as it now
+            // stands in the segment. Either way a producer inode changed
+            // before or during the append is refused.
+            let (offset, digest) =
+                match clone_into(&self.file, &item.file, self.end, item.stored_len)? {
+                    Some(offset) => (offset, segment_digest(&self.file, offset, item.stored_len)?),
+                    None => (
+                        self.end,
+                        copy_into(&mut self.file, &mut item.file, self.end, item.stored_len)?,
+                    ),
+                };
             let end = offset
                 .checked_add(item.stored_len)
                 .ok_or_else(|| Error::Refused("segment length overflows".into()))?;
-            self.file.seek(SeekFrom::Start(offset))?;
-            item.file.rewind()?;
-            let mut n = 0u64;
-            let mut hasher = blake3::Hasher::new();
-            let mut buffer = [0; 65536];
-            loop {
-                let got = item.file.read(&mut buffer)?;
-                if got == 0 {
-                    break;
-                }
-                n = n
-                    .checked_add(got as u64)
-                    .ok_or_else(|| Error::Refused("prepared length overflows".into()))?;
-                if n > item.stored_len {
-                    return Err(Error::Refused(
-                        "prepared encoding changed before append".into(),
-                    ));
-                }
-                hasher.update(&buffer[..got]);
-                self.file.write_all(&buffer[..got])?;
-            }
-            if n != item.stored_len || Hash(*hasher.finalize().as_bytes()) != item.encoded_hash {
+            if digest != item.encoded_hash {
                 return Err(Error::Refused(
                     "prepared encoding changed before append".into(),
                 ));
             }
+            let n = item.stored_len;
             let extent = Extent {
                 segment: self.segment.clone(),
                 offset,
@@ -404,6 +394,101 @@ impl Drop for SegmentWriter {
         }
     }
 }
+/// Encodings at least this long are cloned into the segment where the
+/// file system can share their extents; shorter ones are always copied.
+pub(crate) const CLONE_MIN: u64 = 1 << 20;
+
+/// Clones a whole prepared encoding into the segment at the first block
+/// boundary at or after `end`, so its bytes are written once, by their
+/// preparation. The skipped bytes are a hole no extent cites. Returns the
+/// offset it was placed at, or `None` when this file system cannot share
+/// extents between these files (another file system, no reflink, an
+/// in-memory source), after restoring the segment's length for a copy.
+fn clone_into(segment: &File, source: &File, end: u64, len: u64) -> Result<Option<u64>> {
+    #[cfg(target_os = "linux")]
+    {
+        if len < CLONE_MIN || source.metadata()?.len() != len {
+            return Ok(None);
+        }
+        let block = segment.metadata()?.blksize().max(1);
+        let Some(offset) = end.checked_next_multiple_of(block) else {
+            return Ok(None);
+        };
+        let request = libc::file_clone_range {
+            src_fd: i64::from(source.as_raw_fd()),
+            src_offset: 0,
+            // Zero clones through the end of the source, whose last block
+            // may be partial.
+            src_length: 0,
+            dest_offset: offset,
+        };
+        segment.set_len(offset)?;
+        if unsafe { libc::ioctl(segment.as_raw_fd(), libc::FICLONERANGE, &request) } == 0 {
+            #[cfg(test)]
+            boundary("clone");
+            return Ok(Some(offset));
+        }
+        // Whatever the attempt left past `end` is cut before the copy.
+        segment.set_len(end)?;
+        Ok(None)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (segment, source, end, len);
+        Ok(None)
+    }
+}
+
+/// Copies a prepared encoding to the segment at `end`; returns the digest
+/// of the bytes written.
+fn copy_into(segment: &mut File, source: &mut File, end: u64, len: u64) -> Result<Hash> {
+    segment.seek(SeekFrom::Start(end))?;
+    source.rewind()?;
+    let mut n = 0u64;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let got = source.read(&mut buffer)?;
+        if got == 0 {
+            break;
+        }
+        n += got as u64;
+        if n > len {
+            return Err(Error::Refused(
+                "prepared encoding changed before append".into(),
+            ));
+        }
+        hasher.update(&buffer[..got]);
+        segment.write_all(&buffer[..got])?;
+    }
+    if n != len {
+        return Err(Error::Refused(
+            "prepared encoding changed before append".into(),
+        ));
+    }
+    Ok(Hash(*hasher.finalize().as_bytes()))
+}
+
+/// The BLAKE3 digest of `len` segment bytes at `offset`, read back.
+fn segment_digest(segment: &File, offset: u64, len: u64) -> Result<Hash> {
+    use std::os::unix::fs::FileExt as _;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0; 1 << 20];
+    let mut done = 0u64;
+    while done < len {
+        let want = usize::try_from((len - done).min(buffer.len() as u64)).expect("bounded read");
+        let got = segment.read_at(&mut buffer[..want], offset + done)?;
+        if got == 0 {
+            return Err(Error::Refused(
+                "prepared encoding changed before append".into(),
+            ));
+        }
+        hasher.update(&buffer[..got]);
+        done += got as u64;
+    }
+    Ok(Hash(*hasher.finalize().as_bytes()))
+}
+
 fn validate_punch(segment: &str, end: u64, extent: &Extent) -> Result<()> {
     if extent.segment != segment
         || extent
