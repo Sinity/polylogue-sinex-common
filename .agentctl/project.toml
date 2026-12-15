@@ -20,6 +20,7 @@ CARGO_BUILD_JOBS = "8"
 CARGO_INCREMENTAL = "0"
 
 [operations.check]
+source = "snapshot"
 description = "Formatting, clippy and every test, with build and test timings"
 exec = ["cargo", "xtask", "check"]
 pool = "bulk"
@@ -47,6 +48,7 @@ cache = "none"
 unit_properties = ["MemoryHigh=8G"]
 
 [operations.focused]
+source = "snapshot"
 description = "Selected shared-crate tests with a typed run result"
 exec = ["cargo", "xtask", "test", "--locked"]
 arguments = "required"
@@ -57,6 +59,7 @@ timeout_seconds = 1800
 cache = "none"
 
 [operations.compile]
+source = "snapshot"
 description = "Selected package or target compilation"
 exec = ["cargo", "check", "--locked"]
 arguments = "required"
@@ -75,6 +78,7 @@ timeout_seconds = 28800
 cache = "none"
 
 [operations.lint]
+source = "snapshot"
 description = "Selected package Clippy checks"
 exec = ["cargo", "clippy", "--locked"]
 arguments = "required"
