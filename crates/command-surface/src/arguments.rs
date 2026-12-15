@@ -444,6 +444,16 @@ fn word_value(kind: &ValueKind, word: &str, flag: &str) -> Result<Value, Failure
     }
 }
 
+/// A boolean query value: present without a value, `true`/`1` or
+/// `false`/`0`. Anything else is refused rather than read as false.
+fn query_boolean(key: &str, text: &str) -> Result<Value, Failure> {
+    match text {
+        "" | "true" | "1" => Ok(Value::Bool(true)),
+        "false" | "0" => Ok(Value::Bool(false)),
+        _ => Err(bad_request(format!("{key} is true, false, 1 or 0"))),
+    }
+}
+
 /// Decode one field from flat HTTP query pairs. Only the enclosing
 /// operation knows which pairs are envelope options. Step fields such
 /// as cursor and format are ordinary fields of the selected verb.
@@ -470,7 +480,7 @@ pub(crate) fn http_argument(
     }
     let value = match kind {
         ValueKind::Text => Value::String(text.into()),
-        ValueKind::Boolean => Value::Bool(matches!(text, "" | "true" | "1")),
+        ValueKind::Boolean => query_boolean(key, text)?,
         _ => declared_word(description, key, &ValueKind::Json, text, key)?,
     };
     arguments.insert(key.into(), value);
@@ -553,7 +563,7 @@ impl OperationDeclarations {
                 }
                 "fresh" if canonical => serde_json::from_str(text)
                     .map_err(|error| bad_request(format!("{key} needs a JSON boolean: {error}")))?,
-                "fresh" => Value::Bool(matches!(text.as_str(), "" | "true" | "1")),
+                "fresh" => query_boolean(key, text)?,
                 _ => return Err(bad_request(format!("unknown query field {key}"))),
             };
             envelope.insert(key.clone(), value);

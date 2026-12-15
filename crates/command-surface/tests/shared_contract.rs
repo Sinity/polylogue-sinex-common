@@ -440,6 +440,33 @@ async fn a_proxy_derived_id_is_scoped_by_the_computed_author() {
 }
 
 #[test]
+fn a_value_its_renderer_refuses_is_an_mcp_error() {
+    let mut builder = OperationDeclarations::builder("example", Deadlines::default());
+    builder
+        .declare_tool(ToolFamily {
+            name: "read".into(),
+            access: Access::Read,
+            description: "replaced by the generated description".into(),
+            open_world: false,
+            idempotent: true,
+            destructive: false,
+        })
+        .unwrap();
+    builder
+        .declare::<Line, Vec<String>>(
+            OperationSpec::request("rows", &["rows"], "read", "Rows", "A line"),
+            |rows, _| format!("rows: {}\n", rows.join(",")),
+        )
+        .unwrap();
+    let declarations = builder.finish();
+    let request = declarations
+        .parse_mcp_call("example_read", json!({"arguments": {"selection": "topic"}}))
+        .unwrap();
+    let result = declarations.mcp_result(Some(&request), Answer::ok(json!({"not": "rows"})));
+    assert_eq!(result["isError"], true);
+}
+
+#[test]
 fn the_mcp_result_sends_rendered_rows_once() {
     let declarations = line_declarations().finish();
     let request = declarations

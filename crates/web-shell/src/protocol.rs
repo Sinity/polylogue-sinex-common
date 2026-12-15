@@ -57,11 +57,6 @@ impl FragmentUpdate {
             html: view.render(answer).into_string(),
         }
     }
-    pub fn event(&self, position: &str) -> Result<String, String> {
-        command_surface::SseEvent::json(position, "fragment", self)
-            .and_then(|event| event.encode())
-            .map_err(|error| error.to_string())
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

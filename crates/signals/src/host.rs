@@ -687,7 +687,19 @@ impl HostPolicy {
             if held.release == Release::First && !self.consumed.insert(id.clone()) {
                 continue;
             }
-            if held.release == Release::First {
+            // The rate limit sends notices past it to the brief. A run, a
+            // critical notice and one passive behind its root keep their
+            // decision and are not charged.
+            if held.release == Release::First
+                && held.fired.shipped.urgency != Urgency::Critical
+                && !matches!(
+                    decision,
+                    Decision::Run
+                        | Decision::Passive {
+                            reason: PassiveReason::CausedBy(_)
+                        }
+                )
+            {
                 let sent = self.sent.entry(rule_key(&held.fired)).or_default();
                 if held.fired.rate_limit.as_ref().is_some_and(|limit| {
                     sent.iter()

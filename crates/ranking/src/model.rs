@@ -239,7 +239,11 @@ pub(crate) fn maximize(
         change = 0.0;
         for item in 0..gamma.len() {
             let next = (1.0 + model.support[item] as f64) / denominators[item];
-            change = change.max((next.ln() - gamma[item].ln()).abs());
+            // `f64::max` would discard a NaN step and report convergence.
+            let step = (next.ln() - gamma[item].ln()).abs();
+            if step.is_nan() || step > change {
+                change = step;
+            }
             gamma[item] = next;
         }
         if change <= tolerance {

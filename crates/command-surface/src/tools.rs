@@ -1030,9 +1030,15 @@ impl OperationDeclarations {
                 self.render_text("", &answer, style).unwrap_or_default()
             }
             _ if json || streamed || operation.is_empty() => String::new(),
-            _ => self
-                .render_text(operation, &answer, style)
-                .unwrap_or_else(|failure| format!("error (io): {}\n", failure.message)),
+            // A value its renderer refuses is a failed answer on every
+            // surface, not a success whose text happens to describe an error.
+            _ => match self.render_text(operation, &answer, style) {
+                Ok(text) => text,
+                Err(failure) => {
+                    answer.outcome = Outcome::Error(failure);
+                    self.render_text("", &answer, style).unwrap_or_default()
+                }
+            },
         };
         let value_text = full;
         let footer = self.render_footer(via, &answer);

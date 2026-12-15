@@ -567,9 +567,23 @@ fn flat_http_uses_typed_fields_and_envelope_identity_without_cli_delimiters() {
     assert!(request.fresh);
     assert_eq!(request.format, Format::Text);
     let false_value = declarations
-        .parse_http_query("query", &pairs(&[("target", "x"), ("ready", "other")]), "r")
+        .parse_http_query("query", &pairs(&[("target", "x"), ("ready", "0")]), "r")
         .unwrap();
     assert_eq!(false_value.arguments["ready"], false);
+    for word in ["other", "TRUE", "yes"] {
+        assert!(
+            declarations
+                .parse_http_query("query", &pairs(&[("target", "x"), ("ready", word)]), "r")
+                .is_err(),
+            "{word}"
+        );
+        assert!(
+            declarations
+                .parse_http_query("query", &pairs(&[("target", "x"), ("fresh", word)]), "r")
+                .is_err(),
+            "{word}"
+        );
+    }
 }
 
 #[test]

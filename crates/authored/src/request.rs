@@ -412,11 +412,18 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
             placed,
             ..
         } = self;
+        // Pending holds only written records; report the caller's write
+        // number, which also counts writes placed as already present.
+        let written = placed
+            .iter()
+            .enumerate()
+            .filter(|(_, placed)| matches!(placed, Placed::Written { .. }))
+            .map(|(index, _)| index + 1);
         let mut roots = BTreeSet::new();
-        for index in 0..view.pending.len() {
+        for (index, write) in (0..view.pending.len()).zip(written) {
             let header = view.pending[index].0.clone();
             roots.extend(affected_roots(&mut view, &header).map_err(|error| Refused {
-                write: index + 1,
+                write,
                 refusal: Refusal::Links(error),
             })?);
         }

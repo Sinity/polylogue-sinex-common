@@ -2,7 +2,8 @@
 //!
 //! Every wait shares one deadline, [`deadline`]: 30 seconds, multiplied by
 //! `DEVKIT_WAIT_SCALE` when set (a slow or loaded machine sets it once for
-//! the whole run instead of each test choosing its own limit). A wait that
+//! the whole run instead of each test choosing its own limit); the same
+//! scale stretches each `#[devkit::test(timeout = ..)]`. A wait that
 //! passes it panics naming what it waited for.
 
 use std::time::{Duration, Instant};
@@ -15,6 +16,12 @@ const MAX_SCALE: f64 = 2880.0;
 /// `DEVKIT_WAIT_SCALE` is set to anything but a positive number, rather than
 /// quietly waiting the unscaled time.
 pub fn deadline() -> Duration {
+    scaled(Duration::from_secs(30))
+}
+
+/// `base` multiplied by `DEVKIT_WAIT_SCALE`, as [`deadline`] is; the
+/// `timeout` of `#[devkit::test]` is scaled the same way.
+pub fn scaled(base: Duration) -> Duration {
     let scale = match std::env::var("DEVKIT_WAIT_SCALE") {
         Err(std::env::VarError::NotPresent) => 1.0,
         Ok(text) => scale(&text)
@@ -23,7 +30,7 @@ pub fn deadline() -> Duration {
             panic!("DEVKIT_WAIT_SCALE must be a positive number, not {text:?}")
         }
     };
-    Duration::from_secs(30).mul_f64(scale)
+    base.mul_f64(scale)
 }
 
 /// A positive finite scale, at most [`MAX_SCALE`]; none for anything else.

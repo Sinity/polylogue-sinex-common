@@ -811,6 +811,29 @@ fn value_and_action_dispatches_preserve_configured_delivery_and_payload() {
     }
 }
 #[test]
+fn rate_limit_leaves_value_and_action_runs_alone() {
+    for deliver in [Deliver::Value, Deliver::Action] {
+        let mut r = rule();
+        r.rule.deliver = deliver;
+        r.rule.rate_limit = Some(RateLimit {
+            count: 1,
+            window: Duration(HOUR),
+        });
+        let mut e = evaluator(
+            r,
+            vec![
+                row("a", at(10), at(10), None),
+                row("b", at(11), at(11), None),
+                row("c", at(12), at(12), None),
+            ],
+            at(9),
+        );
+        let got = advance(&mut e, at(13));
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|d| d.decision == Decision::Run));
+    }
+}
+#[test]
 fn incomplete_never_fires_scheduled_without_initial_freshness() {
     let mut r = rule();
     r.rule.fires = Fires::At { minute: 10 * 60 };

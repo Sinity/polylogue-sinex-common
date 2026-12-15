@@ -1,4 +1,4 @@
-use command_surface::{Access, Availability, Deadline, OperationSpec, Request, SseDecoder};
+use command_surface::{Access, Availability, Deadline, OperationSpec, Request};
 use http::{Method, Request as HttpRequest, Response, StatusCode};
 use serde_json::json;
 use web_shell::protocol::{Action, CopyForm, CopyTarget};
@@ -184,25 +184,6 @@ fn assets_validate_cache_and_font_identity() {
         assert_eq!(&font.body()[..4], b"wOF2");
         assert_eq!(font.headers()["content-type"], "font/woff2");
     }
-}
-
-#[test]
-fn fragment_event_round_trips_through_shared_sse_decoder() {
-    let update = FragmentUpdate::Append {
-        target: "reader".into(),
-        html: "<p>line\nλ</p>".into(),
-    };
-    let event = update.event("position-3").unwrap();
-    let mut decoder = SseDecoder::default();
-    let events = decoder.push(event.as_bytes()).unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].id.as_deref(), Some("position-3"));
-    assert_eq!(events[0].event, "fragment");
-    assert_eq!(
-        serde_json::from_str::<FragmentUpdate>(&events[0].data).unwrap(),
-        update
-    );
-    assert!(update.event("position\ninjected: yes").is_err());
 }
 
 fn operation(write: bool) -> OperationSpec {

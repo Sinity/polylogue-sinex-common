@@ -948,7 +948,6 @@ impl TestDatabase {
                 std::thread::sleep(SLOT_WAIT);
             }
         };
-        family.held().fetch_add(1, Ordering::SeqCst);
         sql_at(
             socket,
             "postgres",
@@ -959,6 +958,9 @@ impl TestDatabase {
             "postgres",
             &format!("CREATE DATABASE {name} TEMPLATE {template} STRATEGY {CLONE_STRATEGY}"),
         )?;
+        // Counted only once the database exists: `Drop` uncounts it, and a
+        // failed create never reaches `Drop`.
+        family.held().fetch_add(1, Ordering::SeqCst);
         Ok(Self {
             socket: socket.to_owned(),
             name,
