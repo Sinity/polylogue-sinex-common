@@ -8,6 +8,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, KeyInit, Nonce,
 };
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     os::unix::fs::FileExt,
@@ -58,10 +59,22 @@ pub enum ReadPart<'a> {
 pub struct Reader {
     root: PathBuf,
 }
-/// A checked extent. A stored extent is checked through its segment file at
-/// open and then closed; a [`BlobReader`] reopens it only while reading it,
-/// so a stream holds at most one segment descriptor however many extents it
-/// spans. A prepared part keeps its own duplicated descriptor.
+/// One extent of a [`BlobReader`]'s stream. A stored extent stays pending,
+/// with only its segment's identity recorded, until a read reaches it; its
+/// index is then read and checked, and its segment descriptor is closed
+/// again when another extent is read. Opening a stream therefore reads no
+/// extent metadata, and a stream holds at most one segment descriptor however
+/// many extents it spans. A prepared part is opened at once and keeps its own
+/// duplicated descriptor.
+enum Slot {
+    Pending {
+        extent: Extent,
+        path: PathBuf,
+        identity: (u64, u64),
+    },
+    Open(OpenExtent),
+}
+/// A checked extent.
 struct OpenExtent {
     file: Option<File>,
     source: Source,
@@ -78,7 +91,8 @@ enum Source {
     Held,
 }
 pub struct BlobReader {
-    extents: Vec<OpenExtent>,
+    extents: Vec<Slot>,
+    limits: ReadLimits,
     starts: Vec<u64>,
     len: u64,
     position: u64,
@@ -119,9 +133,37 @@ impl Reader {
             check,
         )
     }
-    /// Open only the supplied parts. Prepared handles keep their owned inode;
-    /// reading them neither appends a segment nor changes any catalog.
+    /// Open only the supplied parts, checking every part's index now: a
+    /// missing, replaced or damaged extent, or one over the caller's limits,
+    /// is refused here. Prepared handles keep their owned inode; reading them
+    /// neither appends a segment nor changes any catalog. Segment descriptors
+    /// are closed again before this returns.
     pub fn open_parts_checked_with_limits<'a>(
+        &self,
+        parts: impl IntoIterator<Item = ReadPart<'a>>,
+        key: Option<&DataKey>,
+        limits: ReadLimits,
+        check: impl FnMut() -> Result<()> + Send + 'static,
+    ) -> Result<BlobReader> {
+        let mut reader = self.open_range_parts_checked_with_limits(parts, key, limits, check)?;
+        for index in 0..reader.extents.len() {
+            reader.acquire(index)?;
+        }
+        for slot in &mut reader.extents {
+            if let Slot::Open(open) = slot {
+                open.release();
+            }
+        }
+        Ok(reader)
+    }
+    /// Open the supplied parts for a range read. Each stored extent's segment
+    /// is identified now, but its index is read and checked, against the
+    /// caller's limits, only when a read first reaches it, so reading a range
+    /// of a large chunked blob reads only the extents that range touches. A
+    /// damaged extent the range never reaches is not reported; use
+    /// [`Self::open_parts_checked_with_limits`] or [`Self::scan`] to check a
+    /// whole stream. A segment file replaced after this call is refused.
+    pub fn open_range_parts_checked_with_limits<'a>(
         &self,
         parts: impl IntoIterator<Item = ReadPart<'a>>,
         key: Option<&DataKey>,
@@ -133,10 +175,38 @@ impl Reader {
         let mut starts = Vec::with_capacity(parts.size_hint().0);
         let mut length = 0u64;
         let mut metadata = 0;
+        let mut segments = HashMap::new();
         for part in parts {
             check()?;
-            let (value, bytes) = part.open(&self.root, limits)?;
-            let extent = &value.extent;
+            let slot = match part {
+                ReadPart::Stored(extent) => {
+                    codec::segment_name(&extent.segment)?;
+                    let path = self.root.join(&extent.segment);
+                    let identity = match segments.get(extent.segment.as_str()) {
+                        Some(&identity) => identity,
+                        None => {
+                            use std::os::unix::fs::MetadataExt;
+                            let found = std::fs::metadata(&path).map_err(|e| {
+                                Error::corrupt(extent, format!("cannot open segment: {e}"))
+                            })?;
+                            let identity = (found.dev(), found.ino());
+                            segments.insert(extent.segment.as_str(), identity);
+                            identity
+                        }
+                    };
+                    Slot::Pending {
+                        extent: extent.clone(),
+                        path,
+                        identity,
+                    }
+                }
+                ReadPart::Prepared(_) => {
+                    let (value, bytes) = part.open(&self.root, limits)?;
+                    metadata += bytes;
+                    Slot::Open(value)
+                }
+            };
+            let extent = slot.extent();
             if let Kind::Sealed { key_ref } = &extent.kind {
                 let key = key.ok_or(Error::Locked(extent.hash))?;
                 if &key.key_ref != key_ref {
@@ -147,13 +217,11 @@ impl Reader {
             length = length
                 .checked_add(extent.decoded_len)
                 .ok_or_else(|| Error::Refused("decoded stream length overflows".into()))?;
-            metadata += bytes;
-            let mut value = value;
-            value.release();
-            opened.push(value);
+            opened.push(slot);
         }
         Ok(BlobReader {
             extents: opened,
+            limits,
             starts,
             len: length,
             position: 0,
@@ -181,23 +249,25 @@ impl Reader {
             self.open_parts_checked_with_limits(parts, key, ReadLimits::default(), || Ok(()))?;
         let mut out = Vec::new();
         for index in 0..reader.extents.len() {
-            let mut hasher = match &reader.extents[index].extent.kind {
+            let mut hasher = match &reader.extents[index].extent().kind {
                 Kind::Plain => blake3::Hasher::new(),
                 Kind::Sealed { .. } => blake3::Hasher::new_keyed(&codec::name_key(
                     reader.key.as_ref().expect("key checked"),
                 )),
             };
             reader.acquire(index)?;
-            for frame in 0..reader.extents[index].index.frames.len() {
+            let Slot::Open(open) = &reader.extents[index] else {
+                unreachable!("acquired extent is open")
+            };
+            for frame in 0..open.index.frames.len() {
                 (reader.check)()?;
-                let bytes =
-                    reader.extents[index].decode(frame, reader.key.as_ref(), &mut reader.stats)?;
+                let bytes = open.decode(frame, reader.key.as_ref(), &mut reader.stats)?;
                 hasher.update(&bytes);
                 out.extend(bytes);
             }
-            if Hash(*hasher.finalize().as_bytes()) != reader.extents[index].extent.hash {
+            if Hash(*hasher.finalize().as_bytes()) != open.extent.hash {
                 return Err(Error::corrupt(
-                    &reader.extents[index].extent,
+                    &open.extent,
                     "decoded content differs from blob name",
                 ));
             }
@@ -212,7 +282,12 @@ impl Reader {
         len: u64,
         key: Option<&DataKey>,
     ) -> Result<Vec<u8>> {
-        let mut reader = self.open(extents, key)?;
+        let mut reader = self.open_range_parts_checked_with_limits(
+            extents.iter().map(ReadPart::Stored),
+            key,
+            ReadLimits::default(),
+            || Ok(()),
+        )?;
         let end = offset
             .checked_add(len)
             .filter(|&end| end <= reader.len)
@@ -336,7 +411,8 @@ pub(crate) fn open_encoded(
     }
     let (value, metadata) = OpenExtent::from_file(file, &extent, limits)?;
     Ok(BlobReader {
-        extents: vec![value],
+        extents: vec![Slot::Open(value)],
+        limits,
         starts: vec![0],
         len: descriptor.decoded_len,
         position: 0,
@@ -350,6 +426,14 @@ pub(crate) fn open_encoded(
         failed: false,
     })
 }
+impl Slot {
+    fn extent(&self) -> &Extent {
+        match self {
+            Self::Pending { extent, .. } => extent,
+            Self::Open(open) => &open.extent,
+        }
+    }
+}
 impl OpenExtent {
     fn open(root: &Path, extent: &Extent, limits: ReadLimits) -> Result<(Self, u64)> {
         codec::segment_name(&extent.segment)?;
@@ -357,6 +441,33 @@ impl OpenExtent {
         let file = File::open(&path)
             .map_err(|e| Error::corrupt(extent, format!("cannot open segment: {e}")))?;
         let identity = identity(&file)?;
+        Self::open_identified(file, path, identity, extent, limits)
+    }
+    /// Open a pending stored extent, refusing a segment file that is no longer
+    /// the one identified when the stream was opened.
+    fn open_pending(
+        path: &Path,
+        expected: (u64, u64),
+        extent: &Extent,
+        limits: ReadLimits,
+    ) -> Result<(Self, u64)> {
+        let file = File::open(path)
+            .map_err(|e| Error::corrupt(extent, format!("cannot open segment: {e}")))?;
+        if identity(&file)? != expected {
+            return Err(Error::corrupt(
+                extent,
+                "segment file was replaced after the reader opened",
+            ));
+        }
+        Self::open_identified(file, path.to_owned(), expected, extent, limits)
+    }
+    fn open_identified(
+        file: File,
+        path: PathBuf,
+        identity: (u64, u64),
+        extent: &Extent,
+        limits: ReadLimits,
+    ) -> Result<(Self, u64)> {
         let (mut value, metadata) = Self::from_file(file, extent, limits)?;
         value.source = Source::Stored { path, identity };
         Ok((value, metadata))
@@ -689,15 +800,35 @@ impl BlobReader {
     /// Make extent `index` readable, closing the segment descriptor of any
     /// other stored extent first.
     fn acquire(&mut self, index: usize) -> Result<()> {
-        if self.extents[index].file.is_some() {
+        if matches!(&self.extents[index], Slot::Open(open) if open.file.is_some()) {
             return Ok(());
         }
         for (number, other) in self.extents.iter_mut().enumerate() {
-            if number != index {
+            if let (true, Slot::Open(other)) = (number != index, other) {
                 other.release();
             }
         }
-        self.extents[index].reopen()
+        let opened = match &mut self.extents[index] {
+            Slot::Open(open) => {
+                open.reopen()?;
+                None
+            }
+            Slot::Pending {
+                extent,
+                path,
+                identity,
+            } => Some(OpenExtent::open_pending(
+                path,
+                *identity,
+                extent,
+                self.limits,
+            )?),
+        };
+        if let Some((open, metadata)) = opened {
+            self.stats.metadata_bytes += metadata;
+            self.extents[index] = Slot::Open(open);
+        }
+        Ok(())
     }
     pub fn len(&self) -> u64 {
         self.len
@@ -719,7 +850,9 @@ impl BlobReader {
             .saturating_sub(1);
         let relative = self.position - self.starts[extent];
         self.acquire(extent)?;
-        let open = &self.extents[extent];
+        let Slot::Open(open) = &self.extents[extent] else {
+            unreachable!("acquired extent is open")
+        };
         let frame = open
             .starts
             .partition_point(|&(_, start)| start <= relative)

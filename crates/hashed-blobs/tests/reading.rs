@@ -1,4 +1,6 @@
-use hashed_blobs::{Error, Extent, Preparation, ReadLimits, Reader, SegmentWriter, DEFAULT_FRAME};
+use hashed_blobs::{
+    Error, Extent, Preparation, ReadLimits, ReadPart, Reader, SegmentWriter, DEFAULT_FRAME,
+};
 use std::io::{Read, Seek, SeekFrom};
 
 fn open_descriptors() -> usize {
@@ -64,6 +66,56 @@ fn a_stream_over_many_extents_holds_one_segment_descriptor_at_a_time() {
     assert_eq!(
         Reader::new(dir.path()).read(&extents, None).unwrap(),
         expected
+    );
+}
+
+#[test]
+fn a_range_read_of_ten_thousand_extents_reads_only_the_extents_it_touches() {
+    let dir = tempfile::tempdir().unwrap();
+    let bodies: Vec<Vec<u8>> = (0..10_000u32)
+        .map(|n| {
+            format!("extent {n:05} of a synthetic chunked stream\n")
+                .repeat(12)
+                .into_bytes()
+        })
+        .collect();
+    let extents = store(dir.path(), &bodies);
+    let expected = bodies.concat();
+    let reader = Reader::new(dir.path());
+
+    let baseline = open_descriptors();
+    let mut stream = reader
+        .open_range_parts_checked_with_limits(
+            extents.iter().map(ReadPart::Stored),
+            None,
+            Default::default(),
+            none,
+        )
+        .unwrap();
+    assert_eq!(
+        stream.stats().metadata_bytes,
+        0,
+        "open read extent metadata"
+    );
+    let middle = expected.len() as u64 / 2;
+    stream.seek(SeekFrom::Start(middle)).unwrap();
+    let mut window = vec![0; 4096];
+    stream.read_exact(&mut window).unwrap();
+    assert_eq!(window, expected[middle as usize..middle as usize + 4096]);
+    assert!(open_descriptors() <= baseline + 1);
+    let touched = stream.stats().metadata_bytes;
+
+    let mut whole = reader.open(&extents, None).unwrap();
+    std::io::copy(&mut whole, &mut std::io::sink()).unwrap();
+    let all = whole.stats().metadata_bytes;
+    // 4 KiB spans at most 4096 / 600 + 2 of these ~600-byte extents.
+    assert!(
+        touched > 0 && touched * 500 < all,
+        "{touched} of {all} metadata bytes"
+    );
+    assert_eq!(
+        reader.read_range(&extents, middle, 4096, None).unwrap(),
+        window
     );
 }
 
