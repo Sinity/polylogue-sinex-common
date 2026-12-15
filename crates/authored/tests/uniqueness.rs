@@ -397,3 +397,35 @@ fn unknown_authored_times_do_not_select_a_slot_holder_or_change_its_revision_ord
         assert!(graph.heads("b").unwrap().is_empty());
     }
 }
+
+#[test]
+fn uniqueness_an_equal_tag_is_already_there_on_a_forking_channel_too() {
+    let mut history = History::new();
+    // Two origins each tagged s:1 before seeing the other: two records hold
+    // the tag's one slot.
+    place(&mut history, "a", OnStale::Fork, tag("s:1", "keep"));
+    let merged = tag("s:1", "keep");
+    history.push(
+        authored::Header {
+            root: "b".into(),
+            rev: "b".into(),
+            kind: merged.kind,
+            key: merged.key,
+            value: merged.value,
+            author: "operator".into(),
+            via: "import".into(),
+            at: None,
+            revises: Default::default(),
+            withdraws: Default::default(),
+        },
+        merged.unique.expect("a tag has slots").slots,
+    );
+    for on_stale in [OnStale::Refuse, OnStale::Fork] {
+        assert_eq!(
+            place(&mut history, "c", on_stale, tag("s:1", "keep")),
+            Placed::Already {
+                heads: vec![Revision::first("a"), Revision::first("b")]
+            }
+        );
+    }
+}

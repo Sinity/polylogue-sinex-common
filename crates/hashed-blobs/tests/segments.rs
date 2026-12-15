@@ -639,3 +639,114 @@ fn locked_sealed_reader_cancels_even_with_a_cached_frame() {
     assert!(reader.read(&mut [0; 1]).is_err());
     assert!(reader.seek(SeekFrom::Start(0)).is_err());
 }
+
+/// Incompressible bytes whose encoding is long enough to be cloned.
+fn large(seed: u64) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..(3 << 20) / 8)
+        .flat_map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()
+        })
+        .collect()
+}
+
+fn reflinks(dir: &std::path::Path) -> bool {
+    use std::{io::Write, os::fd::AsRawFd};
+    let mut source = tempfile::tempfile_in(dir).unwrap();
+    source.write_all(&[7; 8192]).unwrap();
+    let target = tempfile::tempfile_in(dir).unwrap();
+    unsafe { libc::ioctl(target.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 }
+}
+
+#[test]
+fn large_encodings_are_placed_by_reference_where_the_file_system_shares_extents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let p = Preparation::new(root.join("scratch")).unwrap();
+    let mut writer = open(root, 0);
+    let small = put(&mut writer, &p, b"a short blob before");
+    let big = large(11);
+    let cloned = put(&mut writer, &p, &big);
+    let after = put(&mut writer, &p, b"a short blob after");
+    let block = fs::metadata(root.join("segment.zst")).unwrap().blksize();
+    if reflinks(root) {
+        // The encoding's own blocks are the segment's: it starts on a block
+        // boundary after a hole no extent cites.
+        assert_eq!(cloned.offset % block, 0);
+        assert!(cloned.offset > small.end());
+        assert!(cloned.offset - small.end() < block);
+    } else {
+        assert_eq!(cloned.offset, small.end());
+    }
+    assert_eq!(after.offset, cloned.end());
+    drop(writer);
+
+    // Reopening at the committed end keeps every extent readable.
+    let _writer = open(root, after.end());
+    let reader = Reader::new(root);
+    assert_eq!(
+        reader.read(std::slice::from_ref(&small), None).unwrap(),
+        b"a short blob before"
+    );
+    assert_eq!(
+        reader.read(std::slice::from_ref(&cloned), None).unwrap(),
+        big
+    );
+    assert_eq!(
+        reader.read(std::slice::from_ref(&after), None).unwrap(),
+        b"a short blob after"
+    );
+    let live = [small, cloned.clone(), after];
+    assert!(reader.scan(&live).is_empty());
+
+    // A changed byte inside the placed encoding is reported, and only there.
+    let segment = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("segment.zst"))
+        .unwrap();
+    let at = cloned.offset + cloned.len / 2;
+    let mut byte = [0];
+    segment.read_exact_at(&mut byte, at).unwrap();
+    segment.write_all_at(&[byte[0] ^ 0xff], at).unwrap();
+    let mismatches = reader.scan(&live);
+    assert_eq!(mismatches.len(), 1);
+    assert_eq!(mismatches[0].extent, cloned);
+}
+
+#[test]
+fn a_large_encoding_changed_after_preparation_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let p = Preparation::new(root.join("scratch")).unwrap();
+    let first = {
+        let mut writer = open(root, 0);
+        put(&mut writer, &p, b"committed before")
+    };
+    let prepared = p.plain(large(23).as_slice(), 3).unwrap();
+    let descriptor = prepared.descriptor();
+    let file = prepared.into_file();
+    let mut byte = [0];
+    file.read_exact_at(&mut byte, descriptor.stored_len / 2)
+        .unwrap();
+    file.write_all_at(&[byte[0] ^ 0xff], descriptor.stored_len / 2)
+        .unwrap();
+    let changed = hashed_blobs::Prepared::from_own_encoding(file, descriptor).unwrap();
+    let mut writer = open(root, first.end());
+    assert!(writer
+        .append_group(std::iter::once(Ok(changed)), |_| Ok(None))
+        .is_err());
+    drop(writer);
+    let _writer = open(root, first.end());
+    assert_eq!(
+        fs::metadata(root.join("segment.zst")).unwrap().len(),
+        first.end()
+    );
+    assert_eq!(
+        Reader::new(root).read(&[first], None).unwrap(),
+        b"committed before"
+    );
+}
