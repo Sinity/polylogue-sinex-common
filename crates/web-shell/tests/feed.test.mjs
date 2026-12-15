@@ -49,14 +49,14 @@ test("events reach only their subscription, and a reconnection resumes from deli
   first.send(subscribe("s0", "session:a")); second.send(subscribe("s0", "session:b")); profile.settle();
   const stream = profile.open()[0];
   const ids = Object.fromEntries(stream.subscriptions().map(item => [item.reference, item.id]));
-  stream.emit("fragment", JSON.stringify({ subscription: ids["session:b"], update: update("B") }), "p2");
+  stream.emit("fragment", JSON.stringify({ subscription: ids["session:b"], updates: [update("B")] }), "p2");
   assert.deepEqual(first.received, []);
-  assert.deepEqual(second.received, [{ kind: "fragment", id: "s0", position: "p2", data: JSON.stringify(update("B")) }]);
+  assert.deepEqual(second.received, [{ kind: "fragment", id: "s0", position: "p2", data: JSON.stringify([update("B")]) }]);
   first.send({ kind: "unsubscribe", id: "s0" }); profile.settle();
   assert.equal(stream.closed, true);
   assert.deepEqual(profile.open()[0].subscriptions(), [{ id: ids["session:b"], reference: "session:b", since: "p2" }]);
   // Events of the closed connection that arrive late are not delivered.
-  stream.emit("fragment", JSON.stringify({ subscription: ids["session:b"], update: update("late") }), "p3");
+  stream.emit("fragment", JSON.stringify({ subscription: ids["session:b"], updates: [update("late")] }), "p3");
   assert.equal(second.received.length, 1);
   second.send({ kind: "leave" }); profile.settle();
   assert.equal(profile.hub.openStreams(), 0);
@@ -83,7 +83,7 @@ test("a failed connection reopens with delivered positions and growing delays", 
   tab.send(subscribe("s0", "session:a")); profile.settle();
   let stream = profile.open()[0];
   const id = stream.subscriptions()[0].id;
-  stream.emit("fragment", JSON.stringify({ subscription: id, update: update("A") }), "p7");
+  stream.emit("fragment", JSON.stringify({ subscription: id, updates: [update("A")] }), "p7");
   stream.onerror();
   assert.equal(stream.closed, true);
   assert.deepEqual(tab.received.at(-1), { kind: "connection", state: "retrying" });
@@ -110,7 +110,7 @@ test("a tab's subscriptions present hub messages as event sources; a reload stop
   const received = [], positions = [], statuses = [];
   const one = bindFeed(first, async value => { received.push(value.html); }, position => positions.push(position), message => statuses.push(message));
   const two = bindFeed(second, async () => {}, () => {}, message => statuses.push(message));
-  deliver({ kind: "fragment", id: "s0", position: "p5", data: JSON.stringify(update("A")) }, sources);
+  deliver({ kind: "fragment", id: "s0", position: "p5", data: JSON.stringify([update("A")]) }, sources);
   await one.settled();
   assert.deepEqual(received, ["A"]); assert.deepEqual(positions, ["p5"]);
   deliver({ kind: "reload", id: "s1", reason: "cannot follow page:x" }, sources);

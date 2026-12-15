@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.env.CORE_MODULE));
-const { FragmentController, copyTarget, boardPointers, resolveKey, bindFeed, protectedTarget, pruneWindow, keydown, presentSnapshot } = await import(pathToFileURL(process.env.SHELL_MODULE));
+const { FragmentController, copyTarget, boardPointers, resolveKey, bindFeed, protectedTarget, pruneWindow, keydown, presentSnapshot, openDialog, refreshKey, editorKeydown, submitAction, clickedAction } = await import(pathToFileURL(process.env.SHELL_MODULE));
 
 test("stale-reply-never-overwrites even when transport ignores cancellation", async () => {
   const requests = new core.LatestRequest();
@@ -211,7 +211,7 @@ function liveReader() {
   const bound = bindFeed(feed, update => state.controller.receive(update), position => positions.push(position), message => statuses.push(message));
   return { ...state, feed, positions, statuses, bound };
 }
-function fragment(feed, position, update) { feed.emit("fragment", JSON.stringify({ target: "reader", ...update }), position); }
+function fragment(feed, position, ...updates) { feed.emit("fragment", JSON.stringify(updates.map(update => ({ target: "reader", ...update }))), position); }
 
 test("shared Resume reload frame closes the stream and explains that the view needs reload", async () => {
   dom(); const feed = new Feed(), statuses = [], positions = [], received = [];
@@ -391,4 +391,70 @@ test("timeline keys act only inside a timeline; elsewhere the browser keeps them
   Object.assign(element, { stepShape: direction => calls.push(["step", direction]), panBy: fraction => calls.push(["pan", fraction]), zoomBy: factor => calls.push(["zoom", factor]), openShape: () => calls.push(["open"]) });
   for (const key of ["ArrowLeft", "=", "j", "Enter"]) assert.equal(press(doc, element, key).defaultPrevented, true);
   assert.deepEqual(calls, [["pan", -.25], ["zoom", 2], ["step", 1], ["open"]]);
+});
+
+test("a commit's updates arrive together and its position waits for all of them", async () => {
+  const state = liveReader(); let reply;
+  globalThis.fetch = async () => new Promise(resolve => { reply = resolve; });
+  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" }, { kind: "append", html: "B" }); await turn();
+  assert.deepEqual(state.positions, [], "the position is not delivered before every update of its commit");
+  reply({ ok: true, text: async () => "newA" }); await state.bound.settled();
+  assert.equal(state.reader.html, "newAB"); assert.deepEqual(state.positions, ["p1"]);
+  const failing = liveReader();
+  globalThis.fetch = async () => ({ ok: false, status: 503 });
+  fragment(failing.feed, "p2", { kind: "append", html: "B" }, { kind: "ref", url: "/fragment?at=p2" }); await failing.bound.settled();
+  assert.deepEqual(failing.positions, [], "a commit with a failed update is not acknowledged"); assert.equal(failing.feed.closed, true);
+  const malformed = liveReader();
+  malformed.feed.emit("fragment", JSON.stringify({ target: "reader", kind: "append", html: "A" }), "p3"); await malformed.bound.settled();
+  assert.equal(malformed.feed.closed, true); assert.deepEqual(malformed.positions, []);
+});
+test("two feeds of one reference refresh independently", () => {
+  const first = new Element("first", "shell-feed"), second = new Element("second", "shell-feed");
+  first.dataset.reference = second.dataset.reference = "session:a";
+  assert.notEqual(refreshKey(first), refreshKey(second));
+  assert.equal(refreshKey(first), refreshKey(first), "a feed's newer refresh still supersedes its older one");
+});
+test("letters type into the palette query; only named keys move to an action", () => {
+  const { doc } = dom();
+  const query = new Element("palette-query", "input");
+  query.closest = selector => selector === "*" || selector.startsWith("input") ? query : null;
+  const item = new Element("action", "button"); item.dataset.action = "{}";
+  doc.querySelectorAll = selector => selector.includes("[data-action]") ? [item] : [];
+  const typed = press(doc, query, "j");
+  assert.equal(typed.defaultPrevented, undefined); assert.equal(doc.activeElement, query);
+  assert.equal(press(doc, query, "ArrowDown").defaultPrevented, true); assert.equal(doc.activeElement, item);
+});
+test("reopening the palette never offers the previous selection's actions", () => {
+  const { doc } = dom();
+  const palette = new Element("palette", "dialog"); palette.open = false; palette.showModal = () => { palette.open = true; };
+  const actions = new Element("palette-actions"); actions.html = "actions for row A";
+  actions.replaceChildren = (...children) => { actions.html = children.map(child => child.html).join(""); };
+  doc.body.dataset.actionsRoute = "/actions";
+  doc.getElementById = id => id === "palette" ? palette : id === "shell-status" ? doc.status : null;
+  doc.querySelectorAll = selector => selector === "[data-palette-actions]" ? [actions] : [];
+  let replied = false;
+  globalThis.fetch = () => new Promise(() => { replied = true; });
+  openDialog("palette");
+  assert.equal(palette.open, true); assert.equal(replied, true);
+  assert.equal(actions.html, "", "row A's actions are gone while row B's are fetched");
+});
+test("Ctrl-Enter and the button submit an editor's form the same way", async () => {
+  const { doc } = dom();
+  const button = new Element("send", "button");
+  button.dataset.action = JSON.stringify({ label: "Send", operation: "note", route: "/v1/note", request: "{}", write: true, availability: { state: "disabled", reason: "read-only session" } });
+  const form = new Element("form", "form"); let submitter;
+  form.querySelector = selector => selector.includes('button[type="submit"]') ? button : null;
+  form.requestSubmit = value => { submitter = value; };
+  button.form = form; button.type = "submit"; button.parent = form;
+  const text = new Element("text", "textarea"); text.parent = form;
+  const event = { key: "Enter", ctrlKey: true, target: text, preventDefault() { this.defaultPrevented = true; } };
+  editorKeydown(event, new Element("editor", "shell-editor"));
+  assert.equal(event.defaultPrevented, true); assert.equal(submitter, button, "the keyboard submits through the form's own button");
+  button.closest = () => button;
+  assert.equal(clickedAction(button), null, "a click on the button also submits through the form");
+  const submit = { submitter: button, preventDefault() { this.defaultPrevented = true; } };
+  submitAction(submit); await turn();
+  assert.equal(submit.defaultPrevented, true); assert.equal(doc.status.textContent, "Send: read-only session");
+  const loose = new Element("loose", "button"); loose.dataset.action = button.dataset.action; loose.closest = () => loose;
+  assert.equal(clickedAction(loose).label, "Send", "an action outside a form still runs on click");
 });

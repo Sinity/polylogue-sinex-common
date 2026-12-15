@@ -1,5 +1,8 @@
 //! Validated operator palette. Only hexadecimal RGB colours can reach CSS.
 //! Semantic colours are fixed; an operator palette controls grounds and ink.
+//! A palette is checked for the product that serves it: its ink against every
+//! ground, and that product's accent, the only one its pages draw.
+use crate::Product;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,14 +42,22 @@ impl Color {
 }
 #[derive(Clone, Debug)]
 pub struct Palette {
+    product: Product,
     ground: Color,
     surface: Color,
     sunk: Color,
     ink: Color,
 }
 impl Palette {
-    pub fn new(ground: &str, surface: &str, sunk: &str, ink: &str) -> Result<Self, String> {
+    pub fn new(
+        product: Product,
+        ground: &str,
+        surface: &str,
+        sunk: &str,
+        ink: &str,
+    ) -> Result<Self, String> {
         let palette = Self {
+            product,
             ground: Color::parse(ground)?,
             surface: Color::parse(surface)?,
             sunk: Color::parse(sunk)?,
@@ -62,10 +73,10 @@ impl Palette {
             }
             // Semantic states remain legible through their designed contrasting backing.
         }
-        palette.accents()?;
+        palette.accent()?;
         Ok(palette)
     }
-    pub fn pywal(json: &str) -> Result<Self, String> {
+    pub fn pywal(product: Product, json: &str) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct Wal {
             special: BTreeMap<String, String>,
@@ -78,45 +89,42 @@ impl Palette {
                 .ok_or_else(|| format!("palette lacks {key}"))
         };
         Self::new(
+            product,
             &get(&wal.special, "background")?,
             &get(&wal.colors, "color0")?,
             &get(&wal.special, "background")?,
             &get(&wal.special, "foreground")?,
         )
     }
-    fn accents(&self) -> Result<[Color; 2], String> {
-        let mut accents = [self.ink; 2];
-        for (index, (name, candidates)) in [
-            ("Polylogue", ["#1f5fa0", "#7fb0ec"]),
-            ("Sinex", ["#0f5f59", "#8ed2b1"]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            accents[index] = candidates
-                .into_iter()
-                .map(|color| Color::parse(color).expect("constant colour"))
-                .find(|color| {
-                    [self.ground, self.surface, self.sunk]
-                        .into_iter()
-                        .all(|ground| color.contrast(ground) >= 4.5)
-                })
-                .ok_or_else(|| format!("{name} accent contrast is below 4.5:1"))?;
-        }
-        Ok(accents)
+    /// The product's designed accent, light or dark, that reads on every
+    /// ground of this palette.
+    fn accent(&self) -> Result<Color, String> {
+        let candidates = match self.product {
+            Product::Polylogue => ["#1f5fa0", "#7fb0ec"],
+            Product::Sinex => ["#0f5f59", "#8ed2b1"],
+        };
+        candidates
+            .into_iter()
+            .map(|color| Color::parse(color).expect("constant colour"))
+            .find(|color| {
+                [self.ground, self.surface, self.sunk]
+                    .into_iter()
+                    .all(|ground| color.contrast(ground) >= 4.5)
+            })
+            .ok_or_else(|| format!("{} accent contrast is below 4.5:1", self.product.name()))
     }
     pub fn stylesheet(&self) -> String {
-        let accents = self.accents().expect("palette was contrast validated");
+        let accent = self.accent().expect("palette was contrast validated");
         format!(
-            ":root,:root[data-theme]{{--ground:{};--surface:{};--surface-sunk:{};--ink:{};--muted-ink:{};--line:{};--accent-polylogue:{};--accent-sinex:{}}}",
+            ":root,:root[data-theme]{{--ground:{};--surface:{};--surface-sunk:{};--ink:{};--muted-ink:{};--line:{};--accent-{}:{}}}",
             self.ground.css(),
             self.surface.css(),
             self.sunk.css(),
             self.ink.css(),
             self.ink.css(),
             self.ink.css(),
-            accents[0].css(),
-            accents[1].css()
+            self.product.class(),
+            accent.css()
         )
     }
 }
@@ -127,7 +135,7 @@ pub struct Theme {
     pub fallback_reason: Option<String>,
 }
 impl Theme {
-    pub fn load(path: Option<&std::path::Path>, enabled: bool) -> Self {
+    pub fn load(product: Product, path: Option<&std::path::Path>, enabled: bool) -> Self {
         if !enabled {
             return Self {
                 stylesheet: None,
@@ -155,7 +163,7 @@ impl Theme {
         }
         match std::fs::read_to_string(path)
             .map_err(|error| error.to_string())
-            .and_then(|json| Palette::pywal(&json))
+            .and_then(|json| Palette::pywal(product, &json))
         {
             Ok(palette) => Self {
                 stylesheet: Some(palette.stylesheet()),

@@ -1427,20 +1427,39 @@ impl Parser<'_> {
             if !t.quoted {
                 let mut phrase = t.text.clone();
                 if matches!(t.text.as_str(), "last" | "this") {
-                    if let Some(next) = self.peek()
-                        && !next.quoted
-                        && !is_symbol(&next.text)
-                    {
-                        phrase.push(' ');
-                        phrase.push_str(&self.next()?.text);
-                        if phrase
-                            .split_whitespace()
-                            .last()
-                            .is_some_and(|s| s.chars().all(|c| c.is_ascii_digit()))
+                    // Only a complete period phrase continues the word; any
+                    // other next word (`OR`, a field) starts the next condition.
+                    let word = |n: usize| {
+                        self.tokens
+                            .get(self.at + n)
+                            .filter(|next| !next.quoted)
+                            .map(|next| next.text.clone())
+                    };
+                    let words = match (word(0), word(1)) {
+                        (Some(count), Some(days))
+                            if t.text == "last"
+                                && !count.is_empty()
+                                && count.chars().all(|c| c.is_ascii_digit())
+                                && days == "days" =>
                         {
-                            phrase.push(' ');
-                            phrase.push_str(&self.next()?.text);
+                            vec![count, days]
                         }
+                        (Some(period), _)
+                            if matches!(period.as_str(), "week" | "month" | "year") =>
+                        {
+                            vec![period]
+                        }
+                        (Some(elapsed), _)
+                            if t.text == "last" && crate::time::duration(&elapsed).is_some() =>
+                        {
+                            vec![elapsed]
+                        }
+                        _ => Vec::new(),
+                    };
+                    for word in words {
+                        self.next()?;
+                        phrase.push(' ');
+                        phrase.push_str(&word);
                     }
                 } else if t.text.chars().all(|c| c.is_ascii_digit())
                     && self.peek().is_some_and(|t| {
@@ -2231,7 +2250,9 @@ pub(crate) fn value_token(text: &str, quoted: bool) -> Value {
             "known" => return Value::Known,
             _ => {}
         }
-        if let Some(name) = text.strip_prefix('$') {
+        if let Some(name) = text.strip_prefix('$')
+            && is_parameter_name(name)
+        {
             return Value::Parameter { name: name.into() };
         }
     }
@@ -2239,6 +2260,12 @@ pub(crate) fn value_token(text: &str, quoted: bool) -> Value {
         text: text.into(),
         quoted,
     }
+}
+/// A parameter name starts with a letter or `_`, so `$2.90` stays money.
+pub(crate) fn is_parameter_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
 }
 fn value_surface(value: &Value) -> String {
     match value {

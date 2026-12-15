@@ -18,7 +18,7 @@ use url::Url;
 /// The canonicalizer's version. Pinned by the shared case table
 /// ([`crate::shared_cases::shared_locator_cases`]): changing an output without
 /// raising this number fails that table's test.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The kinds of locator. Their names are reserved: no product declares an
 /// object kind with one of them.
@@ -119,6 +119,14 @@ pub enum LocatorError {
     },
     #[error("the {0} locator's escapes do not decode to UTF-8 text")]
     NotUtf8(&'static str),
+    #[error("`{0}` has a fragment, which is a selector; read it with `Locator::from_url`")]
+    UrlFragment(String),
+    #[error("the {kind} locator's {component} `{value}` is empty or holds a `/`")]
+    Component {
+        kind: &'static str,
+        component: &'static str,
+        value: String,
+    },
     #[error(transparent)]
     Selector(#[from] SelectorError),
 }
@@ -159,10 +167,16 @@ impl Locator {
     }
 
     /// A locator from its kind and decoded value, canonicalized. A `url`
-    /// value that a catalog pattern names becomes that catalog locator.
+    /// value that a catalog pattern names becomes that catalog locator. A
+    /// locator has no selector, so a `url` value with a fragment is refused;
+    /// [`Locator::from_url`] keeps the fragment as the selector.
     pub fn new(kind: LocatorKind, value: &str) -> Result<Self, LocatorError> {
         if kind == LocatorKind::Url {
-            return Self::from_url(value).map(|located| located.locator);
+            let located = Self::from_url(value)?;
+            if located.selector.is_some() {
+                return Err(LocatorError::UrlFragment(value.to_owned()));
+            }
+            return Ok(located.locator);
         }
         let value = canonical_value(kind, value).ok_or_else(|| LocatorError::Invalid {
             kind: kind.name(),
@@ -225,12 +239,19 @@ impl Locator {
 
     /// A `file:` locator from a host, a root's identity and a path relative
     /// to that root.
+    /// The host and root are single components; the path may have several.
     pub fn file(host: &str, root: &str, path: &str) -> Result<Self, LocatorError> {
+        component(LocatorKind::File, "host", host)?;
+        component(LocatorKind::File, "root", root)?;
         Self::new(LocatorKind::File, &format!("{host}/{root}/{path}"))
     }
 
     /// A `part:` locator for an attachment of a message.
+    /// The source and message are single components; the path may have
+    /// several.
     pub fn part(source: &str, message: &str, path: &str) -> Result<Self, LocatorError> {
+        component(LocatorKind::Part, "source", source)?;
+        component(LocatorKind::Part, "message", message)?;
         Self::new(LocatorKind::Part, &format!("{source}/{message}/{path}"))
     }
 
@@ -295,9 +316,24 @@ impl fmt::Display for Located {
     }
 }
 
+/// One component of a constructed locator, which the `/` between components
+/// must not be able to move.
+fn component(kind: LocatorKind, component: &'static str, value: &str) -> Result<(), LocatorError> {
+    if value.is_empty() || value.contains('/') {
+        return Err(LocatorError::Component {
+            kind: kind.name(),
+            component,
+            value: value.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// A selector as a web address's fragment: a kept element id as the
 /// page wrote it, otherwise the selector text (browsers read `t=` and
-/// `xywh=` as media fragments).
+/// `xywh=` as media fragments). An id that would itself read as selector
+/// text (`L4`) has its first character escaped (`%4C4`): browsers decode the
+/// escape to find the element, and reading the address back keeps the id.
 fn web_fragment(selector: &Selector) -> String {
     match selector {
         Selector {
@@ -308,9 +344,20 @@ fn web_fragment(selector: &Selector) -> String {
             rectangle: None,
             text_range: None,
             quote: None,
-        } => escape::encode(id, |character| {
-            escape::plain_in_path_segment(character) || matches!(character, '/' | '?' | '@')
-        }),
+        } => {
+            let plain = |character| {
+                escape::plain_in_path_segment(character) || matches!(character, '/' | '?' | '@')
+            };
+            let fragment = escape::encode(id, plain);
+            if Selector::parse(&fragment).is_err() {
+                return fragment;
+            }
+            let mut first = id.chars();
+            let head = first.next().expect("a selector is never empty");
+            let mut escaped = escape::encode(&head.to_string(), |_| false);
+            escaped.push_str(&escape::encode(first.as_str(), plain));
+            escaped
+        }
         _ => selector.to_string(),
     }
 }
@@ -491,7 +538,12 @@ fn canonical_value(kind: LocatorKind, value: &str) -> Option<String> {
         LocatorKind::Github => {
             let value = value.to_lowercase();
             let (owner, repository) = value.split_once('/')?;
-            let repository = repository.strip_suffix(".git").unwrap_or(repository);
+            // Every `.git` suffix goes at once, so the canonical form reads
+            // back unchanged.
+            let mut repository = repository;
+            while let Some(stripped) = repository.strip_suffix(".git") {
+                repository = stripped;
+            }
             let owner_ok = !owner.is_empty()
                 && owner
                     .bytes()

@@ -91,7 +91,7 @@
         const entry = this.entries.get(value.subscription);
         if (!entry || entry.route !== route) return;
         if (event.lastEventId) entry.since = event.lastEventId;
-        entry.port.postMessage({ kind: "fragment", id: entry.tabId, position: event.lastEventId, data: JSON.stringify(value.update) });
+        entry.port.postMessage({ kind: "fragment", id: entry.tabId, position: event.lastEventId, data: JSON.stringify(value.updates) });
       });
       stream.addEventListener(RELOAD_EVENT, (event) => {
         if (!current()) return;

@@ -155,7 +155,7 @@ their locators are equal under the current canonicalizer.
 | `isbn:` | the ISBN-13; an ISBN-10 is converted; check digits are verified |
 | `arxiv:` | the identifier, new or old style, with its version suffix when one was written |
 | `booru:` | `<site>/<post number>` for danbooru, e621, gelbooru, safebooru, yandere, konachan |
-| `github:` | `<owner>/<repository>`, lowercased, `.git` dropped |
+| `github:` | `<owner>/<repository>`, lowercased, every trailing `.git` dropped |
 | `wikipedia:` | `<language>/<title>` under MediaWiki's title rule: underscores for spaces, runs collapsed, the first letter upper case |
 
 - **A URL that a catalog pattern names becomes the catalog locator.**
@@ -177,7 +177,15 @@ their locators are equal under the current canonicalizer.
   canonical form decides identity only.
 - **Catalog web addresses.** `Locator::web_url` gives the address a person
   opens (`https://www.youtube.com/watch?v=X`), with the selector as its
-  fragment; files, attachments and ISBNs have none.
+  fragment; files, attachments and ISBNs have none. An element id that would
+  read as selector text (`#id=L4`) is written with its first character
+  escaped (`#%4C4`), which browsers decode to find the element and which
+  reads back as the same id.
+- **Constructors.** `Locator::new(Url, …)` refuses a URL with a fragment,
+  which only `Locator::from_url` can keep, as the selector.
+  `Locator::file(host, root, path)` and `Locator::part(source, message, path)`
+  refuse an empty host, root, source or message, or one holding a `/`, which
+  would move the boundary between components.
 - **Versioned.** `locator::VERSION` names the canonicalizer. Any changed
   output for any input is a new version, and the table in
   `src/shared_cases/locator-cases.txt` pins the outputs of the current one. A product
@@ -203,7 +211,8 @@ shape. Captures enter the output still percent-encoded, and the output is
 parsed as ordinary reference text, which decodes and checks it. A malformed
 pattern is refused when declared. Output templates use the escaped object
 grammar (`result:{id}#ordinal={row}`), independently of a kind's human local
-form. A pattern's selector and the URL fragment's distinct selector parts are
+form. `Catalog::new` refuses a product pattern whose output does not start
+with a fixed kind that product declares, since it could never match. A pattern's selector and the URL fragment's distinct selector parts are
 combined; a repeated part is refused rather than replacing either selection.
 
 A provider that uses the URL segment's literal spelling as its native ID

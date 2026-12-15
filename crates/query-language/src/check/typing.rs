@@ -525,7 +525,7 @@ pub(crate) fn project(parser: &Checker<'_>, query: &Query) -> Typing {
                 }
             }
         }
-        Typing { queries, roots }
+        Typing::new(queries, roots)
     })
 }
 struct Walker<'a, 'b> {
@@ -556,10 +556,18 @@ impl Walker<'_, '_> {
         self.path.0.truncate(depth);
         result
     }
+    /// A written field is an operand even while its type is unknown, so a
+    /// lookup can tell it from a path that names nothing.
     fn field(&mut self, name: &str, scope: &Scope) {
-        if let Some(result) = self.parser.field_info(scope, name) {
-            self.operand(scope, result);
-        }
+        let result = self.parser.field_info(scope, name);
+        self.root(
+            scope,
+            vec![OperandNode {
+                step: Input::Root,
+                end: 1,
+                result,
+            }],
+        );
     }
     fn root(&mut self, scope: &Scope, nodes: Vec<OperandNode>) {
         let unit = self

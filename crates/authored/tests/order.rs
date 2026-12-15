@@ -88,6 +88,60 @@ fn order_dense() {
 }
 
 #[test]
+fn order_append_and_prepend_stay_short() {
+    // Appending or prepending 100,000 times in a row keeps every key short:
+    // an end of the list is reached by stepping, not by halving toward it.
+    let mut last: Option<OrderKey> = None;
+    let mut first: Option<OrderKey> = None;
+    for n in 0..100_000u32 {
+        let next = OrderKey::between(last.as_ref(), None, n.wrapping_mul(2_654_435_761)).unwrap();
+        assert!(last.as_ref().is_none_or(|last| &next > last));
+        assert!(next.as_str().len() <= 12, "{next} after {n} appends");
+        last = Some(next);
+        let next = OrderKey::between(None, first.as_ref(), n.wrapping_mul(2_654_435_761)).unwrap();
+        assert!(first.as_ref().is_none_or(|first| &next < first));
+        assert!(next.as_str().len() <= 12, "{next} after {n} prepends");
+        first = Some(next);
+    }
+}
+
+#[test]
+fn order_append_after_long_existing_keys_stays_bounded() {
+    // Keys written by earlier versions can be long and approach either end;
+    // they keep their order, and a key appended or prepended to them grows
+    // by at most a fixed amount, whatever comes next.
+    for stored in [
+        "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzk3Fq9b",
+        "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "yzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz1",
+        "V",
+    ] {
+        let stored = OrderKey::parse(stored).unwrap();
+        let mut last = stored.clone();
+        for n in 0..1_000u32 {
+            let next = OrderKey::between(Some(&last), None, n).unwrap();
+            assert!(next > last);
+            assert!(next.as_str().len() <= stored.as_str().len().max(1) + 11);
+            last = next;
+        }
+    }
+    for stored in [
+        "0000000000000000000000000000000000000001",
+        "00000000000000000000000000000000000000001zzzzk",
+        "V",
+    ] {
+        let stored = OrderKey::parse(stored).unwrap();
+        let mut first = stored.clone();
+        for n in 0..1_000u32 {
+            let next = OrderKey::between(None, Some(&first), n).unwrap();
+            assert!(next < first);
+            assert!(next.as_str().len() <= stored.as_str().len() + 11);
+            first = next;
+        }
+    }
+}
+
+#[test]
 fn order_equal_keys_by_root() {
     let key = OrderKey::parse("V").unwrap();
     let mut sort_keys = [

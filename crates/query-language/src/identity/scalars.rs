@@ -100,7 +100,16 @@ fn value(value: &mut Value, field: &Field) {
             if let Some(normalized) = normalized {
                 *text = normalized;
             }
+            // The field, not the quotes, gives this value its kind.
+            *quoted = false;
         }
+        _ => {}
+    })
+}
+fn unquote(v: &mut Value) {
+    crate::depth::deeper(|| match v {
+        Value::Set { values } => values.iter_mut().for_each(unquote),
+        Value::Scalar { quoted, .. } => *quoted = false,
         _ => {}
     })
 }
@@ -193,11 +202,11 @@ fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
             let declared = field(scope, left, catalog);
             expression(left, scope, catalog);
             match right {
-                Expression::Value { value: v } => {
-                    if let Some(f) = declared {
-                        value(v, &f);
-                    }
-                }
+                // The compared side, not the quotes, types this value.
+                Expression::Value { value: v } => match declared {
+                    Some(f) => value(v, &f),
+                    None => unquote(v),
+                },
                 other => expression(other, scope, catalog),
             }
         }

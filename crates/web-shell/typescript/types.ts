@@ -24,7 +24,7 @@ export type Subscription = { id: string,
  * such as `waiting`.
  */
 reference: string, since: string, };
-export type FeedEvent = { subscription: string, update: FragmentUpdate, };
+export type FeedEvent = { subscription: string, updates: Array<FragmentUpdate>, };
 export type FeedReload = { subscription?: string | null, reason: string, };
 export type Render = "interval" | "point" | "count";
 export type Agency = "operator" | "agent" | "unknown";

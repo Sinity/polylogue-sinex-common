@@ -115,10 +115,15 @@ fn run(
     options: &FitOptions,
     start: Option<&Fit>,
 ) -> Result<Fit, RankError> {
-    validate(judgments)?;
-    let mut counted: Vec<Judgment> = judgments
+    // Only the counted judgments are checked: another judge's malformed
+    // judgment must not refuse this judge set's fit.
+    let counted: Vec<&Judgment> = judgments
         .iter()
         .filter(|judgment| options.judges.counts(&judgment.judge))
+        .collect();
+    validate(counted.iter().copied())?;
+    let mut counted: Vec<Judgment> = counted
+        .into_iter()
         .map(|judgment| {
             let mut sorted = judgment.clone();
             for group in &mut sorted.order {

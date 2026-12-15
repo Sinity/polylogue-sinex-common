@@ -236,7 +236,13 @@ pub fn typescript() -> String {
     )
 }
 
+/// The link orders its parameters by name, so it does not depend on the
+/// order of the request's argument map (which follows whether serde_json's
+/// `preserve_order` is enabled anywhere in the binary). The sort is stable,
+/// so a repeated list parameter keeps its values in order.
 fn with_query(route: &str, pairs: &[(String, String)]) -> String {
+    let mut pairs: Vec<&(String, String)> = pairs.iter().collect();
+    pairs.sort_by(|left, right| left.0.cmp(&right.0));
     let mut out = route.to_owned();
     for (name, value) in pairs {
         out.push(if out.contains('?') { '&' } else { '?' });

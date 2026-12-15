@@ -135,6 +135,17 @@ impl UrlPattern {
         Ok(self)
     }
 
+    /// The output's leading text before its first `:`, when no capture is
+    /// in it: the kind a product pattern produces.
+    pub(crate) fn output_kind(&self) -> Option<&str> {
+        let (kind, _) = self.output.split_once(':')?;
+        (!kind.contains('{')).then_some(kind)
+    }
+
+    pub(crate) fn output(&self) -> &str {
+        &self.output
+    }
+
     pub(crate) fn has_literal_captures(&self) -> bool {
         !self.literal_captures.is_empty()
     }

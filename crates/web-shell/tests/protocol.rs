@@ -87,6 +87,53 @@ fn unknown_never_zero() {
 }
 
 #[test]
+fn every_value_state_has_a_style() {
+    // Each state a value cell can carry has its own rule in the shell's
+    // stylesheet, and the stylesheet styles no state a cell cannot carry.
+    let css = include_str!("../assets/shell.css");
+    let styled: std::collections::BTreeSet<&str> = css
+        .split("[data-state=")
+        .skip(1)
+        .map(|rest| &rest[..rest.find(']').unwrap()])
+        .collect();
+    let states = [
+        ValueState::known(1),
+        ValueState::Unknown { reason: None },
+        ValueState::NotRecorded,
+        ValueState::Unavailable {
+            reason: "offline".into(),
+        },
+        ValueState::NotApplicable,
+        ValueState::Partial {
+            value: 1,
+            unknown: 1,
+        },
+        ValueState::Inferred { value: 1 },
+        ValueState::Pending,
+        ValueState::Deferred { command: None },
+        ValueState::Error {
+            reason: "corrupt".into(),
+        },
+        ValueState::Stale {
+            value: None,
+            reason: "moved".into(),
+        },
+        ValueState::Inherited { value: 1 },
+    ];
+    let rendered: std::collections::BTreeSet<String> = states
+        .iter()
+        .map(|state| {
+            let cell = value_cell(state).into_string();
+            let start = cell.find("data-state=\"").unwrap() + "data-state=\"".len();
+            cell[start..start + cell[start..].find('"').unwrap()].to_owned()
+        })
+        .collect();
+    let styled: std::collections::BTreeSet<String> =
+        styled.into_iter().map(str::to_owned).collect();
+    assert_eq!(styled, rendered);
+}
+
+#[test]
 fn csp_on_every_route() {
     for method in [Method::GET, Method::HEAD, Method::POST] {
         for path in [
@@ -290,8 +337,8 @@ fn a_read_link_carries_the_envelope_and_repeats_list_items() {
     assert_eq!(
         action.href.as_deref(),
         Some(
-            "/v1/read?ref=row&tags=a%20b&tags=c&limit=5&cursor=page%3A2&deadline=2500\
-             &budget_tokens=none&fresh=true&format=json"
+            "/v1/read?budget_tokens=none&cursor=page%3A2&deadline=2500&format=json\
+             &fresh=true&limit=5&ref=row&tags=a%20b&tags=c"
         )
     );
 }
@@ -326,12 +373,41 @@ fn generated_types_match_rust() {
 #[test]
 fn palette_contrast_and_css_injection() {
     use web_shell::theme::Palette;
-    assert!(Palette::new("#ffffff", "#ffffff", "#eeeeee", "#777777").is_err());
-    assert!(Palette::new("#ffffff;url(x)", "#ffffff", "#eeeeee", "#000000").is_err());
-    let palette = Palette::pywal(r##"{"special":{"background":"#101010","foreground":"#eeeeee"},"colors":{"color0":"#202020"}}"##).unwrap();
+    let polylogue = Product::Polylogue;
+    assert!(Palette::new(polylogue, "#ffffff", "#ffffff", "#eeeeee", "#777777").is_err());
+    assert!(Palette::new(polylogue, "#ffffff;url(x)", "#ffffff", "#eeeeee", "#000000").is_err());
+    let palette = Palette::pywal(polylogue, r##"{"special":{"background":"#101010","foreground":"#eeeeee"},"colors":{"color0":"#202020"}}"##).unwrap();
     let css = palette.stylesheet();
     assert!(css.contains("--ground:#101010"));
     assert!(!css.contains("failure-ink"));
+}
+
+#[test]
+fn palette_accent_checked_for_its_own_product() {
+    // On #444444 with white ink, Sinex's light accent reaches 5.6:1 and
+    // Polylogue's best only 4.3:1. Each product's palette is judged by the
+    // accent that product draws, and sets only that accent.
+    use web_shell::theme::Palette;
+    let grey = |product| Palette::new(product, "#444444", "#444444", "#444444", "#ffffff");
+    let sinex = grey(Product::Sinex).unwrap().stylesheet();
+    assert!(sinex.contains("--accent-sinex:#8ed2b1"), "{sinex}");
+    assert!(!sinex.contains("--accent-polylogue"), "{sinex}");
+    let refused = grey(Product::Polylogue).unwrap_err();
+    assert!(refused.contains("Polylogue accent"), "{refused}");
+    let polylogue = Palette::new(
+        Product::Polylogue,
+        "#ffffff",
+        "#ffffff",
+        "#ffffff",
+        "#000000",
+    )
+    .unwrap()
+    .stylesheet();
+    assert!(
+        polylogue.contains("--accent-polylogue:#1f5fa0"),
+        "{polylogue}"
+    );
+    assert!(!polylogue.contains("--accent-sinex"), "{polylogue}");
 }
 
 #[test]

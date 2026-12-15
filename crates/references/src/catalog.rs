@@ -136,6 +136,10 @@ pub enum CatalogError {
     RepeatedProduct(Product),
     #[error("{product}'s web address `{base}` is not an absolute http(s) URL")]
     BadWeb { product: Product, base: String },
+    #[error(
+        "{product}'s URL pattern output `{output}` does not start with a kind {product} declares"
+    )]
+    PatternKind { product: Product, output: String },
 }
 
 /// What a person typed or pasted where a reference may stand, classified.
@@ -335,6 +339,17 @@ impl Catalog {
                         view: view.clone(),
                     });
                 }
+            }
+            if let Some(pattern) = catalog.patterns.iter().find(|pattern| {
+                pattern
+                    .output_kind()
+                    .and_then(|kind| catalog.kind(kind))
+                    .is_none()
+            }) {
+                return Err(CatalogError::PatternKind {
+                    product,
+                    output: pattern.output().to_owned(),
+                });
             }
             if let Some(base) = &catalog.web {
                 let absolute = url::Url::parse(base).is_ok_and(|url| {

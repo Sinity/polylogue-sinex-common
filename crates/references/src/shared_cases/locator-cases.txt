@@ -1,6 +1,6 @@
 # The shared locator cases: input TAB canonical locator, or `refused`.
 # Raise the version with any changed output (crate::locator::VERSION).
-version 1
+version 2
 
 # URLs: scheme and host case, default port, dot segments, sorted query, fragment as selector
 HTTPS://Example.COM:443/a/./b/../c?b=2&a=1#intro	url:https://example.com/a/c?a=1&b=2#id=intro
@@ -50,6 +50,8 @@ https://danbooru.donmai.us/posts/123456	booru:danbooru/123456
 https://gelbooru.com/index.php?page=post&s=view&id=42	booru:gelbooru/42
 https://github.com/Sinity/Polylogue-Sinex-Common	github:sinity/polylogue-sinex-common
 https://github.com/rust-lang/rust/	github:rust-lang/rust
+github:org/demo.git.git	github:org/demo
+github:org/.git.git	refused
 https://github.com/rust-lang/rust/issues/1	url:https://github.com/rust-lang/rust/issues/1
 https://github.com/features/actions	url:https://github.com/features/actions
 https://en.wikipedia.org/wiki/Rust_(programming_language)	wikipedia:en/Rust_(programming_language)

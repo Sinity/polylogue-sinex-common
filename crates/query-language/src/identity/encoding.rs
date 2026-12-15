@@ -125,9 +125,28 @@ fn value(v: &Value) -> Json {
         Value::Parameter { name } => json!({"kind":"parameter","name":name}),
     }
 }
+fn typed_spelling(text: &str) -> bool {
+    let nanoseconds = text
+        .strip_suffix("ns")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    nanoseconds
+        || crate::check::typing::literal_kind(&Value::Scalar {
+            text: text.into(),
+            quoted: false,
+        }) != crate::catalog::FieldKind::Text
+}
 fn expression(e: &Expression) -> Json {
     crate::depth::deeper(|| match e {
         Expression::Field { name } => json!({"kind":"field","name":name}),
+        // An expression literal takes its kind from its spelling, so quoted
+        // text spelled like a number, duration or amount, or like the
+        // canonical nanoseconds of a duration, is a different value.
+        // Compared values are typed by their other side and arrive unquoted.
+        Expression::Value {
+            value: v @ Value::Scalar { text, quoted: true },
+        } if typed_spelling(text) => {
+            json!({"kind":"value","literal":"text","value":value(v)})
+        }
         Expression::Value { value: v } => json!({"kind":"value","value":value(v)}),
         Expression::Function { name, arguments } => {
             json!({"kind":"function","name":name,"arguments":arguments.iter().map(expression).collect::<Vec<_>>()})
