@@ -476,19 +476,17 @@ fn the_mcp_result_sends_rendered_rows_once() {
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.starts_with("rows: [\"a\",\"b\"]\n"), "{text}");
     assert_eq!(result["isError"], false);
-    let structured = &result["structuredContent"];
-    assert!(structured.get("value").is_none(), "{structured}");
-    assert_eq!(structured["value_in_text"], true);
-    assert_eq!(
-        structured["used_tokens"],
-        u32::try_from(text.len().div_ceil(4)).unwrap()
-    );
+    assert!(result.get("structuredContent").is_none(), "{result}");
 
     let mut json_request = request.clone();
     json_request.format = Format::Json;
     let result = declarations.mcp_result(Some(&json_request), Answer::ok(json!(["a"])));
-    assert_eq!(result["structuredContent"]["value"], json!(["a"]));
-
+    let structured = &result["structuredContent"];
+    assert_eq!(structured["value"], json!(["a"]));
+    assert_eq!(
+        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
+        *structured
+    );
     // What completed before a failure is rendered once, in the text part.
     let after = declarations.mcp_result(
         Some(&request),
@@ -505,8 +503,7 @@ fn the_mcp_result_sends_rendered_rows_once() {
         text.starts_with("rows: [\"a\"]\nerror (conflict): changed\n"),
         "{text}"
     );
-    assert!(after["structuredContent"].get("value").is_none());
-    assert_eq!(after["structuredContent"]["value_in_text"], true);
+    assert!(after.get("structuredContent").is_none());
     assert_eq!(after["isError"], true);
     let failed = declarations.mcp_result(
         None,
@@ -515,6 +512,21 @@ fn the_mcp_result_sends_rendered_rows_once() {
     assert_eq!(failed["isError"], true);
     assert!(
         failed["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("error (bad_request): no\n")
+    );
+    // A call refused before it parsed answers in the format it asked for.
+    let refused = declarations.mcp_refusal(
+        &json!({"format": "json"}),
+        Failure::new(FailureKind::BadRequest, "no"),
+    );
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"]["error"]["kind"], "bad_request");
+    let refused = declarations.mcp_refusal(&json!({}), Failure::new(FailureKind::BadRequest, "no"));
+    assert!(refused.get("structuredContent").is_none(), "{refused}");
+    assert!(
+        refused["content"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with("error (bad_request): no\n")
