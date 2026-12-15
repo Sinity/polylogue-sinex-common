@@ -726,7 +726,9 @@ fn a_large_encoding_changed_after_preparation_is_refused() {
         let mut writer = open(root, 0);
         put(&mut writer, &p, b"committed before")
     };
-    let prepared = p.plain(large(23).as_slice(), 3).unwrap();
+    let prepared = p
+        .plain_checked(large(23).as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let descriptor = prepared.descriptor();
     let file = prepared.into_file();
     let mut byte = [0];
