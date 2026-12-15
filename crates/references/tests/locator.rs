@@ -191,6 +191,73 @@ fn file_and_part_constructors() {
 }
 
 #[test]
+fn constructor_components_cannot_shift_into_each_other() {
+    // A slash inside a host, root, source or message would move the
+    // boundary between the components of the locator text.
+    for (host, root) in [("a/b", "r"), ("h", "r/s"), ("", "r"), ("h", "")] {
+        assert!(Locator::file(host, root, "p").is_err(), "{host:?} {root:?}");
+    }
+    for (source, message) in [("gmail/x", "m"), ("gmail", "m/1"), ("gmail", "")] {
+        assert!(
+            Locator::part(source, message, "p").is_err(),
+            "{source:?} {message:?}"
+        );
+    }
+    assert_eq!(
+        Locator::part("gmail", "m1", "a/b.png").unwrap().to_string(),
+        "part:gmail/m1/a/b.png"
+    );
+}
+
+#[test]
+fn a_url_locator_never_drops_its_fragment() {
+    // The fragment of a URL is its selector; the bare locator constructor
+    // has nowhere to keep one, so it refuses it instead of losing it.
+    assert!(Locator::new(LocatorKind::Url, "https://example.org/a#L4").is_err());
+    assert_eq!(
+        Locator::new(LocatorKind::Url, "https://example.org/a")
+            .unwrap()
+            .to_string(),
+        "url:https://example.org/a"
+    );
+    let located = Locator::from_url("https://example.org/a#L4").unwrap();
+    assert_eq!(located.selector, Some(Selector::parse("L4").unwrap()));
+}
+
+#[test]
+fn a_named_fragment_shaped_like_a_selector_stays_named() {
+    // An element id that reads as selector text (a line, a time, a range)
+    // keeps its meaning through the web address a person opens.
+    for (id, written) in [
+        ("L4", "L4"),
+        ("L3-4", "L3-4"),
+        ("t=30", "t%3D30"),
+        ("xywh=1,2,3,4", "xywh%3D1%2C2%2C3%2C4"),
+        ("1", "1"),
+    ] {
+        let text = format!("url:https://example.org/a#id={written}");
+        let located = Locator::parse(&text).unwrap();
+        assert_eq!(
+            located.selector.as_ref().unwrap().id.as_deref(),
+            Some(id),
+            "{text}"
+        );
+        let address = located.locator.web_url(located.selector.as_ref()).unwrap();
+        assert_eq!(Locator::from_url(&address).unwrap(), located, "{address}");
+    }
+}
+
+#[test]
+fn github_repeated_git_suffix_is_canonical_at_once() {
+    assert_eq!(canonical("github:org/demo.git.git"), "github:org/demo");
+    assert_eq!(
+        canonical("https://github.com/org/demo.git.git"),
+        "github:org/demo"
+    );
+    assert!(Locator::parse("github:org/.git.git").is_err());
+}
+
+#[test]
 fn patterns_are_checked_when_declared() {
     assert_eq!(
         UrlPattern::new("x.com", "/{a}/{a}", &[], "k:{a}"),
