@@ -255,8 +255,7 @@ A delivery never changes. What happens to it later is an **outcome**
 appended to it: an outlet's attempt (`unknown`, `delivered`,
 `not_sent:<reason>`), `shown`, `updated`, `closed` (expired, dismissed,
 cleared, replaced), `opened` (via desktop, web or CLI), `acknowledged`,
-`snoozed until T`, `acted` (a rule-supplied action chosen, with its key),
-`released` (a snoozed or folded notice dispatched again),
+`snoozed until T`, `released` (a snoozed or folded notice dispatched again),
 `cleared`, and `seen` (displayed to an explicit consumer; previews, on-screen
 suppression and agent reads never count). `DeliveryState::fold` gives a
 delivery's state.
@@ -413,6 +412,6 @@ before the effect. Interrupting notices and summaries go to
 [`signal_delivery::run`](../signal-delivery/README.md) through a channel,
 never through a writer lock; desktop acts come back as receipts, which the
 product passes to its host policy (`HostPolicy::apply_receipt`) and records
-the outcomes returned. A chosen rule-supplied action is recorded `acted`; the
-product carries it out through its operation table as the operator's act with
+the outcomes returned. A chosen rule-supplied action has no outcome of its
+own: the receipt is its record, and the product carries it out through its operation table as the operator's act with
 `via: desktop`. Neither product declares a rule-supplied action yet.

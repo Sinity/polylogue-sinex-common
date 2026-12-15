@@ -41,12 +41,6 @@ pub enum Outcome {
         via: Via,
     },
     Acknowledged,
-    /// The operator chose a rule-supplied action (Live sessions: Approve,
-    /// Deny). The product carries it out as the operator's act.
-    Acted {
-        key: String,
-        via: Via,
-    },
     Snoozed {
         until: Instant,
     },
@@ -106,7 +100,6 @@ impl DeliveryState {
                     state.acknowledged = true;
                     state.seen = true;
                 }
-                Outcome::Acted { .. } => state.seen = true,
                 Outcome::Snoozed { until } => state.snoozed_until = Some(*until),
                 Outcome::Released { .. } => state.snoozed_until = None,
                 Outcome::Cleared => state.cleared = true,

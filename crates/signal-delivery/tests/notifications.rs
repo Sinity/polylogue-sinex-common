@@ -524,16 +524,7 @@ async fn worker_records_actions_as_desktop_operator_acts_with_activation_token()
             .await
             .unwrap();
         let acted = update(&mut updated).await;
-        assert_eq!(acted.receipts[0].event, Some(event.clone()));
-        if let DesktopEvent::Action { key } = &event {
-            assert_eq!(
-                acted.receipts[0].outcomes(7)[0].outcome,
-                signals::Outcome::Acted {
-                    key: key.clone(),
-                    via: signals::Via::Desktop
-                }
-            );
-        }
+        assert_eq!(acted.receipts[0].event, Some(event));
         acted.persisted.send(()).unwrap();
     }
     FakeServer::notification_closed(emitter, id, 2)

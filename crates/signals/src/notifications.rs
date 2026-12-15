@@ -213,13 +213,10 @@ impl NotificationReceipt {
             Some(DesktopEvent::Closed) => outcomes.push(Outcome::Closed {
                 reason: CloseReason::Cleared,
             }),
-            Some(DesktopEvent::Action { key }) => outcomes.push(Outcome::Acted {
-                key: key.clone(),
-                via: Via::Desktop,
-            }),
             // The host policy applies a snooze and records its outcome
-            // (`HostPolicy::apply_receipt`).
-            Some(DesktopEvent::Snooze) => {}
+            // (`HostPolicy::apply_receipt`). A rule-supplied action is the
+            // product's to carry out; the receipt is its record.
+            Some(DesktopEvent::Snooze | DesktopEvent::Action { .. }) => {}
         }
         outcomes
             .into_iter()
