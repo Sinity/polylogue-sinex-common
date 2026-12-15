@@ -63,6 +63,19 @@ fn check(run: &mut Run) -> devkit::Result {
             ],
         )?;
     }
+    // The wire vocabulary alone, as a product's pure protocol crate links
+    // it; its tests exercise the runtime, so only the library is built.
+    run.cargo(
+        "minimal-command-surface",
+        &[
+            "check",
+            "--locked",
+            "-p",
+            "command-surface",
+            "--lib",
+            "--no-default-features",
+        ],
+    )?;
     // Sinex's serde_json has no arbitrary_precision; built alone, this
     // package checks canonical-json the way Sinex links it.
     run.command(
