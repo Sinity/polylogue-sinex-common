@@ -337,8 +337,8 @@ fn a_read_link_carries_the_envelope_and_repeats_list_items() {
     assert_eq!(
         action.href.as_deref(),
         Some(
-            "/v1/read?ref=row&tags=a%20b&tags=c&limit=5&cursor=page%3A2&deadline=2500\
-             &budget_tokens=none&fresh=true&format=json"
+            "/v1/read?budget_tokens=none&cursor=page%3A2&deadline=2500&format=json\
+             &fresh=true&limit=5&ref=row&tags=a%20b&tags=c"
         )
     );
 }

@@ -357,7 +357,9 @@ from the table and exact request, with its `Availability`. It rejects
 operations absent from the table, foreign routes and attempts to replace
 shared keys. A read action's `href` is an ordinary GET link the table builds
 with `http_query`: the whole request, envelope options included, with each
-text-list item its own query pair; the shell navigates to it.
+text-list item its own query pair, ordered by parameter name (list items
+in their order) so the link is the same in every product; the shell navigates
+to it.
 Writes are ordinary POST forms with the request envelope in the hidden
 `request` field. The shell enhances writes to JSON POSTs of that same
 request. For selection-scoped actions, set `actions_route` to the existing
