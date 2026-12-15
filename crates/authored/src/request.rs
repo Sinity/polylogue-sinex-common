@@ -257,26 +257,32 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                     let heads = CurrentRevisions::new(&mut self.view).heads(&root)?;
                     (root, heads)
                 }
-                _ if self.arrival.on_stale == OnStale::Fork => (id.clone(), Vec::new()),
                 _ if self.shared_slot(&unique.slots, holders.keys())?.is_some() => {
                     // Several records hold one slot (each written first where
-                    // the other was not yet seen): a conflict. The write
-                    // revises every head of every one of them, which resolves
-                    // it into the first record.
+                    // the other was not yet seen): a conflict. An equal write
+                    // is already there on every channel. Otherwise a forking
+                    // channel adds another record; a refusing one revises
+                    // every head of every holder, which resolves the conflict
+                    // into the first record.
                     if unique.when_held == WhenHeld::Already {
                         return Ok(Placed::Already {
                             heads: holders.into_values().flatten().collect(),
                         });
                     }
-                    let mut graph = CurrentRevisions::new(&mut self.view);
-                    let mut heads = Vec::new();
-                    for root in holders.keys() {
-                        heads.extend(graph.heads(root)?);
+                    if self.arrival.on_stale == OnStale::Fork {
+                        (id.clone(), Vec::new())
+                    } else {
+                        let mut graph = CurrentRevisions::new(&mut self.view);
+                        let mut heads = Vec::new();
+                        for root in holders.keys() {
+                            heads.extend(graph.heads(root)?);
+                        }
+                        heads.sort();
+                        let root = holders.into_keys().next().expect("several holders");
+                        (root, heads)
                     }
-                    heads.sort();
-                    let root = holders.into_keys().next().expect("several holders");
-                    (root, heads)
                 }
+                _ if self.arrival.on_stale == OnStale::Fork => (id.clone(), Vec::new()),
                 _ => {
                     return Err(Refusal::Ambiguous {
                         holders: holders.into_values().flatten().collect(),
