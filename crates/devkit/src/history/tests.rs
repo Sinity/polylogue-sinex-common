@@ -50,8 +50,8 @@ fn a_run_round_trips() {
     let failures = store.failures(id).unwrap();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].output.as_deref(), Some("panicked at x"));
-    assert_eq!(store.diagnostics(id, "warning").unwrap().len(), 2);
-    assert!(store.diagnostics(id, "error").unwrap().is_empty());
+    assert_eq!(store.diagnostics(id, Level::Warning).unwrap().len(), 2);
+    assert!(store.diagnostics(id, Level::Error).unwrap().is_empty());
     let texts: i64 = store
         .conn
         .query_row("SELECT count(*) FROM diagnostic_texts", [], |r| r.get(0))
@@ -257,4 +257,44 @@ fn a_thousand_full_runs_stay_small() {
     drop(store);
     let size = std::fs::metadata(&path).unwrap().len();
     assert!(size < 20_000_000, "{size} bytes");
+}
+
+#[test]
+fn a_report_reads_one_snapshot_while_a_run_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runs.db");
+    let writer = Store::open_at(&path).unwrap();
+    let reader = Store::open_at(&path).unwrap();
+    let mut run = Run::unrecorded("demo", "check", &[]);
+    run.tree = Tree {
+        head: Some("abc".into()),
+        dirty: None,
+        git_tree: Some("synthetic-tree".into()),
+        observation_error: None,
+    };
+    let id = writer.begin(&run).unwrap();
+    reader
+        .read(|store| -> rusqlite::Result<()> {
+            let started = store.run(id)?.unwrap();
+            assert_eq!(started.status, "running");
+            // The writer finishes the run while the report is half read: the
+            // checkout changed under it and a test failed.
+            run.tree.observation_error = Some("checkout changed during the run".into());
+            run.tests.push(TestOutcome {
+                binary: "demo".into(),
+                name: "fails".into(),
+                status: TestStatus::Failed,
+                duration: Duration::from_millis(7),
+                output: Some("panicked".into()),
+            });
+            writer.finish(id, &run, Duration::from_millis(9)).unwrap();
+            assert!(store.failures(id)?.is_empty());
+            assert!(store.run(id)?.unwrap().observation_error.is_none());
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    let finished = reader.run(id).unwrap().unwrap();
+    assert!(finished.observation_error.is_some());
+    assert_eq!(reader.failures(id).unwrap().len(), 1);
 }

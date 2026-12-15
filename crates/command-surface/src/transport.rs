@@ -289,10 +289,12 @@ impl OperationTable {
                     "content-type must be application/json or application/x-www-form-urlencoded",
                 )),
             };
+            // Only a computed authorship names an author; an HTTP caller the
+            // server did not identify is unattributed, never the operator.
             let author = caller
                 .authorship()
                 .map(|a| &a.author)
-                .unwrap_or(&crate::Author::Operator);
+                .unwrap_or(&crate::Author::Unattributed);
             let envelope = envelope.and_then(|value| self.parse_http_call(value, author));
             match envelope {
                 Err(error) => Answer::error(error),

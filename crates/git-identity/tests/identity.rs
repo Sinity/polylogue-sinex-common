@@ -497,3 +497,48 @@ fn a_failure_keeps_only_the_last_lines_of_stderr_without_trace_output() {
     assert!(stderr.len() <= git_identity::STDERR_KEPT, "{stderr}");
     assert!(!stderr.contains("trace"), "{stderr}");
 }
+
+#[test]
+fn head_and_branch_are_observed_together_while_the_branch_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(dir.path());
+    let a = commit(dir.path(), "a");
+    git(dir.path(), &["branch", "other"]);
+    let b = commit(dir.path(), "b");
+    // `main` is at b, `other` at a; switching HEAD's symbolic ref alone moves
+    // both facts at once.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let switcher = {
+        let (path, stop) = (dir.path().to_path_buf(), stop.clone());
+        std::thread::spawn(move || {
+            let mut flip = false;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let target = if flip {
+                    "refs/heads/main"
+                } else {
+                    "refs/heads/other"
+                };
+                git(&path, &["symbolic-ref", "HEAD", target]);
+                flip = !flip;
+            }
+        })
+    };
+    let mut mismatched = Vec::new();
+    for _ in 0..60 {
+        let identity = observe_within(dir.path(), BUDGET).unwrap();
+        let expected = match identity.branch.as_deref() {
+            Some("main") => &b,
+            Some("other") => &a,
+            other => panic!("unexpected branch {other:?}"),
+        };
+        if &identity.head != expected {
+            mismatched.push((identity.head, identity.branch));
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    switcher.join().unwrap();
+    assert!(
+        mismatched.is_empty(),
+        "never observed together: {mismatched:?}"
+    );
+}

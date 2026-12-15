@@ -15,8 +15,8 @@ const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
 /// The value cannot be written as JSON: an object key that is not a string,
-/// a number, a boolean or a unit variant, or an error raised by the value's
-/// own `Serialize` implementation.
+/// a number, a boolean or a unit variant, two members of one object with the
+/// same key, or an error raised by the value's own `Serialize` implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
 
@@ -338,6 +338,11 @@ impl<'a> Object<'a> {
         }
         self.members
             .sort_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
+        // Two members with one key (a flattened field over a struct field,
+        // or keys that print alike) have no single JSON meaning.
+        if let Some(pair) = self.members.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(Error(format!("duplicate object key {:?}", pair[0].0)));
+        }
         self.out.push(b'{');
         for (index, (key, value)) in self.members.iter().enumerate() {
             if index > 0 {
@@ -457,8 +462,13 @@ impl ser::Serializer for KeyWriter {
     fn serialize_u128(self, v: u128) -> Result<String, Error> {
         Ok(v.to_string())
     }
+    /// The `f32`'s own shortest spelling, as serde_json writes it as a value,
+    /// not the longer one of the `f64` it widens to.
     fn serialize_f32(self, v: f32) -> Result<String, Error> {
-        self.serialize_f64(f64::from(v))
+        if !v.is_finite() {
+            return Err(key_error());
+        }
+        Ok(serde_json::to_string(&v)?)
     }
     fn serialize_f64(self, v: f64) -> Result<String, Error> {
         if !v.is_finite() {

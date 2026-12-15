@@ -114,3 +114,35 @@ proptest! {
         }
     }
 }
+
+/// Records of two roots resolved by one revision into the first root by
+/// root (as one uniqueness slot's conflicting values are) must be generated,
+/// so withdrawing the resolver brings back a head in another root.
+#[test]
+fn generated_histories_include_cross_root_resolutions() {
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let strategy = history(40);
+    let mut spanning = 0;
+    let mut withdrawn_resolvers = 0;
+    for _ in 0..64 {
+        let generated =
+            proptest::strategy::ValueTree::current(&strategy.new_tree(&mut runner).unwrap());
+        for record in generated.records() {
+            let roots: BTreeSet<&str> = record.revises.iter().map(|r| r.root.as_str()).collect();
+            if roots.len() > 1 {
+                spanning += 1;
+                assert_eq!(roots.iter().next(), Some(&record.root.as_str()));
+                let resolver = record.revision();
+                if generated.records().iter().any(|other| {
+                    other
+                        .withdraws
+                        .contains(&Target::Revision(resolver.clone()))
+                }) {
+                    withdrawn_resolvers += 1;
+                }
+            }
+        }
+    }
+    assert!(spanning > 0, "no cross-root resolution generated");
+    assert!(withdrawn_resolvers > 0, "no cross-root resolver withdrawn");
+}

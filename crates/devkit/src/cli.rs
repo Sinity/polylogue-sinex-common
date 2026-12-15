@@ -3,12 +3,13 @@
 //! passes it to [`execute`]. `link-common` and `unlink-common` are
 //! [`CommonLink`], flattened the same way and run by [`common_link`].
 use crate::{
-    history::{RunRow, Store},
+    history::{Level, RunRow, Store},
     select,
 };
 use serde_json::json;
 use std::{
     env,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command as Process, ExitCode},
 };
@@ -52,9 +53,14 @@ pub enum History {
         #[arg(long)]
         json: bool,
     },
-    /// Stages, slow tests and overlapping recorded runs. Unknown resources stay unknown.
+    /// Stages, slow tests and overlapping recorded runs of this project.
+    /// Unknown resources stay unknown.
     Explain {
         run: i64,
+        /// Also name the overlapping runs of other projects on this host,
+        /// which are otherwise only counted.
+        #[arg(long)]
+        other_projects: bool,
         #[arg(long)]
         json: bool,
     },
@@ -83,8 +89,8 @@ pub enum History {
     Diagnostics {
         run: Option<i64>,
         /// `error`, or `warning` for warnings and errors.
-        #[arg(long, default_value = "warning")]
-        level: String,
+        #[arg(long, value_enum, default_value_t = Level::Warning)]
+        level: Level,
         #[arg(long)]
         json: bool,
     },
@@ -120,13 +126,35 @@ pub enum History {
     },
     /// Equal compiler messages across this project's checkouts.
     DiagnosticGroups {
-        #[arg(long, default_value = "warning", value_parser = ["warning", "error"])]
-        level: String,
+        #[arg(long, value_enum, default_value_t = Level::Warning)]
+        level: Level,
         #[command(flatten)]
         scope: HistoryScope,
         #[arg(long)]
         json: bool,
     },
+}
+
+impl Command {
+    /// Whether the command answers in JSON, failures included.
+    fn json(&self) -> bool {
+        match self {
+            Command::Status { json } => *json,
+            Command::History(history) => match history {
+                History::Compare { json, .. }
+                | History::Explain { json, .. }
+                | History::CompareDays { json, .. }
+                | History::Runs { json, .. }
+                | History::Failures { json, .. }
+                | History::Diagnostics { json, .. }
+                | History::Intermittent { json, .. }
+                | History::FirstFailing { json, .. }
+                | History::Durations { json, .. }
+                | History::DiagnosticGroups { json, .. } => *json,
+            },
+            Command::Changed { .. } | Command::Land { .. } => false,
+        }
+    }
 }
 
 /// Which checkouts of the invoking project a query reads.
@@ -261,6 +289,7 @@ pub fn parse_with_pass_through<C: clap::Parser>(
 
 pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
+    let json = command.json();
     let result = match command {
         Command::Land { arguments } => {
             let error = crate::land::exec(&root, &arguments);
@@ -273,15 +302,20 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
                 None => println!("all()"),
             })
         }
-        Command::Status { json } => with_store(|store| status(store, project, &root, json)),
+        Command::Status { json } => with_store(|store| {
+            println!("{}", status(store, project, &root, json)?);
+            Ok(())
+        }),
         Command::History(History::Compare {
             before,
             after,
             json,
         }) => with_store(|store| query_output(store.compare(project, before, after)?, json)),
-        Command::History(History::Explain { run, json }) => {
-            with_store(|store| query_output(store.explain(project, run)?, json))
-        }
+        Command::History(History::Explain {
+            run,
+            other_projects,
+            json,
+        }) => with_store(|store| query_output(store.explain(project, run, other_projects)?, json)),
         Command::History(History::CompareDays {
             before,
             after,
@@ -336,7 +370,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             let paths = scope.paths(&root)?;
             query_output(
                 store
-                    .diagnostic_groups(project, &paths, &level)
+                    .diagnostic_groups(project, &paths, level)
                     .map_err(|e| e.to_string())?,
                 json,
             )
@@ -355,9 +389,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             Ok(())
         }),
         Command::History(History::Failures { run, json }) => with_store(|store| {
-            let Some(run) = resolve(store, project, &root, run)? else {
-                return Ok(());
-            };
+            let run = resolve(store, project, &root, run)?;
             let failures = store.failures(run.id).map_err(|e| e.to_string())?;
             if json {
                 let rows: Vec<_> = failures
@@ -383,11 +415,9 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             Ok(())
         }),
         Command::History(History::Diagnostics { run, level, json }) => with_store(|store| {
-            let Some(run) = resolve(store, project, &root, run)? else {
-                return Ok(());
-            };
+            let run = resolve(store, project, &root, run)?;
             let rows = store
-                .diagnostics(run.id, &level)
+                .diagnostics(run.id, level)
                 .map_err(|e| e.to_string())?;
             if json {
                 let rows: Vec<_> = rows
@@ -399,7 +429,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             }
             println!("{}", run_line(&run));
             if rows.is_empty() {
-                println!("no diagnostics at {level} level");
+                println!("no diagnostics at {} level", level.as_str());
             }
             for d in &rows {
                 println!("\n{}", d.text.trim_end());
@@ -409,46 +439,57 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => report(error, json, &mut std::io::stdout(), &mut std::io::stderr()),
     }
 }
 
-fn status(store: &Store, project: &str, root: &Path, json: bool) -> Result<(), String> {
+/// A failed command exits nonzero. Under `--json` its error is the answer on
+/// standard output, `{"error": {"message": ...}}`, and standard error stays
+/// empty; otherwise the message goes to standard error.
+fn report(error: String, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let _ = if json {
+        writeln!(out, "{}", json!({"error": {"message": error}}))
+    } else {
+        writeln!(err, "{error}")
+    };
+    ExitCode::FAILURE
+}
+
+/// The last run of this checkout, its failing tests and compiler errors.
+/// A checkout without runs is an answer, not a failure: `{"run": null}`.
+fn status(store: &Store, project: &str, root: &Path, json: bool) -> Result<String, String> {
     let checkout = root.display().to_string();
     let Some(run) = store
         .last_run(project, &checkout)
         .map_err(|e| e.to_string())?
     else {
-        println!("no recorded runs for {checkout}");
-        return Ok(());
+        return Ok(if json {
+            json!({"run": null}).to_string()
+        } else {
+            format!("no recorded runs for {checkout}")
+        });
     };
     let counts = store.test_counts(run.id).map_err(|e| e.to_string())?;
     let failures = store.failures(run.id).map_err(|e| e.to_string())?;
     let errors = store
-        .diagnostics(run.id, "error")
+        .diagnostics(run.id, Level::Error)
         .map_err(|e| e.to_string())?;
     if json {
-        println!(
-            "{}",
-            json!({
+        return Ok(json!({
                 "run": run_json(&run),
                 "tests": counts.iter().map(|(s, n)| (s.clone(), json!(n))).collect::<serde_json::Map<_, _>>(),
                 "failed_tests": failures.iter().map(|t| format!("{} {}", t.binary, t.name)).collect::<Vec<_>>(),
                 "errors": errors.iter().map(|d| json!({"package": d.package, "file": d.file, "line": d.line, "code": d.code})).collect::<Vec<_>>(),
-            })
-        );
-        return Ok(());
+        })
+        .to_string());
     }
-    println!("{}", run_line(&run));
+    let mut lines = vec![run_line(&run)];
     if !counts.is_empty() {
         let parts: Vec<String> = counts.iter().map(|(s, n)| format!("{n} {s}")).collect();
-        println!("  tests: {}", parts.join(", "));
+        lines.push(format!("  tests: {}", parts.join(", ")));
     }
     for test in &failures {
-        println!("  {} {} {}", test.status, test.binary, test.name);
+        lines.push(format!("  {} {} {}", test.status, test.binary, test.name));
     }
     for d in &errors {
         let at = match (&d.file, d.line) {
@@ -457,37 +498,34 @@ fn status(store: &Store, project: &str, root: &Path, json: bool) -> Result<(), S
             _ => String::new(),
         };
         let first = d.text.lines().next().unwrap_or_default();
-        println!("  error {} {at}: {first}", d.package);
+        lines.push(format!("  error {} {at}: {first}", d.package));
     }
     if !failures.is_empty() {
-        println!("  output: xtask history failures {}", run.id);
+        lines.push(format!("  output: xtask history failures {}", run.id));
     }
     if !errors.is_empty() {
-        println!(
+        lines.push(format!(
             "  messages: xtask history diagnostics {} --level error",
             run.id
-        );
+        ));
     }
-    Ok(())
+    Ok(lines.join("\n"))
 }
 
-fn resolve(
-    store: &Store,
-    project: &str,
-    root: &Path,
-    run: Option<i64>,
-) -> Result<Option<RunRow>, String> {
+/// The named run, or this checkout's last; a missing run is a failure.
+fn resolve(store: &Store, project: &str, root: &Path, run: Option<i64>) -> Result<RunRow, String> {
+    let checkout = root.display().to_string();
     let row = match run {
         Some(id) => store.run(id),
-        None => store.last_run(project, &root.display().to_string()),
+        None => store.last_run(project, &checkout),
     }
     .map_err(|e| e.to_string())?;
-    match &row {
-        Some(row) if row.project != project => return Err("run is not in this project".into()),
-        None => println!("no such run"),
-        Some(_) => {}
+    match row {
+        Some(row) if row.project != project => Err("run is not in this project".into()),
+        Some(row) => Ok(row),
+        None if run.is_some() => Err("no such run".into()),
+        None => Err(format!("no recorded runs for {checkout}")),
     }
-    Ok(row)
 }
 
 fn run_line(run: &RunRow) -> String {
@@ -523,9 +561,11 @@ fn run_json(run: &RunRow) -> serde_json::Value {
     })
 }
 
+/// Opens the store and runs one command's queries in one read transaction,
+/// so a report never mixes states before and after a concurrent write.
 fn with_store(f: impl FnOnce(&Store) -> Result<(), String>) -> Result<(), String> {
     let store = Store::open().map_err(|e| format!("{}: {e}", Store::path().display()))?;
-    f(&store)
+    store.read(f).map_err(|e| e.to_string())?
 }
 
 fn checkout_root() -> PathBuf {

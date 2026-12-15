@@ -564,7 +564,9 @@ cannot change object ordering.
 `parse_http_call(value, author)` uses the same rule and tool name as MCP;
 an operation without an MCP tool uses the product name in that position.
 HTTP calls name their operation explicitly. The shared HTTP adapter uses the
-transport's author. The CLI keeps the fresh ID supplied per invocation.
+author the server computed for the caller (`Caller::with_authorship`); a caller
+without one is `unattributed`. A product passes `operator` only for a caller it
+authenticated as the operator. The CLI keeps the fresh ID supplied per invocation.
 
 An MCP server that forwards calls to a daemon cannot tell its callers apart:
 one process serves a session and its subagents. It parses with

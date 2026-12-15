@@ -50,6 +50,11 @@ Two failures do not sink the identity. A remembered head Git cannot use
 leaves `remote` empty and its reason in `remote_unavailable`, with the root
 commits and branch read as usual.
 
+`head` and `branch` are read together before and after the history walk;
+when a checkout switches meanwhile the observation is repeated within the
+same deadline, so an identity never pairs a commit with a branch it was not
+seen on.
+
 `without_credentials`, `root_set` and `repository_of` are the pieces callers
 that already hold Git's output use.
 

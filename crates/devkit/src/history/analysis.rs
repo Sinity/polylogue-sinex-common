@@ -6,7 +6,11 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Store {
-    pub fn explain(&self, project: &str, id: i64) -> Result<Value, String> {
+    /// One run's stages, slowest tests and the recorded runs that overlapped
+    /// it on the same host. Overlapping runs of other projects are only
+    /// counted unless `other_projects` asks for them: history stays scoped
+    /// to the project, and naming another project's commands is explicit.
+    pub fn explain(&self, project: &str, id: i64, other_projects: bool) -> Result<Value, String> {
         let observed = self
             .run(id)
             .map_err(|error| error.to_string())?
@@ -68,16 +72,19 @@ impl Store {
              WHERE target.id=?1 AND other.started_ms < target.started_ms+target.duration_ms
                AND target.started_ms < other.started_ms+other.duration_ms ORDER BY other.id",
         ).map_err(|error| error.to_string())?;
-        let overlaps = statement.query_map([id], |row| Ok(json!({"run":row.get::<_,i64>(0)?,"project":row.get::<_,String>(1)?,"command":row.get::<_,String>(2)?,"job_id":row.get::<_,Option<String>>(3)?,"overlap_ms":row.get::<_,i64>(4)?})))
+        let all = statement.query_map([id], |row| Ok(json!({"run":row.get::<_,i64>(0)?,"project":row.get::<_,String>(1)?,"command":row.get::<_,String>(2)?,"job_id":row.get::<_,Option<String>>(3)?,"overlap_ms":row.get::<_,i64>(4)?})))
             .map_err(|error| error.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| error.to_string())?;
+        let (overlaps, others): (Vec<Value>, Vec<Value>) = all
+            .into_iter()
+            .partition(|overlap| other_projects || overlap["project"] == project);
         Ok(
-            json!({"run":id,"header":header,"stages":stages,"tests_slowest_first":tests,"pass_rate_percent":pass_rate,"overlaps":overlaps,"queue_ms":null,"resources":null,"resource_note":"queue wait and resource use belong to the job runner named by job_id; overlap does not establish contention"}),
+            json!({"run":id,"header":header,"stages":stages,"tests_slowest_first":tests,"pass_rate_percent":pass_rate,"overlaps":overlaps,"other_project_overlaps":others.len(),"queue_ms":null,"resources":null,"resource_note":"queue wait and resource use belong to the job runner named by job_id; overlap does not establish contention"}),
         )
     }
 
     pub fn compare(&self, project: &str, before: i64, after: i64) -> Result<Value, String> {
-        let before = self.explain(project, before)?;
-        let after = self.explain(project, after)?;
+        let before = self.explain(project, before, false)?;
+        let after = self.explain(project, after, false)?;
         for field in ["command", "args", "host", "toolchain"] {
             if before["header"][field].is_null()
                 || before["header"][field] != after["header"][field]
