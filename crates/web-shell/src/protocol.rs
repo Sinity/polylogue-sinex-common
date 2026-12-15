@@ -91,9 +91,13 @@ pub struct Action {
     pub write: bool,
     pub availability: Availability,
     pub request: String,
+    /// Where a read navigates: its route with the whole request, envelope
+    /// options included, as the query the table reads back. None for a write.
+    pub href: Option<String>,
 }
 impl Action {
-    /// Build directly from the registered row and its request, including the CLI.
+    /// Build directly from the registered row and its request, including the
+    /// CLI and, for a read, the link the table parses back to this request.
     pub fn from_table(
         table: &command_surface::OperationDeclarations,
         availability: &command_surface::Availability,
@@ -103,25 +107,6 @@ impl Action {
         let spec = table
             .spec_named(&request.operation)
             .ok_or("action is absent from the operation table")?;
-        let cli = table
-            .cli_command(request)
-            .map_err(|error| error.to_string())?;
-        let mut action = Self::from_operation(spec, availability, request, cli, key)?;
-        // The request's arguments may need more than its row (a setting's
-        // value writes), which only the table knows.
-        action.write = table.request_access(request) != Some(command_surface::Access::Read);
-        Ok(action)
-    }
-    pub fn from_operation(
-        spec: &command_surface::OperationSpec,
-        availability: &command_surface::Availability,
-        request: &command_surface::RunnableRequest,
-        cli: String,
-        key: Option<String>,
-    ) -> Result<Self, String> {
-        if spec.name != request.operation {
-            return Err("action request names a different operation".into());
-        }
         let route = spec
             .http_route
             .clone()
@@ -136,16 +121,30 @@ impl Action {
         }) {
             return Err("product action cannot replace a shared key".into());
         }
-        let availability = availability.clone();
+        let cli = table
+            .cli_command(request)
+            .map_err(|error| error.to_string())?;
+        // The request's arguments may need more than its row (a setting's
+        // value writes), which only the table knows.
+        let write = table.request_access(request) != Some(command_surface::Access::Read);
+        let href = if write {
+            None
+        } else {
+            let pairs = table
+                .http_query(request)
+                .map_err(|error| error.to_string())?;
+            Some(with_query(&route, &pairs))
+        };
         Ok(Self {
             operation: spec.name.clone(),
             label: spec.summary.clone(),
             cli,
             key,
             route,
-            write: spec.access != command_surface::Access::Read,
-            availability,
+            write,
+            availability: availability.clone(),
             request: serde_json::to_string(request).map_err(|error| error.to_string())?,
+            href,
         })
     }
     pub fn render(&self) -> Markup {
@@ -183,7 +182,7 @@ impl Action {
                 }
             }
         } else {
-            let route = read_route(&self.route, &self.request);
+            let route = self.href.as_deref().unwrap_or(&self.route);
             html! {
                 div data-action-item="" {
                     @if disabled { button type="button" data-action=(action) disabled { (label) } }
@@ -237,26 +236,15 @@ pub fn typescript() -> String {
     )
 }
 
-fn read_route(route: &str, request: &str) -> String {
-    let mut route = route.to_owned();
-    if let Ok(request) = serde_json::from_str::<command_surface::RunnableRequest>(request)
-        && let Some(arguments) = request.arguments.as_object()
-    {
-        for (name, value) in arguments {
-            if value.is_null() {
-                continue;
-            }
-            let value = value
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| value.to_string());
-            route.push(if route.contains('?') { '&' } else { '?' });
-            route.push_str(&encode_url_component(name));
-            route.push('=');
-            route.push_str(&encode_url_component(&value));
-        }
+fn with_query(route: &str, pairs: &[(String, String)]) -> String {
+    let mut out = route.to_owned();
+    for (name, value) in pairs {
+        out.push(if out.contains('?') { '&' } else { '?' });
+        out.push_str(&encode_url_component(name));
+        out.push('=');
+        out.push_str(&encode_url_component(value));
     }
-    route
+    out
 }
 /// `value` as one URL path segment or query component: RFC 3986 unreserved
 /// characters stay, every other byte of its UTF-8 is `%XX`.

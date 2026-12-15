@@ -1002,3 +1002,64 @@ fn null_spelling_can_belong_to_a_referenced_type_and_requires_nullable_json() {
             .is_err()
     );
 }
+
+#[test]
+fn double_dash_ends_option_parsing_when_splitting_as_when_parsing() {
+    #[derive(Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Pair {
+        first: String,
+        second: Option<String>,
+        #[serde(default)]
+        loud: bool,
+    }
+    let mut steps = StepDeclarations::default();
+    steps
+        .declare::<Pair>(
+            "pair",
+            Access::Read,
+            vec![
+                ArgumentSpec::new("first", ArgumentForm::Positional, "first"),
+                ArgumentSpec::new("second", ArgumentForm::Positional, "second"),
+                ArgumentSpec::new("loud", ArgumentForm::Flag, "loud"),
+            ],
+        )
+        .unwrap();
+    let split = |line: &[&str]| {
+        steps
+            .split_step(&words(line), 0, |_, _, _| {
+                Ok::<_, std::convert::Infallible>(false)
+            })
+            .unwrap()
+    };
+    for (line, end, expected) in [
+        (
+            &["pair", "--", "a", "--loud", "pair"][..],
+            4,
+            json!({"verb":"pair","first":"a","second":"--loud"}),
+        ),
+        (
+            &["pair", "--", "--loud", "pair", "pair"][..],
+            4,
+            json!({"verb":"pair","first":"--loud","second":"pair"}),
+        ),
+        (
+            &["pair", "--loud", "--", "a"][..],
+            4,
+            json!({"verb":"pair","first":"a","loud":true}),
+        ),
+    ] {
+        let split = split(line);
+        assert_eq!(split.end, end, "{line:?}");
+        assert_eq!(split.step, expected, "{line:?}");
+        assert!(split.argument_words.iter().all(|word| word.literal));
+        // The words the split consumed parse to the same step.
+        assert_eq!(
+            steps
+                .parse_step("pair", &words(&line[1..split.end]))
+                .unwrap(),
+            expected
+        );
+    }
+}

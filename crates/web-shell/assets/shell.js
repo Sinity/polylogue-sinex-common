@@ -725,12 +725,7 @@ async function runAction(action) {
     return;
   }
   if (!action.write) {
-    const address = url(action.route);
-    const request = JSON.parse(action.request);
-    for (const [key, value] of Object.entries(request.arguments)) {
-      if (value !== null && value !== void 0) address.searchParams.set(key, typeof value === "string" ? value : JSON.stringify(value));
-    }
-    location.assign(address.href);
+    location.assign(url(action.href ?? action.route).href);
     return;
   }
   await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal), (html) => {

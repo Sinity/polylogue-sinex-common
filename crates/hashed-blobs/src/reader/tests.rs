@@ -19,7 +19,9 @@ fn sealed_tamper_fails_even_when_unkeyed_frame_and_index_digests_are_replaced() 
         let group = writer
             .append_group(
                 (vec![preparation
-                    .sealed(std::io::Cursor::new(&body), 3, &key)
+                    .sealed_checked(std::io::Cursor::new(&body), 3, &key, || {
+                        Ok::<_, crate::Error>(())
+                    })
                     .unwrap()])
                 .into_iter()
                 .map(Ok),

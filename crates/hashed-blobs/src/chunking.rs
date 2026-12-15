@@ -216,17 +216,9 @@ impl Preparation {
     /// keys the cut points; `None` stores plain chunks. `lookup` answers from
     /// the product's index (and, if wanted, `SegmentWriter::uncommitted`); a
     /// chunk it knows becomes `Stored` and is neither compressed nor written.
-    pub fn chunked(
-        &self,
-        reader: impl Read,
-        level: i32,
-        sizes: ChunkSizes,
-        key: Option<&DataKey>,
-        lookup: impl FnMut(&Hash) -> Result<Option<Extent>>,
-    ) -> Result<Chunked> {
-        self.chunked_checked(reader, level, sizes, key, lookup, || Ok(()))
-    }
-    pub(crate) fn chunked_checked<E: From<Error>>(
+    /// `check` runs before each chunk and inside each chunk's preparation;
+    /// its error abandons the plan.
+    pub fn chunked_checked<E: From<Error>>(
         &self,
         reader: impl Read,
         level: i32,
@@ -275,8 +267,8 @@ impl Preparation {
                 continue;
             }
             let prepared = match key {
-                None => self.plain(Cursor::new(&chunk), level)?,
-                Some(key) => self.sealed(Cursor::new(&chunk), level, key)?,
+                None => self.plain_checked(Cursor::new(&chunk), level, &mut check)?,
+                Some(key) => self.sealed_checked(Cursor::new(&chunk), level, key, &mut check)?,
             };
             entries.push(GroupEntry::Prepared(prepared));
         }

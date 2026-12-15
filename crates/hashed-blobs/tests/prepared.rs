@@ -16,7 +16,9 @@ fn a_durable_prepared_inode_is_adopted_and_appended_without_a_plaintext_copy() {
     let inode = temporary.as_file().metadata().unwrap().ino();
     let preparation = Preparation::new(dir.path()).unwrap();
     let prepared = preparation
-        .plain_into(temporary.reopen().unwrap(), input.as_slice(), 3)
+        .plain_into_checked(temporary.reopen().unwrap(), input.as_slice(), 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap();
     let descriptor = prepared.descriptor();
     assert_eq!(descriptor.hash, Hash::of(&input));
@@ -82,7 +84,9 @@ fn independent_owned_encoded_transfers_reject_tampering_and_allow_a_seekable_rea
         .unwrap()
         .with_frame_size(256)
         .unwrap();
-    let prepared = p.plain(input.as_slice(), 3).unwrap();
+    let prepared = p
+        .plain_checked(input.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let descriptor = prepared.descriptor();
     let mut file = prepared.into_file();
     let mut encoded = Vec::new();
@@ -124,7 +128,9 @@ fn owner_sealing_reads_encoded_bytes_without_writing_decoded_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let input = b"synthetic owner sealed input\n".repeat(20_000);
     let p = Preparation::new(dir.path()).unwrap();
-    let staged = p.plain(input.as_slice(), 3).unwrap();
+    let staged = p
+        .plain_checked(input.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let key = DataKey {
         key_ref: "synthetic-owner-key".into(),
         key: [7; 32],
@@ -133,7 +139,9 @@ fn owner_sealing_reads_encoded_bytes_without_writing_decoded_bytes() {
     let target = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let inode = target.as_file().metadata().unwrap().ino();
     let sealed = p
-        .sealed_into(target.reopen().unwrap(), reader, 3, &key)
+        .sealed_into_checked(target.reopen().unwrap(), reader, 3, &key, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap();
     let descriptor = sealed.descriptor();
     assert_eq!(sealed.into_file().metadata().unwrap().ino(), inode);
@@ -169,7 +177,12 @@ fn mutation_after_adoption_leaves_only_an_uncommitted_tail_and_retry_uses_the_sa
     let p = Preparation::new(dir.path()).unwrap();
     let staged = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let prepared = p
-        .plain_into(staged.reopen().unwrap(), &b"durable synthetic body"[..], 3)
+        .plain_into_checked(
+            staged.reopen().unwrap(),
+            &b"durable synthetic body"[..],
+            3,
+            || Ok::<_, hashed_blobs::Error>(()),
+        )
         .unwrap();
     let descriptor = prepared.descriptor();
     let mut original = Vec::new();
@@ -190,7 +203,11 @@ fn mutation_after_adoption_leaves_only_an_uncommitted_tail_and_retry_uses_the_sa
         .append_group((vec![adopted]).into_iter().map(Ok), |_| Ok(None))
         .is_err());
     let failed_end = std::fs::metadata(dir.path().join("segment")).unwrap().len();
-    let next = p.plain(&b"a later valid group"[..], 3).unwrap();
+    let next = p
+        .plain_checked(&b"a later valid group"[..], 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
+        .unwrap();
     let error = writer
         .append_group((vec![next]).into_iter().map(Ok), |_| Ok(None))
         .err()
@@ -290,7 +307,9 @@ fn a_single_encoded_journal_reopens_without_a_second_metadata_commit() {
     let dir = tempfile::tempdir().unwrap();
     let p = Preparation::new(dir.path()).unwrap();
     let data = b"{\"cursor\":42,\"facts\":[\"synthetic\"]}";
-    let prepared = p.plain(data.as_slice(), 3).unwrap();
+    let prepared = p
+        .plain_checked(data.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let descriptor = prepared.descriptor();
     let inspected = Prepared::inspect(prepared.into_file(), None, ReadLimits::default()).unwrap();
     assert_eq!(inspected.descriptor(), descriptor);
@@ -305,12 +324,19 @@ fn a_single_encoded_journal_reopens_without_a_second_metadata_commit() {
         key_ref: "synthetic-journal-key".into(),
         key: [4; 32],
     };
-    let sealed = p.sealed(std::io::Cursor::new(data), 3, &key).unwrap();
+    let sealed = p
+        .sealed_checked(std::io::Cursor::new(data), 3, &key, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
+        .unwrap();
     let descriptor = sealed.descriptor();
     let inspected =
         Prepared::inspect(sealed.into_file(), Some(&key), ReadLimits::default()).unwrap();
     assert_eq!(inspected.descriptor(), descriptor);
-    let broken = p.plain(data.as_slice(), 3).unwrap().into_file();
+    let broken = p
+        .plain_checked(data.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap()
+        .into_file();
     broken.write_all_at(&[0; 8], 0).unwrap();
     assert!(Prepared::inspect(broken, None, ReadLimits::default()).is_err());
 }
@@ -322,7 +348,11 @@ fn a_mid_group_preparation_failure_cannot_make_partial_writes_committable() {
     let mut writer = SegmentWriter::open(dir.path(), "segment", 0, &[], 0o600).unwrap();
     let previous = writer
         .append_group(
-            std::iter::once(preparation.plain(&b"previous synced group"[..], 3)),
+            std::iter::once(
+                preparation.plain_checked(&b"previous synced group"[..], 3, || {
+                    Ok::<_, hashed_blobs::Error>(())
+                }),
+            ),
             |_| Ok(None),
         )
         .unwrap()
@@ -336,7 +366,9 @@ fn a_mid_group_preparation_failure_cannot_make_partial_writes_committable() {
                 "synthetic member unavailable".into(),
             ))
         } else {
-            preparation.plain(&b"uncommitted encoded member"[..], 3)
+            preparation.plain_checked(&b"uncommitted encoded member"[..], 3, || {
+                Ok::<_, hashed_blobs::Error>(())
+            })
         }
     });
     let error = writer
@@ -351,7 +383,11 @@ fn a_mid_group_preparation_failure_cannot_make_partial_writes_committable() {
     assert_eq!(end, previous.end);
     assert!(writer
         .append_group(
-            std::iter::once(preparation.plain(&b"cannot follow the failed gap"[..], 3)),
+            std::iter::once(preparation.plain_checked(
+                &b"cannot follow the failed gap"[..],
+                3,
+                || Ok::<_, hashed_blobs::Error>(())
+            )),
             |_| Ok(None)
         )
         .is_err());
@@ -371,7 +407,9 @@ fn a_mid_group_preparation_failure_cannot_make_partial_writes_committable() {
         .append_group(
             [b"same".as_slice(), b"same".as_slice(), b"other".as_slice()]
                 .into_iter()
-                .map(|bytes| preparation.plain(bytes, 3)),
+                .map(|bytes| {
+                    preparation.plain_checked(bytes, 3, || Ok::<_, hashed_blobs::Error>(()))
+                }),
             |_| Ok(None),
         )
         .unwrap()
@@ -400,7 +438,9 @@ fn lazy_preparations_keep_the_open_file_count_bounded_for_one_synced_group() {
     let baseline = fds();
     let maximum = std::cell::Cell::new(baseline);
     let items = (0u64..1000).map(|number| {
-        let prepared = preparation.plain(number.to_le_bytes().as_slice(), 3);
+        let prepared = preparation.plain_checked(number.to_le_bytes().as_slice(), 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        });
         maximum.set(maximum.get().max(fds()));
         prepared
     });
@@ -426,7 +466,9 @@ fn an_own_encoding_is_appended_after_reopening_and_a_changed_one_is_refused() {
     let temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let descriptor = Preparation::new(dir.path())
         .unwrap()
-        .plain_into(temporary.reopen().unwrap(), input.as_slice(), 3)
+        .plain_into_checked(temporary.reopen().unwrap(), input.as_slice(), 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap()
         .descriptor();
     temporary.persist(&path).unwrap();
@@ -490,7 +532,9 @@ fn selected_prepared_and_stored_parts_keep_exact_bytes_across_admission() {
     let mut writer = SegmentWriter::open(dir.path(), "segment", 0, &[], 0o600).unwrap();
     let stored = writer
         .append_group(
-            [Ok(preparation.plain(first.as_slice(), 3).unwrap())],
+            [Ok(preparation
+                .plain_checked(first.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+                .unwrap())],
             |_| Ok(None),
         )
         .unwrap()
@@ -499,7 +543,9 @@ fn selected_prepared_and_stored_parts_keep_exact_bytes_across_admission() {
     writer.acknowledge(&stored).unwrap();
     let temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let pending = preparation
-        .plain_into(temporary.reopen().unwrap(), second.as_slice(), 3)
+        .plain_into_checked(temporary.reopen().unwrap(), second.as_slice(), 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap();
     let retained = pending.try_clone().unwrap();
     assert_eq!(
@@ -608,7 +654,9 @@ fn prepared_parts_preserve_sealing_and_operation_memory_limits() {
 "
     .repeat(20);
     let prepared = preparation
-        .sealed(std::io::Cursor::new(&bytes), 3, &key)
+        .sealed_checked(std::io::Cursor::new(&bytes), 3, &key, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap();
     let reader = Reader::new(dir.path());
     assert!(reader
@@ -669,7 +717,9 @@ fn cancellation_during_finalization_preserves_the_callers_error_and_exact_retry(
         .with_frame_size(256)
         .unwrap();
     let body = b"synthetic cancellation and retry".repeat(500);
-    let expected = preparation.plain(body.as_slice(), 3).unwrap();
+    let expected = preparation
+        .plain_checked(body.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let mut expected_bytes = Vec::new();
     expected
         .into_file()
@@ -693,7 +743,9 @@ fn cancellation_during_finalization_preserves_the_callers_error_and_exact_retry(
     assert!(
         matches!(result, Err(hashed_blobs::Error::Refused(message)) if message == "cancelled at seek table")
     );
-    let retry = preparation.plain(body.as_slice(), 3).unwrap();
+    let retry = preparation
+        .plain_checked(body.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+        .unwrap();
     let mut retry_bytes = Vec::new();
     retry.into_file().read_to_end(&mut retry_bytes).unwrap();
     assert_eq!(retry_bytes, expected_bytes);
@@ -724,7 +776,9 @@ fn cancellation_during_finalization_preserves_the_callers_error_and_exact_retry(
         matches!(result, Err(hashed_blobs::Error::Refused(message)) if message == "cancelled after footer")
     );
     let retry = preparation
-        .sealed(std::io::Cursor::new(&body), 3, &key)
+        .sealed_checked(std::io::Cursor::new(&body), 3, &key, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
         .unwrap();
     assert_eq!(retry.hash(), Preparation::sealed_name(&key, &body));
     let mut decoded = Vec::new();

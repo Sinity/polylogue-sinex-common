@@ -762,3 +762,66 @@ fn declared_null_word_round_trips_cli_and_flat_http_without_changing_numeric_val
             .is_err()
     );
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn http_query_round_trips_every_envelope_option(
+        request in prop_oneof![
+            envelope_strategy("read", request_strategy()),
+            envelope_strategy(
+                "exec",
+                proptest::collection::vec("[ -~λ]{0,8}", 0..4)
+                    .prop_map(|command| json!({ "command": command })),
+            ),
+        ],
+    ) {
+        let table = table();
+        let pairs = table.http_query(&request).unwrap();
+        prop_assert!(pairs.iter().all(|(key, _)| key != "request_id"));
+        let parsed = table
+            .parse_http_query(&request.operation, &pairs, request.request_id.clone())
+            .unwrap();
+        prop_assert_eq!(parsed, request, "{:?}", pairs);
+    }
+}
+
+#[test]
+fn http_query_repeats_text_list_items_and_falls_back_to_the_canonical_form() {
+    let table = table();
+    let mut request = RunnableRequest::new(
+        "read",
+        json!({"target": "a b", "tag": ["x", "y,z"], "full": true, "limit": 7}),
+        "r-1",
+    );
+    request.cursor = Some("c:1".into());
+    request.deadline = Deadline::None;
+    request.budget_tokens = TokenBudget::Tokens(900);
+    request.fresh = true;
+    request.format = Format::Json;
+    let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+    assert_eq!(
+        table.http_query(&request).unwrap(),
+        vec![
+            pair("target", "a b"),
+            pair("tag", "x"),
+            pair("tag", "y,z"),
+            pair("full", "true"),
+            pair("limit", "7"),
+            pair("cursor", "c:1"),
+            pair("deadline", "none"),
+            pair("budget_tokens", "900"),
+            pair("fresh", "true"),
+            pair("format", "json"),
+        ]
+    );
+    // An empty list differs from an absent one only in the canonical form.
+    let empty = RunnableRequest::new("exec", json!({"command": []}), "r-2");
+    assert_eq!(
+        table.http_query(&empty).unwrap(),
+        vec![
+            pair("operation", "exec"),
+            pair("arguments", r#"{"command":[]}"#),
+        ]
+    );
+}

@@ -18,7 +18,9 @@ time and paths, before the query-text fallback. This pure classifier does not
 open an archive or resolve evidence. `StepDeclarations::split_step` then finds
 one verb's argument boundary from its typed schema and invokes `parse_step`.
 Required positionals consume verb-looking text; optional positionals leave the
-next verb untouched, and `--` makes a positional literal. Products keep local
+next verb untouched. `--` ends option parsing as it does in `parse_step`:
+each later word fills the next positional literally, and the step ends when
+no positional is left. Products keep local
 flags, destinations, stdin use, terminal behavior and correction text. The
 scanner returns original argument positions for those decisions.
 
@@ -130,7 +132,9 @@ projection; callers never need to parse a displayed command to execute the reque
 `OperationTable::new(declarations)` binds execution separately.
 `bind(name, operation)` and `bind_stream(name, stream)` require an existing
 declaration with the matching row kind and request/response or event schemas;
-a second binding is refused. Operations own only execution and typed access
+a second binding is refused. `unbound()` names declared operations still
+without a handler, and a product calls `check_bound()` once its bindings are
+done so a missing handler fails at startup. Operations own only execution and typed access
 policy. `required_access(request, declared, caller)` defaults to the declaration's
 access; an override may use the authenticated caller to classify the typed request.
 The request binding passes the decoded arguments from access and deadline policy
@@ -630,7 +634,11 @@ as the CLI: repeated text-list keys remain whole items, structured values
 are JSON, and the existing flat HTTP boolean spellings (``, `true`, `1`)
 mean true. `request_id`, `cursor`, `deadline`, `budget_tokens` and `fresh`
 are envelope fields; a declared argument called `format` remains an argument.
-Repeated non-list keys are refused.
+Repeated non-list keys are refused. `http_query(request)` is its inverse:
+the flat pairs that parse back to the request (each text-list item its own
+pair, envelope options included, `request_id` left to the serving daemon),
+or the canonical `operation` and JSON `arguments` pairs when an argument
+cannot be written flat.
 
 A GET route that accepts a single step chooses the allowed verb and passes
 only its fields to `StepDeclarations::parse_http_step(verb, pairs)`.
@@ -712,6 +720,9 @@ commit counter, written `generation:counter`; counters compare only within a
 generation. Events, a read's positions and seen marks all use it. `EventLog`
 accepts committed product events; a missing or obsolete resume position, or
 one from another generation, produces one reload event.
+`EventLog::starting_at(position)` begins at the product's current position,
+so a subscriber resuming from where the daemon started is followed rather
+than reloaded.
 
 The tests send a typed sample table's requests through CLI parsing, a Unix
 socket pair, HTTP and MCP; check retries against an independent
