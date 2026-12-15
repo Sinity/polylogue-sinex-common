@@ -213,6 +213,13 @@ pub struct CallerEvidence {
     /// The session an MCP call names for itself, in its own metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_session: Option<AgentSession>,
+    /// The command of the tool call the caller runs under, read from the
+    /// command line of the shell the harness started for it, for a harness
+    /// that exports no tool-call ID but puts the call's command there
+    /// (Claude Code: the argument of its `eval`). It is the harness's own
+    /// tool input, so a hook record of the call holds the same text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_command: Option<String>,
 }
 
 /// One identity read from a harness's hook spool: the session (and subagent)
@@ -223,6 +230,8 @@ pub struct HookIdentity {
     pub tool_call_id: Option<String>,
     pub session: AgentSession,
     pub agent_id: Option<String>,
+    /// The command the call runs, for a shell tool call.
+    pub tool_command: Option<String>,
 }
 
 /// The author of a request, from what the transport observed, how the
@@ -239,8 +248,11 @@ pub struct HookIdentity {
 ///   When the process was not identified the author is unattributed.
 /// - A hook identity refines the caller only when it names the caller's
 ///   harness process and, if it is per call, the caller's tool call; a
-///   subagent's hook identity names the subagent. For a shared MCP server
-///   only a per-call hook identity counts.
+///   subagent's hook identity names the subagent. A caller without a
+///   tool-call ID matches a per-call hook identity by its tool command
+///   instead; the product passes such an identity only when exactly one
+///   open call of the harness process runs that command. For a shared MCP
+///   server only a per-call hook identity counts.
 /// - An MCP call that names its own session is that session. A shared MCP
 ///   server never lends its start-up session to a call: without the call's
 ///   own identity the author is the harness (`agent:<harness>`).
@@ -260,7 +272,12 @@ pub fn author_of(caller: &CallerEvidence, via: Via, hook: Option<&HookIdentity>)
     let hook = hook.filter(|hook| {
         caller.harness_pid == Some(hook.harness_pid)
             && match &hook.tool_call_id {
-                Some(id) => caller.tool_call_id.as_ref() == Some(id),
+                Some(id) => match &caller.tool_call_id {
+                    Some(caller_id) => caller_id == id,
+                    None => {
+                        caller.tool_command.is_some() && caller.tool_command == hook.tool_command
+                    }
+                },
                 None => !shared,
             }
     });

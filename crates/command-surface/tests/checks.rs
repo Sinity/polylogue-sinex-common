@@ -123,6 +123,12 @@ pub fn author_cases() -> Vec<AuthorCase> {
         tool_call_id: Some("call-1".into()),
         session: session("claude-code", "resumed"),
         agent_id: Some("worker".into()),
+        tool_command: Some("make check".into()),
+    };
+    let by_command = CallerEvidence {
+        tool_call_id: None,
+        tool_command: Some("make check".into()),
+        ..in_harness.clone()
     };
     let shared = CallerEvidence {
         harness: Some(harness("codex")),
@@ -137,6 +143,7 @@ pub fn author_cases() -> Vec<AuthorCase> {
         tool_call_id: None,
         session: session("codex", "server-start"),
         agent_id: None,
+        tool_command: None,
     };
     let case =
         |name, evidence: &CallerEvidence, via, hook: Option<&HookIdentity>, author| AuthorCase {
@@ -209,6 +216,36 @@ pub fn author_cases() -> Vec<AuthorCase> {
             Via::Mcp,
             Some(&hook),
             Author::Agent(session("claude-code", "agent-worker")),
+        ),
+        case(
+            "a caller with no tool-call ID matches its call by command",
+            &by_command,
+            Via::Cli,
+            Some(&hook),
+            Author::Agent(session("claude-code", "agent-worker")),
+        ),
+        case(
+            "a hook for another command is ignored",
+            &by_command,
+            Via::Cli,
+            Some(&HookIdentity {
+                tool_command: Some("make test".into()),
+                ..hook.clone()
+            }),
+            Author::Agent(session("claude-code", "main")),
+        ),
+        case(
+            "a caller with no tool command matches no per-call hook",
+            &CallerEvidence {
+                tool_command: None,
+                ..by_command.clone()
+            },
+            Via::Cli,
+            Some(&HookIdentity {
+                tool_command: None,
+                ..hook.clone()
+            }),
+            Author::Agent(session("claude-code", "main")),
         ),
         case(
             "a hook for another tool call is ignored",

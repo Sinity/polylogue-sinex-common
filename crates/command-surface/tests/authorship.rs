@@ -390,3 +390,54 @@ fn an_unreadable_environment_names_no_harness_by_itself() {
     };
     assert_eq!(harness_chain(50, &caller, processes), []);
 }
+
+/// Claude Code runs a Bash call as `SHELL -c 'setup && eval QUOTED && pwd
+/// -P >| FILE'` in a shell it starts itself. The command is that `eval`'s
+/// word, unquoted, whatever quotes, newlines or `eval` text it holds.
+#[test]
+fn the_tool_command_is_the_harness_shell_evaluated_word() {
+    let command = "echo 'it'\''s' \"eval x\" && eval 'echo hi'\ncat <<'E'\nbody\nE";
+    let quoted = format!("'{}'", command.replace('\'', "'\"'\"'"));
+    let script = format!(
+        "source /snap.sh 2>/dev/null || true && {{ \\builtin unalias -- 'which'; }} >/dev/null 2>&1 || true && eval {quoted} && pwd -P >| /tmp/cwd"
+    );
+    let arguments = ["/bin/zsh", "-c", &script].join("\0");
+    assert_eq!(
+        evaluated_command(arguments.as_bytes()).as_deref(),
+        Some(command)
+    );
+    assert_eq!(evaluated_command(b"/bin/zsh\0-c\0eval 'unterminated"), None);
+
+    // harness (10) -> its shell (11) -> polylogue (12).
+    let mut processes = BTreeMap::new();
+    processes.insert(
+        11,
+        Process {
+            arguments: Some(arguments.into_bytes()),
+            parent: Some(10),
+            ..Process::default()
+        },
+    );
+    processes.insert(
+        12,
+        Process {
+            parent: Some(11),
+            ..Process::default()
+        },
+    );
+    let evidence = CallerEvidence {
+        harness: Some(harness("claude-code")),
+        harness_pid: Some(10),
+        ..CallerEvidence::default()
+    };
+    let read = |pid| processes.get(&pid).cloned();
+    assert_eq!(
+        harness_tool_command(12, &evidence, read).as_deref(),
+        Some(command)
+    );
+    let codex = CallerEvidence {
+        harness: Some(harness("codex")),
+        ..evidence.clone()
+    };
+    assert_eq!(harness_tool_command(12, &codex, read), None);
+}

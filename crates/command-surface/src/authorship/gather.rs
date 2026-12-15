@@ -87,7 +87,9 @@ pub fn gather_current(variable: impl Fn(&str) -> Option<OsString>) -> CallerEvid
         .read(true)
         .open("/dev/tty")
         .is_ok();
-    select(&environment, &ancestors, terminal, unit)
+    let mut evidence = select(&environment, &ancestors, terminal, unit);
+    evidence.tool_command = harness_tool_command(std::process::id(), &evidence, Process::read);
+    evidence
 }
 
 /// The facts about a socket peer, from its `/proc/<pid>` entry: its
@@ -107,7 +109,134 @@ pub fn gather_peer(pid: u32) -> std::io::Result<CallerEvidence> {
         .and_then(|cgroup| cgroup_unit(&cgroup));
     let ancestors =
         parent_pid(&stat).map_or_else(Vec::new, |parent| harness_ancestors(parent, &environment));
-    Ok(select(&environment, &ancestors, terminal, unit))
+    let mut evidence = select(&environment, &ancestors, terminal, unit);
+    evidence.tool_command = harness_tool_command(pid, &evidence, Process::read);
+    Ok(evidence)
+}
+
+/// The tool command of the caller `pid` (see
+/// [`CallerEvidence::tool_command`]): for a Claude Code harness ancestor,
+/// the command the shell it started below it evaluates, read from that
+/// shell's command line. The walk goes from `pid` up to the process whose
+/// parent is the harness process; `None` for a caller with a tool-call ID,
+/// another harness, or a shell line of another form.
+pub fn harness_tool_command(
+    mut pid: u32,
+    evidence: &CallerEvidence,
+    process: impl Fn(u32) -> Option<Process>,
+) -> Option<String> {
+    let harness_pid = evidence.harness_pid?;
+    if evidence.tool_call_id.is_some()
+        || evidence.harness.as_ref().map(Harness::as_str) != Some("claude-code")
+    {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while pid > 1 && pid != harness_pid && seen.insert(pid) {
+        let facts = process(pid)?;
+        if facts.parent == Some(harness_pid) {
+            return evaluated_command(facts.arguments.as_deref()?);
+        }
+        pid = facts.parent?;
+    }
+    None
+}
+
+/// The command a `SHELL -c SCRIPT` command line evaluates: the word after
+/// the script's last unquoted `eval`, unquoted. The script is read as the
+/// shell reads its words (single and double quotes, backslashes), so text
+/// inside the quoted command is never taken for the harness's own `eval`.
+pub fn evaluated_command(arguments: &[u8]) -> Option<String> {
+    let arguments: Vec<&[u8]> = arguments.split(|byte| *byte == 0).collect();
+    let script = arguments
+        .iter()
+        .rposition(|argument| *argument == b"-c")
+        .and_then(|at| arguments.get(at + 1))?;
+    let words = shell_words(std::str::from_utf8(script).ok()?)?;
+    let eval = words.iter().rposition(
+        |word| matches!(word, ShellWord::Word { text, quoted: false } if text == "eval"),
+    )?;
+    match words.get(eval + 1)? {
+        ShellWord::Word { text, .. } => Some(text.clone()),
+        ShellWord::Operator => None,
+    }
+}
+
+enum ShellWord {
+    Word { text: String, quoted: bool },
+    Operator,
+}
+
+/// The words and operators of a shell script, or `None` for an unterminated
+/// quote. Expansions are kept as their text: only the boundaries matter.
+fn shell_words(script: &str) -> Option<Vec<ShellWord>> {
+    let mut words = Vec::new();
+    let mut text = String::new();
+    let mut in_word = false;
+    let mut quoted = false;
+    let mut chars = script.chars();
+    let finish =
+        |words: &mut Vec<ShellWord>, text: &mut String, in_word: &mut bool, quoted: &mut bool| {
+            if *in_word {
+                words.push(ShellWord::Word {
+                    text: std::mem::take(text),
+                    quoted: *quoted,
+                });
+            }
+            *in_word = false;
+            *quoted = false;
+        };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                quoted = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => text.push(c),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                quoted = true;
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => match chars.next()? {
+                            c @ ('$' | '`' | '"' | '\\') => text.push(c),
+                            '\n' => {}
+                            c => {
+                                text.push('\\');
+                                text.push(c);
+                            }
+                        },
+                        c => text.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                quoted = true;
+                match chars.next() {
+                    Some('\n') | None => {}
+                    Some(c) => text.push(c),
+                }
+            }
+            c if c == ' ' || c == '\t' => finish(&mut words, &mut text, &mut in_word, &mut quoted),
+            ';' | '&' | '|' | '<' | '>' | '(' | ')' | '\n' => {
+                finish(&mut words, &mut text, &mut in_word, &mut quoted);
+                words.push(ShellWord::Operator);
+            }
+            c => {
+                in_word = true;
+                text.push(c);
+            }
+        }
+    }
+    finish(&mut words, &mut text, &mut in_word, &mut quoted);
+    Some(words)
 }
 
 /// Decide the caller's harness and session from its harness variables, its
