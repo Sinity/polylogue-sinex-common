@@ -149,6 +149,15 @@ fn judge_isolation() {
     assert_eq!(alone, mixed);
     let everyone = fit(&items, &with_agents, &options()).unwrap();
     assert_ne!(alone.item("b"), everyone.item("b"));
+    // A malformed judgment by a judge outside the set does not refuse the
+    // set's fit; a fit that counts that judge refuses it.
+    let mut with_malformed = with_agents.clone();
+    with_malformed.push(Judgment::ordering("agent-7", ["a", "a"]));
+    assert_eq!(fit(&items, &with_malformed, &set).unwrap(), alone);
+    assert!(matches!(
+        fit(&items, &with_malformed, &options()),
+        Err(RankError::RepeatedTarget { .. })
+    ));
 }
 
 #[test]

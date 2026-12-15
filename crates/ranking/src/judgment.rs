@@ -114,7 +114,9 @@ impl fmt::Display for RankError {
 impl std::error::Error for RankError {}
 
 /// Refuses any judgment that cannot be a comparison.
-pub(crate) fn validate(judgments: &[Judgment]) -> Result<(), RankError> {
+pub(crate) fn validate<'a>(
+    judgments: impl IntoIterator<Item = &'a Judgment>,
+) -> Result<(), RankError> {
     for judgment in judgments {
         if judgment.order.iter().any(Vec::is_empty) {
             return Err(RankError::EmptyTieGroup {
