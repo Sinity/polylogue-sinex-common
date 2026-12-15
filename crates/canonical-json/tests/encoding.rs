@@ -120,3 +120,46 @@ fn a_key_that_is_not_text_or_a_number_is_refused() {
     let map = BTreeMap::from([(vec![1u8], 1)]);
     assert!(canonical_bytes("t", &map).is_err());
 }
+
+#[test]
+fn an_f32_is_written_alike_as_a_value_and_a_key() {
+    struct Keyed(f32);
+    impl Serialize for Keyed {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry(&self.0, &self.0)?;
+            map.end()
+        }
+    }
+    let value = 0.1f32;
+    assert_eq!(canonical_json(&value).unwrap(), b"0.1");
+    assert_eq!(canonical_json(&Keyed(value)).unwrap(), br#"{"0.1":0.1}"#);
+    // With arbitrary_precision, as this test build has, the value form keeps
+    // the f32's spelling too.
+    assert_eq!(
+        canonical_json(&serde_json::to_value(value).unwrap()).unwrap(),
+        b"0.1"
+    );
+}
+
+#[test]
+fn duplicate_keys_are_refused() {
+    #[derive(Serialize)]
+    struct Flattened {
+        a: u8,
+        #[serde(flatten)]
+        extra: BTreeMap<String, u8>,
+    }
+    let clash = Flattened {
+        a: 1,
+        extra: BTreeMap::from([("a".to_owned(), 2)]),
+    };
+    assert!(canonical_json(&clash).is_err());
+    assert!(canonical_bytes("t", &clash).is_err());
+    let fine = Flattened {
+        a: 1,
+        extra: BTreeMap::from([("b".to_owned(), 2)]),
+    };
+    assert_eq!(canonical_json(&fine).unwrap(), br#"{"a":1,"b":2}"#);
+}

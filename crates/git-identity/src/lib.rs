@@ -144,11 +144,43 @@ pub fn observe_reusing(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         &[],
     ))?;
-    let head = required(run(HEAD, &[1]))?;
-    let shallow = shallow_state(&common_dir)?;
-    let root_commits = root_commits_of(dir, &head, &shallow, known, deadline)?;
-    let branch = run(&["symbolic-ref", "--quiet", "--short", "HEAD"], &[1])?
-        .filter(|branch| !branch.is_empty());
+    let position = || -> Result<(String, Option<String>), Unavailable> {
+        // The commit is resolved through the branch read, not `HEAD` again,
+        // so one sample cannot straddle a switch.
+        let reference =
+            run(&["symbolic-ref", "--quiet", "HEAD"], &[1])?.filter(|name| !name.is_empty());
+        let head = match &reference {
+            Some(reference) => required(run(
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{reference}^{{commit}}"),
+                ],
+                &[1],
+            ))?,
+            None => required(run(HEAD, &[1]))?,
+        };
+        let branch = reference.map(|name| {
+            name.strip_prefix("refs/heads/")
+                .map_or(name.clone(), str::to_owned)
+        });
+        Ok((head, branch))
+    };
+    // HEAD and its branch are read before and after the walk; a checkout
+    // that moved meanwhile is observed again, so the identity never pairs a
+    // commit with a branch it was not seen on.
+    let mut before = position()?;
+    let (head, branch, shallow, root_commits) = loop {
+        let shallow = shallow_state(&common_dir)?;
+        let roots = root_commits_of(dir, &before.0, &shallow, known, deadline)?;
+        let after = position()?;
+        if after == before {
+            let (head, branch) = after;
+            break (head, branch, shallow, roots);
+        }
+        before = after;
+    };
     // A remote Git refuses to show leaves the rest of the identity standing.
     let (remote, remote_unavailable) = match remote(dir, deadline) {
         Ok(remote) => (remote, None),

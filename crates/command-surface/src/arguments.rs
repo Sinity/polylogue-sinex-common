@@ -456,6 +456,25 @@ fn query_boolean(key: &str, text: &str) -> Result<Value, Failure> {
 
 /// `request`'s arguments as the flat pairs [`http_argument`] reads back, or
 /// `None` when one of them cannot be written so.
+/// The value with every object's members in key order, whether or not the
+/// build's serde_json keeps insertion order, so a printed form is canonical.
+fn sorted_keys(value: &Value) -> Value {
+    match value {
+        Value::Object(members) => {
+            let mut sorted: Vec<_> = members.iter().collect();
+            sorted.sort_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
+            Value::Object(
+                sorted
+                    .into_iter()
+                    .map(|(key, value)| (key.clone(), sorted_keys(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted_keys).collect()),
+        other => other.clone(),
+    }
+}
+
 fn flat_arguments(
     description: &OperationDescription,
     request: &RunnableRequest,
@@ -665,7 +684,10 @@ impl OperationDeclarations {
         let mut pairs = flat.unwrap_or_else(|| {
             vec![
                 ("operation".into(), request.operation.clone()),
-                ("arguments".into(), request.arguments.to_string()),
+                (
+                    "arguments".into(),
+                    sorted_keys(&request.arguments).to_string(),
+                ),
             ]
         });
         if let Some(cursor) = &request.cursor {

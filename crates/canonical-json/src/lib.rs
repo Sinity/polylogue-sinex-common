@@ -12,15 +12,18 @@
 //! - object members are sorted by key, compared as UTF-8 bytes, at every
 //!   depth, for maps and for structs alike;
 //! - numbers are written as the value holds them: a number parsed with
-//!   `arbitrary_precision` keeps its spelling (`1.50` stays `1.50`), and
+//!   `arbitrary_precision` keeps its spelling (`1.50` stays `1.50`), one
+//!   parsed without it was already rounded to an integer or `f64`, and
 //!   integers and floats from typed fields are written as serde_json writes
-//!   them;
+//!   them, an `f32` in its own shortest spelling as a value and as a key;
+//! - an object with two members of one key is refused;
 //! - no whitespace; strings are escaped as serde_json escapes them.
 //!
 //! The encoder serializes the value directly, buffering only the members of
 //! each object while it sorts them, so a typed value is never converted into a
 //! `serde_json::Value` first. Encoding a value and encoding
-//! `serde_json::to_value` of it give the same bytes.
+//! `serde_json::to_value` of it give the same bytes, except for an `f32`
+//! without `arbitrary_precision`, whose `Value` holds the widened `f64`.
 
 mod serializer;
 

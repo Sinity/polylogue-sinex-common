@@ -1,0 +1,25 @@
+[package]
+name = "canonical-json-plain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "canonical-json tested as Sinex builds it: serde_json without arbitrary_precision"
+autotests = false
+
+# No library: this package only holds tests. Its serde_json has no features,
+# like Sinex's. Built alone (`cargo xtask check` step `plain-canonical-json`)
+# the tests check that build; in a workspace-wide build Cargo unifies
+# canonical-json's dev features into it and the tests stand down.
+[dependencies]
+
+[dev-dependencies]
+canonical-json = { path = "../canonical-json" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[test]]
+name = "main"
+path = "tests/main.rs"

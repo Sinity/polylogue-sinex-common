@@ -77,13 +77,11 @@ fn explicit_run_ids_keep_project_ownership_and_allow_named_cross_checkout_runs()
     assert_eq!(
         resolve(&store, "demo", Path::new("/repo"), None)
             .unwrap()
-            .unwrap()
             .id,
         1
     );
     assert_eq!(
         resolve(&store, "demo", Path::new("/repo"), Some(3))
-            .unwrap()
             .unwrap()
             .checkout,
         "/another-checkout"
@@ -92,10 +90,13 @@ fn explicit_run_ids_keep_project_ownership_and_allow_named_cross_checkout_runs()
     assert_eq!(refused, "run is not in this project");
     assert!(!refused.contains("other"));
     assert!(!refused.contains("/private"));
-    assert!(
-        resolve(&store, "demo", Path::new("/repo"), Some(999))
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        resolve(&store, "demo", Path::new("/repo"), Some(999)).unwrap_err(),
+        "no such run"
+    );
+    assert_eq!(
+        resolve(&store, "demo", Path::new("/empty"), None).unwrap_err(),
+        "no recorded runs for /empty"
     );
 }
 
@@ -176,4 +177,46 @@ fn extra_locks_join_only_when_present_or_left_backed_up() {
     std::fs::create_dir(root.join(".cargo")).unwrap();
     std::fs::write(&fuzz.1, "").unwrap();
     assert_eq!(common_link::locks(root, &["fuzz/Cargo.lock"]), [own, fuzz]);
+}
+
+#[test]
+fn failures_exit_nonzero_and_answer_json_on_stdout_under_json() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = report("no such run".into(), true, &mut out, &mut err);
+    assert_eq!(code, ExitCode::FAILURE);
+    assert!(err.is_empty());
+    let answer: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(answer, json!({"error": {"message": "no such run"}}));
+
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        report("no such run".into(), false, &mut out, &mut err),
+        ExitCode::FAILURE
+    );
+    assert!(out.is_empty());
+    assert_eq!(String::from_utf8(err).unwrap(), "no such run\n");
+}
+
+#[test]
+fn status_without_runs_answers_json_and_diagnostic_levels_are_closed() {
+    let store = Store::open_at(Path::new(":memory:")).unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(&status(&store, "demo", Path::new("/repo"), true).unwrap()).unwrap();
+    assert_eq!(answer, json!({"run": null}));
+    assert_eq!(
+        status(&store, "demo", Path::new("/repo"), false).unwrap(),
+        "no recorded runs for /repo"
+    );
+    assert!(
+        Cli::try_parse_from(["xtask", "history", "diagnostics", "--level", "warnings"]).is_err()
+    );
+    let Command::History(History::Diagnostics { level, .. }) =
+        Cli::try_parse_from(["xtask", "history", "diagnostics", "--level", "error"])
+            .unwrap()
+            .command
+    else {
+        panic!()
+    };
+    assert_eq!(level, Level::Error);
 }

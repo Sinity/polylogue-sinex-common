@@ -63,7 +63,7 @@ fn pass_rates_stages_and_overlap_do_not_sum_parallel_test_time() {
     s.conn
         .execute_batch("INSERT INTO stages VALUES(1,0,'database',10,1),(1,1,'test',90,1);")
         .unwrap();
-    let report = s.explain("demo", 1).unwrap();
+    let report = s.explain("demo", 1, false).unwrap();
     assert_eq!(report["pass_rate_percent"], 50.0);
     let slowest: Vec<_> = report["tests_slowest_first"]
         .as_array()
@@ -84,7 +84,7 @@ fn pass_rates_stages_and_overlap_do_not_sum_parallel_test_time() {
     assert_eq!(report["overlaps"][0]["overlap_ms"], 50);
     assert!(report["queue_ms"].is_null());
     assert!(report["resources"].is_null());
-    assert!(s.explain("demo", 2).unwrap()["pass_rate_percent"].is_null());
+    assert!(s.explain("demo", 2, false).unwrap()["pass_rate_percent"].is_null());
 }
 #[test]
 fn daily_comparisons_keep_exact_scope_and_validate_dates() {
@@ -128,7 +128,7 @@ fn interrupted_runs_keep_unknown_duration_and_are_not_duration_baselines() {
             [],
         )
         .unwrap();
-    let report = s.explain("demo", 2).unwrap();
+    let report = s.explain("demo", 2, false).unwrap();
     assert_eq!(report["header"]["status"], "interrupted");
     assert!(report["header"]["duration_ms"].is_null());
     assert!(s.compare("demo", 1, 2).is_err());
@@ -144,7 +144,7 @@ fn reports_show_source_identity_and_refuse_changed_input() {
             [],
         )
         .unwrap();
-    let report = store.explain("demo", 1).unwrap();
+    let report = store.explain("demo", 1, false).unwrap();
     assert_eq!(report["header"]["head"], "revision");
     assert_eq!(report["header"]["checkout"], "/repo");
     assert_eq!(report["header"]["git_tree"], "tree");
@@ -219,4 +219,24 @@ fn daily_missing_measurements_are_not_zero_durations() {
         .unwrap();
     assert!(report["groups"].as_array().unwrap().is_empty());
     assert!(report["stage_groups"].as_array().unwrap().is_empty());
+}
+#[test]
+fn another_projects_overlapping_run_is_counted_and_shown_only_on_request() {
+    let s = store();
+    s.conn.execute("INSERT INTO runs(id,project,checkout,command,args,host,toolchain,pid,job_id,started_ms,duration_ms,status) VALUES(3,'other','/private','secret-command','[]','host','rust',0,'job-x',60,30,'passed')",[]).unwrap();
+    let own = s.explain("demo", 1, false).unwrap();
+    let projects: Vec<_> = own["overlaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(projects, ["demo"]);
+    assert_eq!(own["other_project_overlaps"], 1);
+    assert!(!own.to_string().contains("secret-command"));
+    let host = s.explain("demo", 1, true).unwrap();
+    assert_eq!(host["overlaps"][1]["project"], "other");
+    assert_eq!(host["overlaps"][1]["command"], "secret-command");
+    let compared = s.compare("demo", 1, 2).unwrap();
+    assert!(!compared.to_string().contains("secret-command"));
 }

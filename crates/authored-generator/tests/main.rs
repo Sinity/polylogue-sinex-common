@@ -1,7 +1,7 @@
 //! Tests of the shared history generator. Products run the same generator
 //! against their stored current revisions.
 use authored::{Header, History, Revision, Target, affected_roots};
-use authored_generator::history;
+use authored_generator::{history, history_across_roots};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,7 +68,7 @@ fn rebuilt(records: &[Header]) -> History {
 proptest! {
     #[test]
     fn current_revisions_pure_function(
-        mut generated in history(40),
+        mut generated in history_across_roots(40),
         order in proptest::collection::vec(any::<u32>(), 40),
         clock in proptest::collection::vec(proptest::option::of(any::<i64>()), 40),
     ) {
@@ -91,7 +91,7 @@ proptest! {
     }
 
     #[test]
-    fn affected_roots_suffice(generated in history(40)) {
+    fn affected_roots_suffice(generated in history_across_roots(40)) {
         // Adding a record changes the state of no root outside its affected
         // roots, so a stored index recomputed for those roots equals a full
         // recomputation after every write.
@@ -112,5 +112,48 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+/// Records of two roots resolved by one revision into the first root by
+/// root (as one uniqueness slot's conflicting values are) must be generated,
+/// so withdrawing the resolver brings back a head in another root.
+#[test]
+fn generated_histories_include_cross_root_resolutions() {
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let strategy = history_across_roots(40);
+    let mut spanning = 0;
+    let mut withdrawn_resolvers = 0;
+    for _ in 0..64 {
+        let generated =
+            proptest::strategy::ValueTree::current(&strategy.new_tree(&mut runner).unwrap());
+        for record in generated.records() {
+            let roots: BTreeSet<&str> = record.revises.iter().map(|r| r.root.as_str()).collect();
+            if roots.len() > 1 {
+                spanning += 1;
+                assert_eq!(roots.iter().next(), Some(&record.root.as_str()));
+                let resolver = record.revision();
+                if generated.records().iter().any(|other| {
+                    other
+                        .withdraws
+                        .contains(&Target::Revision(resolver.clone()))
+                }) {
+                    withdrawn_resolvers += 1;
+                }
+            }
+        }
+    }
+    assert!(spanning > 0, "no cross-root resolution generated");
+    assert!(withdrawn_resolvers > 0, "no cross-root resolver withdrawn");
+    // The plain strategy keeps every revision within its record.
+    for _ in 0..64 {
+        let generated =
+            proptest::strategy::ValueTree::current(&history(40).new_tree(&mut runner).unwrap());
+        assert!(
+            generated
+                .records()
+                .iter()
+                .all(|record| record.revises.iter().all(|base| base.root == record.root))
+        );
     }
 }

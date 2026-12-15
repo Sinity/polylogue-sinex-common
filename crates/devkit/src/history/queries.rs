@@ -1,6 +1,6 @@
 //! Queries across recorded runs of one project, limited to the checkouts the
 //! caller names.
-use super::{Store, outcomes};
+use super::{Level, Store, outcomes};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +27,10 @@ struct ScopeRun {
 
 fn paths(checkouts: &[String]) -> String {
     serde_json::to_string(checkouts).expect("strings serialize")
+}
+
+fn paths_of(values: &[&str]) -> String {
+    serde_json::to_string(values).expect("strings serialize")
 }
 
 impl Store {
@@ -307,7 +311,7 @@ impl Store {
         &self,
         project: &str,
         checkouts: &[String],
-        level: &str,
+        level: Level,
     ) -> rusqlite::Result<Value> {
         let mut statement = self.conn.prepare(
             "SELECT d.text_hash, texts.text,
@@ -318,20 +322,23 @@ impl Store {
              FROM diagnostics d JOIN runs r ON r.id = d.run
              JOIN diagnostic_texts texts ON texts.hash = d.text_hash
              WHERE r.project = ?1 AND r.checkout IN (SELECT value FROM json_each(?2))
-               AND (d.level = 'error' OR (?3 = 'warning' AND d.level = 'warning'))
+               AND d.level IN (SELECT value FROM json_each(?3))
              GROUP BY d.text_hash
              ORDER BY d.text_hash",
         )?;
         let groups = statement
-            .query_map(params![project, paths(checkouts), level], |row| {
-                let occurrences: String = row.get(2)?;
-                Ok(json!({"text_hash": row.get::<_, String>(0)?,
+            .query_map(
+                params![project, paths(checkouts), paths_of(level.levels())],
+                |row| {
+                    let occurrences: String = row.get(2)?;
+                    Ok(json!({"text_hash": row.get::<_, String>(0)?,
                     "text": row.get::<_, String>(1)?,
                     "occurrences": decode_json(&occurrences)?}))
-            })?
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"project": project, "checkouts": checkouts, "level": level,
+            json!({"project": project, "checkouts": checkouts, "level": level.as_str(),
             "diagnostics": groups}),
         )
     }
