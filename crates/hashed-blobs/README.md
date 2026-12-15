@@ -142,7 +142,11 @@ chunked stream is a list of ordinary blobs.
   takes no lock. A stream checks every stored extent's index when it opens,
   then holds at most one segment descriptor, reopening an extent's segment
   as the read reaches it, so a stream over any number of chunks stays within
-  the process's descriptor limit. A segment file replaced since the stream
+  the process's descriptor limit.
+  `open_range_parts_checked_with_limits`, which `read_range` uses, defers
+  each stored extent's index check to the first read that reaches it, so a
+  range of a large chunked blob reads only the extents it touches; a damaged
+  extent outside the range is then not reported. A segment file replaced since the stream
   opened (another inode at the path) fails the read. Prepared parts keep one
   duplicated descriptor each.
 

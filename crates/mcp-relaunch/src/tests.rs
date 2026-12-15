@@ -172,3 +172,82 @@ fn no_reply_is_admitted_between_the_last_write_and_the_relaunch() {
         "an abandoned relaunch admits the waiting reply"
     );
 }
+
+/// A refusal is recognized whether the daemon's mismatch reaches the client
+/// as a tool result or as a JSON-RPC error (completion, resource reads),
+/// and the written reply carries no trace of the mark.
+#[test]
+fn a_refusal_is_recognized_in_both_reply_forms_and_never_written() {
+    use rmcp::model::{
+        CallToolResult, ContentBlock, ErrorCode, ErrorData, JsonRpcError, JsonRpcMessage,
+        JsonRpcResponse, JsonRpcVersion2_0, NumberOrString, ServerResult,
+    };
+    let id = NumberOrString::Number(7);
+    let mut text = CallToolResult::error(vec![ContentBlock::text("daemon speaks protocol 9")]);
+    mark_refused(&mut text);
+    let mut tool: rmcp::service::TxJsonRpcMessage<rmcp::RoleServer> =
+        JsonRpcMessage::Response(JsonRpcResponse {
+            jsonrpc: JsonRpcVersion2_0,
+            id: id.clone(),
+            result: ServerResult::CallToolResult(text),
+        });
+    assert!(
+        take_refusal(&mut tool),
+        "a marked text tool result is a refusal"
+    );
+    let written = serde_json::to_string(&tool).unwrap();
+    assert!(!written.contains("mcp-relaunch"), "{written}");
+    assert!(written.contains("daemon speaks protocol 9"), "{written}");
+
+    let mut error = ErrorData::new(
+        ErrorCode::INTERNAL_ERROR,
+        "daemon speaks protocol 9",
+        Some(serde_json::json!({"daemon_protocol": 9})),
+    );
+    mark_refused_error(&mut error);
+    let mut completion: rmcp::service::TxJsonRpcMessage<rmcp::RoleServer> =
+        JsonRpcMessage::Error(JsonRpcError {
+            jsonrpc: JsonRpcVersion2_0,
+            id: Some(id.clone()),
+            error,
+        });
+    assert!(
+        take_refusal(&mut completion),
+        "a marked error reply is a refusal"
+    );
+    let written = serde_json::to_value(&completion).unwrap();
+    assert_eq!(
+        written["error"]["data"],
+        serde_json::json!({"daemon_protocol": 9})
+    );
+
+    let mut bare = ErrorData::new(ErrorCode::INTERNAL_ERROR, "refused", None);
+    mark_refused_error(&mut bare);
+    let mut bare: rmcp::service::TxJsonRpcMessage<rmcp::RoleServer> =
+        JsonRpcMessage::Error(JsonRpcError {
+            jsonrpc: JsonRpcVersion2_0,
+            id: Some(id.clone()),
+            error: bare,
+        });
+    assert!(take_refusal(&mut bare));
+    assert!(
+        serde_json::to_value(&bare).unwrap()["error"]
+            .get("data")
+            .is_none()
+    );
+
+    let mut plain: rmcp::service::TxJsonRpcMessage<rmcp::RoleServer> =
+        JsonRpcMessage::Error(JsonRpcError {
+            jsonrpc: JsonRpcVersion2_0,
+            id: Some(id),
+            error: ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                "other",
+                Some(serde_json::json!({"x": 1})),
+            ),
+        });
+    assert!(
+        !take_refusal(&mut plain),
+        "an unmarked error is not a refusal"
+    );
+}
