@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 669d9a142a543e82a1cbb8a77711816b942112b36ca37e588af79d9d6f17411c # shrinks to (polylogue, a, b) = (true, "origin:demo", "exists tool_calls(outcome:error) exists tool_calls(outcome:error)")

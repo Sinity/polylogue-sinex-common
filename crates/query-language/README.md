@@ -125,7 +125,8 @@ own compilers. A set inside a set adds its values: `(a|(b|c))` is `(a|b|c)`.
 
 - **Values:** a word, a `"quoted"` string with backslash escapes, a set
   `(a|b|c)`, `*` (names the field without restricting it and drops its
-  default), `unknown`, `known`, a `$` parameter.
+  default), `unknown`, `known`, a `$` parameter. A parameter name starts
+  with a letter or `_`; `$2.90` is money.
 - **Comparisons:** `> >= < <= = !=`; durations in `ms s m h d w`; money as
   `2.90` or `2.90usd`. The compact `field:>=N` is refused with
   `field >= N` as the suggestion.
@@ -388,8 +389,14 @@ product supplies its lists.
   namespace, surface references and saved names resolved to stored forms,
   scalars canonicalised by field type, commutative operands sorted, spans
   and spelling dropped, and relative times kept as written (`since:7d`, not
-  the instant). Numeric-looking text stays text. OR retains its default-binding
-  boundary even after identical operands reduce to one.
+  the instant). Numeric-looking text stays text: a quoted expression literal
+  spelled like a number, duration or amount keeps a text marker, so
+  `fields "1000000000ns" as x` differs from `fields 1s as x` while `1s` and
+  `1000ms` stay one literal. A compared value takes its kind from the other
+  side, so its quotes never matter. OR retains its default-binding
+  boundary even after identical operands reduce to one. A repeated
+  top-level `exists` or `seq` conjunct stays repeated, because the number
+  of top-level patterns decides whether `matches` may follow.
 The normal form has an explicit semantic encoding, independent of Rust AST
 serialization: each construct has one tag and one shape. Source spans,
 known-output markers and display spellings are absent; parameter declarations

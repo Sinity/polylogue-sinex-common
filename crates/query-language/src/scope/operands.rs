@@ -48,7 +48,9 @@ impl OperandRoot {
             result,
         }
     }
-    fn lookup(&self, path: &NodePath) -> Option<TypedOperand<'_>> {
+    /// `None` when the path is not a node of this root; `Some(None)` when it
+    /// is a node whose type stays unknown.
+    fn lookup(&self, path: &NodePath) -> Option<Option<TypedOperand<'_>>> {
         let mut tail = path.0.strip_prefix(self.path.0.as_slice())?;
         let mut index = 0;
         while !tail.is_empty() {
@@ -73,7 +75,12 @@ impl OperandRoot {
                 index = node.end;
             }
         }
-        Some(self.view(path, self.nodes[index].result.as_ref()?))
+        Some(
+            self.nodes[index]
+                .result
+                .as_ref()
+                .map(|result| self.view(path, result)),
+        )
     }
     fn operands(&self) -> impl Iterator<Item = TypedOperand<'_>> {
         let mut path = self.path.clone();
@@ -105,8 +112,27 @@ impl Typing {
         self.roots.iter().flat_map(OperandRoot::operands)
     }
 
-    /// Find one address without expanding unrelated expressions.
-    pub fn operand(&self, path: &NodePath) -> Option<TypedOperand<'_>> {
-        self.roots.iter().find_map(|root| root.lookup(path))
+    /// Find one address without expanding unrelated expressions. The result
+    /// is `Ok(None)` for a written operand whose type stays unknown, and
+    /// [`MissingOperand`] when the path addresses no written operand, which
+    /// is a caller's mistake about the tree it bound.
+    pub fn operand(&self, path: &NodePath) -> Result<Option<TypedOperand<'_>>, MissingOperand> {
+        (0..=path.0.len())
+            .rev()
+            .filter_map(|length| self.root_index.get(&path.0[..length]))
+            .find_map(|&index| self.roots[index].lookup(path))
+            .ok_or_else(|| MissingOperand { path: path.clone() })
     }
 }
+
+/// A path that names no operand of the bound tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingOperand {
+    pub path: NodePath,
+}
+impl std::fmt::Display for MissingOperand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no written operand at {:?}", self.path.0)
+    }
+}
+impl std::error::Error for MissingOperand {}
