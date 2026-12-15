@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 pub type Instant = i64;
 pub const HOUR: i64 = 3_600_000;
+/// How long the desktop Snooze act holds a shown notice.
+pub const SNOOZE: i64 = HOUR;
 
 /// Milliseconds on the wire, or a duration such as `20m` on input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

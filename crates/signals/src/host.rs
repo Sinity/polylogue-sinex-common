@@ -303,7 +303,7 @@ struct OpenNotice {
 /// deliveries, outcomes and summaries each advance returns.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HostPolicy {
-    pub settings: HostSettings,
+    settings: HostSettings,
     pub budget: InterruptBudget,
     now: Instant,
     attention: AttentionFacts,
@@ -321,6 +321,12 @@ pub struct HostPolicy {
     budget_passive: Vec<Instant>,
     /// The latest delivery for each producer key.
     keys: BTreeMap<String, String>,
+    /// Dispatched notices that interrupted and whose notification may still
+    /// be on screen, so a desktop act (snooze) can hold them again. Removed
+    /// when the notification closes, the condition clears or it is
+    /// acknowledged.
+    #[serde(default)]
+    shown: BTreeMap<String, Fired>,
     news: Vec<OutcomeRecord>,
     rearmed_late: Vec<RuleVersion>,
 }
@@ -339,6 +345,17 @@ impl HostPolicy {
     }
     pub fn now(&self) -> Instant {
         self.now
+    }
+    pub fn settings(&self) -> &HostSettings {
+        &self.settings
+    }
+    /// Change the deliverer's settings at the current instant. Notices held
+    /// for quiet hours or deep work are decided again at the next advance.
+    pub fn set_settings(&mut self, settings: HostSettings) {
+        if settings != self.settings {
+            self.settings = settings;
+            self.redecide_attention_holds(self.now);
+        }
     }
     /// Notices waiting: the inbox's Held section.
     pub fn held(&self) -> impl Iterator<Item = &Held> {
@@ -361,7 +378,15 @@ impl HostPolicy {
         self.inputs.insert(index, (at, input));
         Ok(())
     }
+    /// The earliest instant at which an advance has work: a held notice
+    /// falling due or a queued attention fact. Work already overdue (a
+    /// notice submitted for an earlier instant, a hold released by an
+    /// attention change) is due now, so this is never before `now()`; a
+    /// caller advances whenever it is not after its own clock.
     pub fn next_due(&self) -> Option<Instant> {
+        self.earliest().map(|due| due.max(self.now))
+    }
+    fn earliest(&self) -> Option<Instant> {
         self.pending
             .values()
             .filter_map(|held| held.due)
@@ -463,6 +488,7 @@ impl HostPolicy {
     /// one gains a `cleared` outcome; consequences folded under it are dispatched
     /// again at once.
     fn clear(&mut self, delivery: &str, at: Instant) {
+        self.shown.remove(delivery);
         let open = self.open.remove(delivery);
         if let Some(held) = self.pending.remove(delivery) {
             if held.release == Release::First {
@@ -487,6 +513,7 @@ impl HostPolicy {
     /// under it are dispatched again at once. Budget and rate-limit charges of an
     /// earlier dispatch stand.
     fn retract(&mut self, delivery: &str, at: Instant) {
+        self.shown.remove(delivery);
         self.pending.remove(delivery);
         self.open.remove(delivery);
         self.consumed.remove(delivery);
@@ -535,18 +562,36 @@ impl HostPolicy {
         let count = self.inputs.partition_point(|(queued, _)| *queued <= at);
         for (when, input) in self.inputs.drain(..count).collect::<Vec<_>>() {
             match input {
-                AttentionInput::Presence { presence } => self.attention.presence = presence,
                 AttentionInput::Focus { references } => self.attention.focus = references,
-                AttentionInput::DeepWork { active } => self.attention.deep_work = active,
-                AttentionInput::QuietUntil { until } => self.attention.quiet_until = until,
+                AttentionInput::Presence { presence } => {
+                    self.attention.presence = presence;
+                    self.redecide_attention_holds(when);
+                }
+                AttentionInput::DeepWork { active } => {
+                    self.attention.deep_work = active;
+                    self.redecide_attention_holds(when);
+                }
+                AttentionInput::QuietUntil { until } => {
+                    self.attention.quiet_until = until;
+                    self.redecide_attention_holds(when);
+                }
                 AttentionInput::Breakpoint => {
                     self.attention.breakpoint_at = Some(when);
-                    for held in self.pending.values_mut() {
-                        if held.holds.last().map(|hold| hold.reason) == Some(HoldReason::DeepWork) {
-                            held.due = Some(when);
-                        }
-                    }
+                    self.redecide_attention_holds(when);
                 }
+            }
+        }
+    }
+    /// The attention a notice was held under changed: decide it again at
+    /// `at`. One still inside quiet hours or still deferred is held again
+    /// with its original deferral start; one whose reason ended is released.
+    fn redecide_attention_holds(&mut self, at: Instant) {
+        for held in self.pending.values_mut() {
+            if matches!(
+                held.holds.last().map(|hold| hold.reason),
+                Some(HoldReason::Quiet | HoldReason::DeepWork)
+            ) {
+                held.due = Some(held.due.map_or(at, |due| due.min(at)));
             }
         }
     }
@@ -604,16 +649,51 @@ impl HostPolicy {
         self.apply_inputs(at);
         self.now = self.now.max(at);
     }
-    /// Route every due notice at `at`. Holds and rechecks happen here, and the
-    /// budget is charged at dispatch, never at match.
+    /// Route every notice falling due through `at`. Each queued attention
+    /// fact and each hold's end before `at` is its own dispatch instant, so a
+    /// breakpoint or the end of quiet hours inside the interval releases
+    /// notices when it happened, and any partition of the interval gives the
+    /// same output. Holds and rechecks happen here, and the budget is charged
+    /// at dispatch, never at match.
     pub fn advance(&mut self, at: Instant, calendar: &impl Calendar) -> AdvanceOutput {
-        self.apply_inputs(at);
-        self.now = self.now.max(at);
         let mut output = AdvanceOutput {
             outcomes: std::mem::take(&mut self.news),
             rearmed_late: std::mem::take(&mut self.rearmed_late),
             ..AdvanceOutput::default()
         };
+        // A notice submitted after the clock passed its instant (a forwarded
+        // firing, a hold released while time passed without dispatch) was
+        // never dispatchable earlier: it goes at this advance's instant.
+        if at > self.now {
+            let entry = self.now;
+            for held in self.pending.values_mut() {
+                if held.due.is_some_and(|due| due <= entry) {
+                    held.due = Some(at);
+                }
+            }
+        }
+        let mut done: Option<Instant> = None;
+        loop {
+            let step = self
+                .pending
+                .values()
+                .filter_map(|held| held.due)
+                .chain(self.inputs.first().map(|(queued, _)| *queued))
+                .map(|due| due.max(self.now))
+                .filter(|due| done.is_none_or(|done| *due > done))
+                .min()
+                .map_or(at, |due| due.min(at));
+            self.apply_inputs(step);
+            self.now = self.now.max(step);
+            output.extend(self.dispatch(step, calendar));
+            if step >= at {
+                return output;
+            }
+            done = Some(step);
+        }
+    }
+    fn dispatch(&mut self, at: Instant, calendar: &impl Calendar) -> AdvanceOutput {
+        let mut output = AdvanceOutput::default();
         let mut due: Vec<Held> = self
             .pending
             .values()
@@ -766,6 +846,9 @@ impl HostPolicy {
             if let Some(open) = self.open.get_mut(&id) {
                 open.dispatched = true;
             }
+            if decision.interrupts() {
+                self.shown.insert(id.clone(), held.fired.clone());
+            }
             match held.release {
                 Release::First => output.deliveries.push(Delivery {
                     fired: held.fired,
@@ -811,6 +894,7 @@ impl HostPolicy {
     /// held notice hands it off as passive.
     pub fn acknowledge(&mut self, delivery: &str, at: Instant) -> AdvanceOutput {
         let mut output = AdvanceOutput::default();
+        self.shown.remove(delivery);
         if let Some(held) = self.pending.remove(delivery) {
             if held.holds.last().map(|hold| hold.reason) == Some(HoldReason::Away) {
                 self.away_state(delivery, AwayState::Acknowledged, true);
@@ -838,13 +922,16 @@ impl HostPolicy {
         });
         output
     }
-    /// Hold a dispatched delivery again. At `until` a current-state notice is
+    /// Hold a shown delivery again. At `until` a current-state notice is
     /// shown again only if its condition still holds; a historical one as is.
-    pub fn snooze(&mut self, delivery: &Delivery, until: Instant, at: Instant) -> OutcomeRecord {
+    /// A delivery that is not on screen (never interrupted, closed, cleared
+    /// or acknowledged) has nothing to snooze.
+    pub fn snooze(&mut self, delivery: &str, until: Instant, at: Instant) -> Option<OutcomeRecord> {
+        let fired = self.shown.remove(delivery)?;
         self.pending.insert(
-            delivery.fired.id.clone(),
+            delivery.to_string(),
             Held {
-                fired: delivery.fired.clone(),
+                fired,
                 due: Some(until),
                 holds: vec![HoldRecord {
                     at,
@@ -855,10 +942,45 @@ impl HostPolicy {
                 release: Release::Snoozed,
             },
         );
-        OutcomeRecord {
-            delivery: delivery.fired.id.clone(),
+        Some(OutcomeRecord {
+            delivery: delivery.to_string(),
             at,
             outcome: Outcome::Snoozed { until },
+        })
+    }
+    /// Apply what the desktop deliverer reported for one delivery: the
+    /// operator's acts (snooze for [`SNOOZE`], acknowledge) go through this
+    /// policy as acts with `via: desktop`, and every outcome the receipt
+    /// appends is returned with them. A closed notification can no longer be
+    /// snoozed.
+    pub fn apply_receipt(
+        &mut self,
+        receipt: &crate::notifications::NotificationReceipt,
+        at: Instant,
+    ) -> AdvanceOutput {
+        use crate::notifications::DesktopEvent;
+        let id = receipt.delivery_id.as_str();
+        match &receipt.event {
+            Some(DesktopEvent::Snooze) => AdvanceOutput {
+                outcomes: self
+                    .snooze(id, at.saturating_add(SNOOZE), at)
+                    .into_iter()
+                    .collect(),
+                ..AdvanceOutput::default()
+            },
+            Some(DesktopEvent::Acknowledged) => self.acknowledge(id, at),
+            event => {
+                if matches!(
+                    event,
+                    Some(DesktopEvent::Dismissed | DesktopEvent::Expired | DesktopEvent::Closed)
+                ) {
+                    self.shown.remove(id);
+                }
+                AdvanceOutput {
+                    outcomes: receipt.outcomes(at),
+                    ..AdvanceOutput::default()
+                }
+            }
         }
     }
     /// Take in a producer's notice. It is dispatched like any delivery at the next

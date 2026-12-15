@@ -31,7 +31,11 @@ and any rule-supplied ones when the server offers actions. Server signals
 come back as receipts with an event: `ActionInvoked` as open (with the
 `ActivationToken` the server sent just before it), snooze, acknowledge or a
 rule action; `NotificationClosed` as expired, dismissed or closed. All are
-the operator's acts, `via: desktop`. A later showing of the same delivery (a
+the operator's acts, `via: desktop`; the product passes them to its host
+policy (`HostPolicy::apply_receipt`). On open the deliverer also runs the
+configured open command (`NotificationConfig::open_command`) with the
+reference as its last argument and the token in `XDG_ACTIVATION_TOKEN`,
+bounded by the deadline. The Snooze label names `signals::SNOOZE`. A later showing of the same delivery (a
 snooze ending) is a new attempt under the same identity.
 
 The tests run a private `dbus-daemon` with a fake notification server that
