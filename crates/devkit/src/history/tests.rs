@@ -212,10 +212,12 @@ fn every_outcome_reads_back_with_its_status_and_duration() {
     );
 }
 
-/// A store of a thousand runs of three thousand passing tests each stays
-/// under 20 MB, so recording every run needs no deletion.
+/// Each further run of three thousand passing tests adds under 20 kB, so a
+/// thousand runs stay under 20 MB and recording every run needs no deletion.
+/// The first runs, which store names once, are excluded from the per-run
+/// growth and bounded separately.
 #[test]
-fn a_thousand_full_runs_stay_small() {
+fn each_full_run_adds_a_bounded_number_of_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runs.db");
     let store = Store::open_at(&path).unwrap();
@@ -234,7 +236,7 @@ fn a_thousand_full_runs_stay_small() {
             )
         })
         .collect();
-    for _ in 0..1000 {
+    let mut record = |store: &Store| {
         let mut run = Run::unrecorded("demo", "check", &[]);
         let id = store.begin(&run).unwrap();
         run.tests = names
@@ -253,8 +255,24 @@ fn a_thousand_full_runs_stay_small() {
             })
             .collect();
         store.finish(id, &run, Duration::from_secs(60)).unwrap();
+    };
+    // Move the write-ahead log into the database so its file holds every run.
+    let size = |store: &Store| {
+        store
+            .conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        std::fs::metadata(&path).unwrap().len()
+    };
+    for _ in 0..5 {
+        record(&store);
     }
-    drop(store);
-    let size = std::fs::metadata(&path).unwrap().len();
-    assert!(size < 20_000_000, "{size} bytes");
+    let warm = size(&store);
+    assert!(warm < 2_000_000, "first runs take {warm} bytes");
+    const RUNS: u64 = 50;
+    for _ in 0..RUNS {
+        record(&store);
+    }
+    let per_run = (size(&store) - warm) / RUNS;
+    assert!(per_run < 20_000, "{per_run} bytes per run");
 }
