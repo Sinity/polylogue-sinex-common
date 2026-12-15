@@ -262,7 +262,18 @@ delivery's state.
 
 Acts go through the host policy: `acknowledge` (a held notice is dispatched
 passive), `snooze(delivery, until)` (at `until` a current-state notice is
-shown again only if its condition still holds; a historical one as is).
+shown again only if its condition still holds; a historical one as is). Only a
+notice that interrupted and whose notification has not closed, cleared or been
+acknowledged can be snoozed. `HostPolicy::apply_receipt` applies what the
+desktop deliverer reports: Snooze holds the notice for `SNOOZE` (one hour, the
+button's label), Acknowledge acknowledges it, and every other event appends its
+outcomes.
+
+- **Releasing holds.** A notice held for quiet hours or deep work is decided
+  again whenever the attention it was held under changes: quiet ending early
+  (`quiet off`), deep work ending, presence changing, a breakpoint, or new
+  settings (`HostPolicy::set_settings`). One whose reason ended is dispatched
+  at that instant.
 
 ## Watches, wait and backtest
 
@@ -297,9 +308,10 @@ Desktop notifications are part of the design and are built as one coherent chann
 - **Actions,** when the server reports the `actions` capability: `default`
   (Open), `snooze`, `acknowledge`, and rule-supplied actions (Live sessions:
   Approve, Deny). The `ActivationToken` the server sends before
-  `ActionInvoked` comes with the Open event, so the product passes it to the
-  browser launch and focus moves under Wayland's activation rules. Without the
-  capability the body names the command to run.
+  `ActionInvoked` comes with the Open event; the deliverer runs the
+  deployment's open command with the reference as its last argument and the
+  token in `XDG_ACTIVATION_TOKEN`, so focus moves under Wayland's activation
+  rules. Without the capability the body names the command to run.
 - **Own notifications:** Sinex's D-Bus source marks a captured notification
   carrying an `x-<product>-delivery` hint as a signal origin
   (`signal_origin`), so no rule reads the products' own notifications.
@@ -387,13 +399,19 @@ Products persist the `Evaluator` checkpoint with the reports it produced, and
 the deliverer's `HostPolicy` atomically with the deliveries, outcomes and
 summaries each advance returns. Both expose their complete serialized state
 through `JsonSchema`. Runtime wakeups combine the evaluator's and host
-policy's `next_due`; neither is a polling interval.
+policy's `next_due`; neither is a polling interval. The host policy's
+`next_due` is never before its clock: work that became due while no advance
+ran (a forwarded firing for an earlier instant, a hold released while time
+only passed) is due now, and an advance dispatches it at the advance's
+instant. One `HostPolicy::advance(at)` visits every queued attention fact and
+hold end before `at` at its own instant.
 
 Products execute `value` and `action` deliveries through the configured target
 and command, outside their writer, with an unknown `DeliveryReceipt` committed
 before the effect. Interrupting notices and summaries go to
 [`signal_delivery::run`](../signal-delivery/README.md) through a channel,
-never through a writer lock; desktop acts come back as receipts, which
-`NotificationReceipt::outcomes` turns into outcomes, and the product applies
-snooze, acknowledge and rule actions through its operation table as the
-operator's acts with `via: desktop`.
+never through a writer lock; desktop acts come back as receipts, which the
+product passes to its host policy (`HostPolicy::apply_receipt`) and records
+the outcomes returned. A chosen rule-supplied action has no outcome of its
+own: the receipt is its record, and the product carries it out through its operation table as the operator's act with
+`via: desktop`. Neither product declares a rule-supplied action yet.

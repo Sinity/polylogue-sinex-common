@@ -357,7 +357,7 @@ fn sig_snooze_rechecks_and_sig_outcomes_append_only() {
         let shown = e.advance(at(10, 5), &Utc, &mut host).unwrap().deliveries;
         let delivery = shown[0].clone();
         assert_eq!(delivery.decision, SHOW);
-        let mut outcomes = vec![host.snooze(&delivery, at(11, 0), at(10, 10))];
+        let mut outcomes = vec![host.snooze(delivery.id(), at(11, 0), at(10, 10)).unwrap()];
         let later = e.advance(at(12, 0), &Utc, &mut host).unwrap();
         // A delivery is never dispatched twice; later news is an outcome.
         assert!(later.deliveries.is_empty());
@@ -526,6 +526,8 @@ fn sig_forwarded_progress_at_firing_releases_at_later_dispatch() {
     for delta in [1, MINUTE, 10 * MINUTE] {
         let fired = forwarded_current(fired_at);
         let mut host = HostPolicy::default();
+        // The host's clock has reached T when the report arrives.
+        assert!(host.advance(fired_at, &Utc).is_empty());
         host.absorb([Report::Progress {
             product: "polylogue".into(),
             at: fired_at,
@@ -667,4 +669,174 @@ fn stored_open_notice_keeps_its_dispatched_field_name() {
     assert_eq!(open.get("dispatched"), None);
     let read: HostPolicy = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), stored);
+}
+
+fn producer_notice(key: &str) -> ProducerNotice {
+    ProducerNotice {
+        producer: "pueue".into(),
+        id: format!("fact-{key}"),
+        key: key.into(),
+        title: format!("job {key} finished"),
+        body: String::new(),
+        reference: None,
+        interrupt: true,
+        clears: None,
+    }
+}
+fn shown_at(output: &AdvanceOutput) -> Vec<(String, i64)> {
+    output
+        .deliveries
+        .iter()
+        .filter(|delivery| delivery.decision == SHOW)
+        .map(|delivery| (delivery.fired.trigger.occurrence.id.clone(), delivery.at))
+        .collect()
+}
+
+#[test]
+fn an_overdue_forwarded_firing_is_due_now_and_does_not_hide_later_work() {
+    let fired_at = at(10, 5);
+    let fired = forwarded_current(fired_at);
+    let mut host = HostPolicy::default();
+    host.observe(at(10, 40), AttentionInput::Breakpoint)
+        .unwrap();
+    assert!(host.advance(at(10, 20), &Utc).is_empty());
+    host.absorb([Report::Progress {
+        product: "polylogue".into(),
+        at: fired_at,
+        incomplete: Default::default(),
+    }]);
+    // Forwarded after the host's clock passed the instant it fired.
+    assert!(host.submit_fired(fired.clone()));
+    assert_eq!(host.next_due(), Some(at(10, 20)));
+    let shown = host.advance(at(10, 20), &Utc);
+    assert_eq!(shown.deliveries.len(), 1);
+    assert_eq!(shown.deliveries[0].id(), fired.id);
+    assert_eq!(shown.deliveries[0].at, at(10, 20));
+    // The queued breakpoint is the next wakeup.
+    assert_eq!(host.next_due(), Some(at(10, 40)));
+}
+
+#[test]
+fn one_advance_applies_a_breakpoint_queued_inside_it() {
+    let deep_work = |host: &mut HostPolicy| {
+        host.observe(at(9, 0), AttentionInput::DeepWork { active: true })
+            .unwrap();
+        host.observe(at(9, 10), AttentionInput::Breakpoint).unwrap();
+    };
+    let mut whole = HostPolicy::default();
+    deep_work(&mut whole);
+    whole.submit(producer_notice("a"), at(9, 5));
+    let once = whole.advance(at(9, 50), &Utc);
+    assert_eq!(shown_at(&once), [("a".to_string(), at(9, 10))]);
+    assert!(once.deliveries[0].why().starts_with("held 5m (deep work)"));
+
+    let mut parts = HostPolicy::default();
+    deep_work(&mut parts);
+    parts.submit(producer_notice("a"), at(9, 5));
+    let mut stepped = AdvanceOutput::default();
+    for instant in [at(9, 5), at(9, 7), at(9, 50)] {
+        stepped.extend(parts.advance(instant, &Utc));
+    }
+    assert_eq!(stepped, once);
+}
+
+#[test]
+fn ending_quiet_or_deep_work_releases_held_notices_when_it_ends() {
+    let mut host = HostPolicy::default();
+    host.observe(
+        at(9, 0),
+        AttentionInput::QuietUntil {
+            until: Some(at(12, 0)),
+        },
+    )
+    .unwrap();
+    host.observe(at(9, 30), AttentionInput::QuietUntil { until: None })
+        .unwrap();
+    host.submit(producer_notice("quiet"), at(9, 5));
+    let quiet = host.advance(at(9, 20), &Utc);
+    assert!(quiet.deliveries.is_empty());
+    assert_eq!(
+        host.held().next().unwrap().holds[0].reason,
+        HoldReason::Quiet
+    );
+    assert_eq!(host.next_due(), Some(at(9, 30)));
+    let released = host.advance(at(11, 0), &Utc);
+    assert_eq!(shown_at(&released), [("quiet".to_string(), at(9, 30))]);
+    assert!(released.deliveries[0].why().starts_with("held 25m (quiet)"));
+
+    host.observe(at(13, 0), AttentionInput::DeepWork { active: true })
+        .unwrap();
+    host.observe(at(13, 12), AttentionInput::DeepWork { active: false })
+        .unwrap();
+    host.submit(producer_notice("deep"), at(13, 5));
+    let ended = host.advance(at(14, 0), &Utc);
+    assert_eq!(shown_at(&ended), [("deep".to_string(), at(13, 12))]);
+}
+
+#[test]
+fn changing_settings_decides_held_notices_again() {
+    let mut host = quiet_host();
+    host.submit(producer_notice("late"), at(23, 0));
+    assert!(host.advance(at(23, 10), &Utc).deliveries.is_empty());
+    assert_eq!(host.next_due(), Some(at(24 + 8, 0)));
+    let mut settings = host.settings().clone();
+    settings.quiet_hours = None;
+    host.set_settings(settings);
+    assert_eq!(host.next_due(), Some(at(23, 10)));
+    let released = host.advance(at(23, 10), &Utc);
+    assert_eq!(shown_at(&released), [("late".to_string(), at(23, 10))]);
+}
+
+#[test]
+fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends() {
+    use signals::notifications::{DesktopEvent, NotificationReceipt, Outlet};
+    let receipt = |delivery: &str, event| NotificationReceipt {
+        delivery_id: delivery.into(),
+        outlet: Outlet::Desktop,
+        outcome: AttemptResult::Delivered,
+        notification_id: Some(1),
+        event: Some(event),
+        via: Some("desktop".into()),
+    };
+    let mut host = HostPolicy::default();
+    host.submit(producer_notice("a"), at(9, 0));
+    host.submit(producer_notice("b"), at(9, 0));
+    let shown = host.advance(at(9, 0), &Utc).deliveries;
+    let (a, b) = (shown[0].id().to_string(), shown[1].id().to_string());
+
+    let snoozed = host.apply_receipt(&receipt(&a, DesktopEvent::Snooze), at(9, 10));
+    assert_eq!(
+        snoozed.outcomes,
+        [OutcomeRecord {
+            delivery: a.clone(),
+            at: at(9, 10),
+            outcome: Outcome::Snoozed {
+                until: at(9, 10) + SNOOZE
+            },
+        }]
+    );
+    assert_eq!(host.next_due(), Some(at(10, 10)));
+    let later = host.advance(at(11, 0), &Utc);
+    assert!(later.deliveries.is_empty());
+    assert_eq!(later.outcomes.len(), 1);
+    assert_eq!(later.outcomes[0].delivery, a);
+    assert_eq!(later.outcomes[0].at, at(10, 10));
+    assert!(matches!(
+        later.outcomes[0].outcome,
+        Outcome::Released { ref decision } if decision.interrupts()
+    ));
+
+    // A dismissed notification is no longer on screen to snooze.
+    let dismissed = host.apply_receipt(&receipt(&b, DesktopEvent::Dismissed), at(11, 0));
+    assert_eq!(
+        dismissed.outcomes[0].outcome,
+        Outcome::Closed {
+            reason: CloseReason::Dismissed
+        }
+    );
+    assert!(
+        host.apply_receipt(&receipt(&b, DesktopEvent::Snooze), at(11, 1))
+            .is_empty()
+    );
+    assert_eq!(host.pending_count(), 0);
 }

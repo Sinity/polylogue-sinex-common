@@ -9,19 +9,38 @@
 //! current revisions for [`Planned::affected_roots`]. A plan that refused any write
 //! never yields records.
 use crate::current_revisions::{CurrentRevisions, CurrentRevisionsError, Links, affected_roots};
-use crate::record::{Header, Revision, Target};
+use crate::record::{Header, IdentityError, Revision, Target};
 use crate::uniqueness::{Holders, Unique, UniqueSlot, WhenHeld};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The ID of the n-th of `count` writes in a request (n from 1). A request of
-/// one write uses the request ID itself.
+/// The ID of the n-th of `count` writes in a request (n from 1): the request
+/// ID in its written form, followed by `.<n>` when the request has several
+/// writes. The written form escapes `%`, `.` and `@` as `%25`, `%2E` and
+/// `%40`, so a write ID never contains `@`, a request of one write never
+/// contains `.`, and distinct (request, n, count) never share an ID whatever
+/// characters the request ID holds. A request ID without those characters
+/// is its own written form.
 pub fn write_id(request: &str, n: usize, count: usize) -> String {
-    if count == 1 {
-        request.to_owned()
-    } else {
-        format!("{request}.{n}")
+    let mut id = String::with_capacity(request.len());
+    for c in request.chars() {
+        match c {
+            '%' => id.push_str("%25"),
+            '.' => id.push_str("%2E"),
+            '@' => id.push_str("%40"),
+            c => id.push(c),
+        }
     }
+    numbered(id, n, count)
+}
+
+/// Appends a write's number to an ID already in written form.
+fn numbered(mut id: String, n: usize, count: usize) -> String {
+    if count != 1 {
+        id.push('.');
+        id.push_str(&n.to_string());
+    }
+    id
 }
 
 /// What a write naming a base that is no longer current does.
@@ -109,6 +128,8 @@ pub enum Refusal<E> {
     Cycle(Revision),
     #[error("reading links failed")]
     Links(E),
+    #[error(transparent)]
+    Identity(#[from] IdentityError),
 }
 
 fn list(revisions: &[Revision]) -> String {
@@ -160,7 +181,10 @@ pub struct Plan<'a, S: Holders, B> {
 
 impl<'a, S: Holders, B> Plan<'a, S, B> {
     /// A plan for request `request` of `count` writes over the product's
-    /// current links.
+    /// current links. `request` is in written form: the request ID passed
+    /// through [`write_id`] as a request of one write, or the ID of one write
+    /// the product numbered itself. A write whose ID is not a valid ID is
+    /// refused.
     pub fn new(
         request: impl Into<String>,
         count: usize,
@@ -210,7 +234,8 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                 written: n,
             });
         }
-        let id = write_id(&self.request, n, self.count);
+        let id = numbered(self.request.clone(), n, self.count);
+        Revision::first(id.as_str())?;
         for target in &write.withdraws {
             if !self.exists(target)? {
                 return Err(Refusal::UnknownTarget(target.clone()));
@@ -257,26 +282,32 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
                     let heads = CurrentRevisions::new(&mut self.view).heads(&root)?;
                     (root, heads)
                 }
-                _ if self.arrival.on_stale == OnStale::Fork => (id.clone(), Vec::new()),
                 _ if self.shared_slot(&unique.slots, holders.keys())?.is_some() => {
                     // Several records hold one slot (each written first where
-                    // the other was not yet seen): a conflict. The write
-                    // revises every head of every one of them, which resolves
-                    // it into the first record.
+                    // the other was not yet seen): a conflict. An equal write
+                    // is already there on every channel. Otherwise a forking
+                    // channel adds another record; a refusing one revises
+                    // every head of every holder, which resolves the conflict
+                    // into the first record.
                     if unique.when_held == WhenHeld::Already {
                         return Ok(Placed::Already {
                             heads: holders.into_values().flatten().collect(),
                         });
                     }
-                    let mut graph = CurrentRevisions::new(&mut self.view);
-                    let mut heads = Vec::new();
-                    for root in holders.keys() {
-                        heads.extend(graph.heads(root)?);
+                    if self.arrival.on_stale == OnStale::Fork {
+                        (id.clone(), Vec::new())
+                    } else {
+                        let mut graph = CurrentRevisions::new(&mut self.view);
+                        let mut heads = Vec::new();
+                        for root in holders.keys() {
+                            heads.extend(graph.heads(root)?);
+                        }
+                        heads.sort();
+                        let root = holders.into_keys().next().expect("several holders");
+                        (root, heads)
                     }
-                    heads.sort();
-                    let root = holders.into_keys().next().expect("several holders");
-                    (root, heads)
                 }
+                _ if self.arrival.on_stale == OnStale::Fork => (id.clone(), Vec::new()),
                 _ => {
                     return Err(Refusal::Ambiguous {
                         holders: holders.into_values().flatten().collect(),
@@ -412,11 +443,18 @@ impl<'a, S: Holders, B> Plan<'a, S, B> {
             placed,
             ..
         } = self;
+        // Pending holds only written records; report the caller's write
+        // number, which also counts writes placed as already present.
+        let written = placed
+            .iter()
+            .enumerate()
+            .filter(|(_, placed)| matches!(placed, Placed::Written { .. }))
+            .map(|(index, _)| index + 1);
         let mut roots = BTreeSet::new();
-        for index in 0..view.pending.len() {
+        for (index, write) in (0..view.pending.len()).zip(written) {
             let header = view.pending[index].0.clone();
             roots.extend(affected_roots(&mut view, &header).map_err(|error| Refused {
-                write: index + 1,
+                write,
                 refusal: Refusal::Links(error),
             })?);
         }

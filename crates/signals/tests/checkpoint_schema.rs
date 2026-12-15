@@ -78,6 +78,7 @@ fn product_checkpoint_schema_contains_complete_typed_private_state() {
                 "away",
                 "budget_passive",
                 "keys",
+                "shown",
                 "news",
                 "rearmed_late",
             ],

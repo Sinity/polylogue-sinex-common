@@ -140,14 +140,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let started = Instant::now();
             let entries = if chunked {
                 let index = &store.index;
-                let planned = preparation.chunked(&bytes[..], 3, sizes, None, |hash| {
-                    Ok(index.get(hash).cloned())
-                })?;
+                let planned = preparation.chunked_checked(
+                    &bytes[..],
+                    3,
+                    sizes,
+                    None,
+                    |hash| Ok(index.get(hash).cloned()),
+                    || Ok::<_, hashed_blobs::Error>(()),
+                )?;
                 new_chunk_bytes += planned.new_chunks().1;
                 planned.entries
             } else {
                 new_chunk_bytes += bytes.len() as u64;
-                vec![preparation.plain(&bytes[..], 3)?.into()]
+                vec![preparation
+                    .plain_checked(&bytes[..], 3, || Ok::<_, hashed_blobs::Error>(()))?
+                    .into()]
             };
             prepare_time += started.elapsed();
             // Each revision is its own group: one append and one data sync.

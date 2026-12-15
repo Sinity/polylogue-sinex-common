@@ -12,20 +12,20 @@ pub struct Revision {
 }
 
 impl Revision {
-    pub fn new(root: impl Into<String>, rev: impl Into<String>) -> Self {
-        Self {
-            root: root.into(),
-            rev: rev.into(),
-        }
+    /// A revision of `root` named `rev`. Both are IDs in their written form
+    /// (see [`write_id`](crate::write_id)): not empty and without `@`, so
+    /// the text form `<root>@<rev>` names exactly this revision.
+    pub fn new(root: impl Into<String>, rev: impl Into<String>) -> Result<Self, IdentityError> {
+        let (root, rev) = (root.into(), rev.into());
+        check_id(&root)?;
+        check_id(&rev)?;
+        Ok(Self { root, rev })
     }
 
     /// The first revision of a new record, whose root is its own ID.
-    pub fn first(rev: impl Into<String>) -> Self {
+    pub fn first(rev: impl Into<String>) -> Result<Self, IdentityError> {
         let rev = rev.into();
-        Self {
-            root: rev.clone(),
-            rev,
-        }
+        Self::new(rev.clone(), rev)
     }
 
     /// Parses `<root>@<rev>`, the form a reference carries after its type.
@@ -33,9 +33,7 @@ impl Revision {
         let (root, rev) = text
             .split_once('@')
             .ok_or_else(|| IdentityError::MissingRevision(text.to_owned()))?;
-        check_id(root)?;
-        check_id(rev)?;
-        Ok(Self::new(root, rev))
+        Self::new(root, rev)
     }
 
     /// The stored reference `<type>:<root>@<rev>`, for example
@@ -131,7 +129,12 @@ pub struct Header {
 }
 
 impl Header {
+    /// The header's revision. A header is built from checked IDs, either
+    /// by a [`Plan`](crate::Plan) or by a product reading what it stored.
     pub fn revision(&self) -> Revision {
-        Revision::new(&self.root, &self.rev)
+        Revision {
+            root: self.root.clone(),
+            rev: self.rev.clone(),
+        }
     }
 }

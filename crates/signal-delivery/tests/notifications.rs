@@ -191,6 +191,7 @@ impl FakeServer {
 fn config() -> NotificationConfig {
     NotificationConfig {
         away_command: None,
+        open_command: None,
         deadline: Duration::from_secs(2),
     }
 }
@@ -285,7 +286,7 @@ async fn notification_replaced_in_place_and_current_clear_closes() {
             "default",
             "Open",
             "snooze",
-            "Snooze 1h",
+            "Snooze 1h", // signals::SNOOZE is one hour
             "acknowledge",
             "Acknowledge"
         ]
@@ -752,4 +753,51 @@ async fn consequence_lines_are_part_of_the_root_notification() {
         records.calls.lock().unwrap()[0].body,
         "1 source affected\n└ capture stalled · Atuin (inhibited)"
     );
+}
+
+#[tokio::test]
+async fn opening_a_notice_runs_the_open_command_with_its_reference_and_token() {
+    let bus = PrivateBus::start();
+    let (_records, _server) = fake(&bus, true, false).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("opened");
+    let mut configured = config();
+    configured.open_command = Some(RouteCommand {
+        program: "sh".into(),
+        arguments: vec![
+            "-c".into(),
+            "printf '%s %s' \"$XDG_ACTIVATION_TOKEN\" \"$1\" > \"$0\"".into(),
+            path.to_string_lossy().into_owned(),
+        ],
+    });
+    let mut deliverer = Deliverer::new(
+        bus.connect().await,
+        configured,
+        NotificationState::default(),
+    );
+    let sent = send(&mut deliverer, notice("a", "source-a")).await;
+    let opened = deliverer.desktop_event(
+        sent[0].notification_id.unwrap(),
+        DesktopEvent::OpenReference {
+            reference: String::new(),
+            activation_token: Some("token-7".into()),
+        },
+    );
+    assert_eq!(
+        opened[0].outcomes(3)[0].outcome,
+        signals::Outcome::Opened {
+            via: signals::Via::Desktop
+        }
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let written = loop {
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && !text.is_empty()
+        {
+            break text;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "open command ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(written, "token-7 https://example.invalid/notices/a");
 }

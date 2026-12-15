@@ -350,11 +350,11 @@ maud as text, never `PreEscaped`.
 
 `Action::from_table` derives the registered operation metadata, CLI command
 and whether the request writes (its row's access raised by its arguments')
-from the table and exact request. `Action::from_operation` accepts an already
-resolved command-surface `OperationSpec`, its
-`Availability`, and the exact `RunnableRequest`. It rejects mismatched
-operation names, foreign routes and attempts to replace shared keys. Read
-actions are ordinary GET links whose fields come from request arguments.
+from the table and exact request, with its `Availability`. It rejects
+operations absent from the table, foreign routes and attempts to replace
+shared keys. A read action's `href` is an ordinary GET link the table builds
+with `http_query`: the whole request, envelope options included, with each
+text-list item its own query pair; the shell navigates to it.
 Writes are ordinary POST forms with the request envelope in the hidden
 `request` field. The shell enhances writes to JSON POSTs of that same
 request. For selection-scoped actions, set `actions_route` to the existing

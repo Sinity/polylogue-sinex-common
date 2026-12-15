@@ -108,7 +108,10 @@ order against the product's links plus the request's own earlier writes:
 
 1. Write n of a request of `count` writes gets the ID `<request>.<n>`
    (n from 1); a request of one write uses the request ID itself
-   (`write_id`).
+   (`write_id`). The request ID is written with `%`, `.` and `@` escaped as
+   `%25`, `%2E` and `%40`, so `foo.1` alone (`foo%2E1`) is never the first
+   of two writes of `foo` (`foo.1`), and no ID contains `@`.
+   `Revision::new` refuses an empty ID or one containing `@`.
 2. Withdrawal targets must exist.
 3. A write with bases passes the stale-base check above. Under Refuse, the
    new content must not move into a uniqueness slot another record holds

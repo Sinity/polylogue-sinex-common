@@ -36,10 +36,16 @@ fn scanning_plain_and_sealed_frames_reads_the_encoded_payload_once() {
         };
         let prepared = if sealed {
             preparation
-                .sealed(std::io::Cursor::new(&body), 3, &key)
+                .sealed_checked(std::io::Cursor::new(&body), 3, &key, || {
+                    Ok::<_, hashed_blobs::Error>(())
+                })
                 .unwrap()
         } else {
-            preparation.plain(std::io::Cursor::new(&body), 3).unwrap()
+            preparation
+                .plain_checked(std::io::Cursor::new(&body), 3, || {
+                    Ok::<_, hashed_blobs::Error>(())
+                })
+                .unwrap()
         };
         let mut writer = SegmentWriter::open(dir.path(), "segment.hb", 0, &[], 0o600).unwrap();
         let group = writer
@@ -94,10 +100,14 @@ fn preparing_plain_and_sealed_bytes_does_not_read_back_the_encoding() {
         let before = read_bytes();
         let prepared = if sealed {
             preparation
-                .sealed(std::io::Cursor::new(&body), 3, &key)
+                .sealed_checked(std::io::Cursor::new(&body), 3, &key, || {
+                    Ok::<_, hashed_blobs::Error>(())
+                })
                 .unwrap()
         } else {
-            preparation.plain(body.as_slice(), 3).unwrap()
+            preparation
+                .plain_checked(body.as_slice(), 3, || Ok::<_, hashed_blobs::Error>(()))
+                .unwrap()
         };
         let read = read_bytes() - before;
         assert!(prepared.stored_len() > body.len() as u64);

@@ -386,9 +386,11 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
         json!({"operation": "chars", "arguments": {"text": 3, "limit": 1}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(
-        crossed["result"]["structuredContent"]["error"]["kind"],
-        "bad_request"
+    assert!(
+        crossed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("error (bad_request")
     );
     let typed = call(
         &table,
@@ -396,9 +398,11 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
         json!({"operation": "chars", "arguments": {"text": "three"}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(
-        typed["result"]["structuredContent"]["error"]["kind"],
-        "bad_request"
+    assert!(
+        typed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("error (bad_request")
     );
     let fine = call(
         &table,
@@ -522,9 +526,11 @@ async fn unlisted_arguments_stay_off_the_list_and_still_dispatch() {
         json!({"arguments": {"text": "x", "sort_by_the_earliest_time_first": "yes"}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(
-        refused["result"]["structuredContent"]["error"]["kind"],
-        "bad_request"
+    assert!(
+        refused["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("error (bad_request")
     );
 }
 
@@ -608,9 +614,11 @@ async fn tool_calls_name_their_operation() {
     ] {
         let refused = call(&table, "example_query", arguments).await;
         assert_eq!(refused["result"]["isError"], true);
-        assert_eq!(
-            refused["result"]["structuredContent"]["error"]["kind"],
-            "bad_request"
+        assert!(
+            refused["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("error (bad_request")
         );
     }
     let unknown = call(&table, "example_follow", json!({})).await;
@@ -923,10 +931,6 @@ async fn socket_carries_mcp_messages() {
         text.starts_with(r#"Mcp agent:codex:thread-3 {"session":"codex:thread-3"}"#),
         "{text}"
     );
-    assert_eq!(
-        reply["result"]["structuredContent"]["caller"],
-        json!({"author": "agent:codex:thread-3", "via": "mcp"})
-    );
     // Its follow-up is written as the tool call that runs it.
     assert!(
         text.contains(r#"next: find more: example_query {"arguments":{"text":"more"},"operation":"find","request_id":"r-2"}"#),
@@ -942,10 +946,8 @@ async fn socket_carries_mcp_messages() {
     let stdio = table
         .mcp_as(stdio, shared_server(), CancellationToken::new())
         .await;
-    assert_eq!(
-        stdio["result"]["structuredContent"]["caller"]["author"],
-        "agent:codex:thread-3"
-    );
+    let text = stdio["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Mcp agent:codex:thread-3 "), "{text}");
 }
 
 #[tokio::test]
@@ -1028,9 +1030,10 @@ async fn request_options_are_offered_and_taken_only_when_accepted() {
             arguments[key] = value.clone();
         }
         let refused = call(&table, "example_status", arguments.clone()).await;
-        assert_eq!(
-            refused["result"]["structuredContent"]["error"]["message"],
-            format!("example does not take {}", option.name())
+        let text = refused["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("example does not take {}", option.name())),
+            "{text}"
         );
         let accepting = table_with_options([option]);
         assert!(options(&accepting).contains(&option.name().to_owned()));

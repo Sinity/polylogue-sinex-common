@@ -8,10 +8,29 @@ use web_shell::protocol::Action;
 use web_shell::{Card, CardAction, Counterpart, Feed, Frame, Product, Seen, html};
 
 fn action(name: &str, write: bool) -> Action {
+    let mut declarations = command_surface::OperationDeclarations::builder(
+        "app",
+        command_surface::Deadlines::default(),
+    );
+    let access = if write { Access::Write } else { Access::Read };
+    declarations
+        .declare_tool(command_surface::ToolFamily {
+            name: name.into(),
+            access,
+            description: format!("Do {name}"),
+            open_world: false,
+            idempotent: true,
+            destructive: write,
+        })
+        .unwrap();
     let spec = OperationSpec {
-        access: if write { Access::Write } else { Access::Read },
+        access,
         ..OperationSpec::request(name, &[name], name, format!("Do {name}"), "test")
     };
+    declarations
+        .declare::<serde_json::Value, serde_json::Value>(spec, |value, _style| value.to_string())
+        .unwrap();
+    let table = declarations.finish();
     let request = Request {
         operation: name.into(),
         arguments: json!({"target": "session:a"}),
@@ -22,14 +41,7 @@ fn action(name: &str, write: bool) -> Action {
         fresh: false,
         format: command_surface::Format::Text,
     };
-    Action::from_operation(
-        &spec,
-        &Availability::Enabled,
-        &request,
-        format!("app {name}"),
-        None,
-    )
-    .unwrap()
+    Action::from_table(&table, &Availability::Enabled, &request, None).unwrap()
 }
 
 #[test]

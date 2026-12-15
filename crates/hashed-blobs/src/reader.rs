@@ -21,11 +21,16 @@ pub struct ReadLimits {
     pub frame_bytes: usize,
     pub index_bytes: usize,
 }
+/// Budgets for encodings written with the default frame size: one decoded
+/// frame of [`DEFAULT_FRAME`](crate::DEFAULT_FRAME) bytes, and a frame index
+/// of up to 16 MiB, which describes about 350,000 frames (over 1 TiB of
+/// decoded bytes per extent at the default frame size). An encoding prepared
+/// with larger frames needs explicit limits.
 impl Default for ReadLimits {
     fn default() -> Self {
         Self {
-            frame_bytes: usize::MAX,
-            index_bytes: usize::MAX,
+            frame_bytes: crate::DEFAULT_FRAME,
+            index_bytes: 16 << 20,
         }
     }
 }
@@ -53,11 +58,24 @@ pub enum ReadPart<'a> {
 pub struct Reader {
     root: PathBuf,
 }
+/// A checked extent. A stored extent is checked through its segment file at
+/// open and then closed; a [`BlobReader`] reopens it only while reading it,
+/// so a stream holds at most one segment descriptor however many extents it
+/// spans. A prepared part keeps its own duplicated descriptor.
 struct OpenExtent {
-    file: File,
+    file: Option<File>,
+    source: Source,
     extent: Extent,
     index: Index,
     starts: Vec<(u64, u64)>,
+}
+enum Source {
+    /// The segment path and the (device, inode) checked at open.
+    Stored {
+        path: PathBuf,
+        identity: (u64, u64),
+    },
+    Held,
 }
 pub struct BlobReader {
     extents: Vec<OpenExtent>,
@@ -130,6 +148,8 @@ impl Reader {
                 .checked_add(extent.decoded_len)
                 .ok_or_else(|| Error::Refused("decoded stream length overflows".into()))?;
             metadata += bytes;
+            let mut value = value;
+            value.release();
             opened.push(value);
         }
         Ok(BlobReader {
@@ -167,6 +187,7 @@ impl Reader {
                     reader.key.as_ref().expect("key checked"),
                 )),
             };
+            reader.acquire(index)?;
             for frame in 0..reader.extents[index].index.frames.len() {
                 (reader.check)()?;
                 let bytes =
@@ -332,9 +353,48 @@ pub(crate) fn open_encoded(
 impl OpenExtent {
     fn open(root: &Path, extent: &Extent, limits: ReadLimits) -> Result<(Self, u64)> {
         codec::segment_name(&extent.segment)?;
-        let file = File::open(root.join(&extent.segment))
+        let path = root.join(&extent.segment);
+        let file = File::open(&path)
             .map_err(|e| Error::corrupt(extent, format!("cannot open segment: {e}")))?;
-        Self::from_file(file, extent, limits)
+        let identity = identity(&file)?;
+        let (mut value, metadata) = Self::from_file(file, extent, limits)?;
+        value.source = Source::Stored { path, identity };
+        Ok((value, metadata))
+    }
+    /// Close a stored extent's segment descriptor; a held part keeps its own.
+    fn release(&mut self) {
+        if matches!(self.source, Source::Stored { .. }) {
+            self.file = None;
+        }
+    }
+    /// Reopen a released stored extent, refusing a segment file that is no
+    /// longer the one checked at open or no longer holds the extent.
+    fn reopen(&mut self) -> Result<()> {
+        let Source::Stored {
+            path,
+            identity: expected,
+        } = &self.source
+        else {
+            return Ok(());
+        };
+        let file = File::open(path)
+            .map_err(|e| Error::corrupt(&self.extent, format!("cannot open segment: {e}")))?;
+        if identity(&file)? != *expected {
+            return Err(Error::corrupt(
+                &self.extent,
+                "segment file was replaced after the reader opened",
+            ));
+        }
+        if self
+            .extent
+            .offset
+            .checked_add(self.extent.len)
+            .is_none_or(|end| end > file.metadata().map(|m| m.len()).unwrap_or(0))
+        {
+            return Err(Error::corrupt(&self.extent, "extent lies outside segment"));
+        }
+        self.file = Some(file);
+        Ok(())
     }
     fn from_file(file: File, extent: &Extent, limits: ReadLimits) -> Result<(Self, u64)> {
         if extent
@@ -345,7 +405,8 @@ impl OpenExtent {
             return Err(Error::corrupt(extent, "extent lies outside segment"));
         }
         let mut value = Self {
-            file,
+            file: Some(file),
+            source: Source::Held,
             extent: extent.clone(),
             index: Index {
                 hash: Hash([0; 32]),
@@ -483,6 +544,8 @@ impl OpenExtent {
     }
     fn read_at(&self, position: u64, bytes: &mut [u8]) -> Result<()> {
         self.file
+            .as_ref()
+            .ok_or_else(|| Error::corrupt(&self.extent, "segment is not open"))?
             .read_exact_at(bytes, position)
             .map_err(|e| Error::corrupt(&self.extent, format!("cannot read extent: {e}")))
     }
@@ -623,6 +686,19 @@ impl OpenExtent {
     }
 }
 impl BlobReader {
+    /// Make extent `index` readable, closing the segment descriptor of any
+    /// other stored extent first.
+    fn acquire(&mut self, index: usize) -> Result<()> {
+        if self.extents[index].file.is_some() {
+            return Ok(());
+        }
+        for (number, other) in self.extents.iter_mut().enumerate() {
+            if number != index {
+                other.release();
+            }
+        }
+        self.extents[index].reopen()
+    }
     pub fn len(&self) -> u64 {
         self.len
     }
@@ -642,6 +718,7 @@ impl BlobReader {
             .partition_point(|&start| start <= self.position)
             .saturating_sub(1);
         let relative = self.position - self.starts[extent];
+        self.acquire(extent)?;
         let open = &self.extents[extent];
         let frame = open
             .starts
@@ -703,6 +780,12 @@ impl Seek for BlobReader {
         self.position = position as u64;
         Ok(self.position)
     }
+}
+
+fn identity(file: &File) -> Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(test)]

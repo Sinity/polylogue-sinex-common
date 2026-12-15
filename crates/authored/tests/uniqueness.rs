@@ -112,7 +112,7 @@ fn uniqueness_second_write_revises() {
     assert_eq!(
         first,
         Placed::Written {
-            revision: Revision::first("a"),
+            revision: Revision::first("a").unwrap(),
             revised: vec![]
         }
     );
@@ -120,8 +120,8 @@ fn uniqueness_second_write_revises() {
     assert_eq!(
         second,
         Placed::Written {
-            revision: Revision::new("a", "b"),
-            revised: vec![Revision::first("a")]
+            revision: Revision::new("a", "b").unwrap(),
+            revised: vec![Revision::first("a").unwrap()]
         }
     );
     // Another target is another slot.
@@ -129,7 +129,7 @@ fn uniqueness_second_write_revises() {
     assert_eq!(
         other,
         Placed::Written {
-            revision: Revision::first("c"),
+            revision: Revision::first("c").unwrap(),
             revised: vec![]
         }
     );
@@ -143,7 +143,7 @@ fn uniqueness_already() {
     assert_eq!(
         again,
         Placed::Already {
-            heads: vec![Revision::first("a")]
+            heads: vec![Revision::first("a").unwrap()]
         }
     );
     assert_eq!(history.records().len(), 1);
@@ -159,7 +159,7 @@ fn uniqueness_already() {
     assert_eq!(
         fresh,
         Placed::Written {
-            revision: Revision::first("d"),
+            revision: Revision::first("d").unwrap(),
             revised: vec![]
         }
     );
@@ -172,7 +172,7 @@ fn uniqueness_revises_every_head_of_a_conflict() {
     // An import forks the title from its first revision twice.
     for id in ["b", "c"] {
         let fork = Write {
-            revises: vec![Revision::first("a")],
+            revises: vec![Revision::first("a").unwrap()],
             ..title(&["s:1"], id)
         };
         place(&mut history, id, OnStale::Fork, fork);
@@ -192,13 +192,16 @@ fn uniqueness_revises_every_head_of_a_conflict() {
     assert_eq!(
         resolved,
         Placed::Written {
-            revision: Revision::new("a", "d"),
-            revised: vec![Revision::new("a", "b"), Revision::new("a", "c")]
+            revision: Revision::new("a", "d").unwrap(),
+            revised: vec![
+                Revision::new("a", "b").unwrap(),
+                Revision::new("a", "c").unwrap()
+            ]
         }
     );
     assert_eq!(
         CurrentRevisions::new(&mut history).heads("a").unwrap(),
-        vec![Revision::new("a", "d")]
+        vec![Revision::new("a", "d").unwrap()]
     );
 }
 
@@ -214,7 +217,7 @@ fn uniqueness_ambiguous_across_records() {
             .unwrap_err()
             .refusal,
         Refusal::Ambiguous {
-            holders: vec![Revision::first("a"), Revision::first("b")]
+            holders: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()]
         }
     );
     // A forking channel writes a new record instead.
@@ -227,7 +230,7 @@ fn uniqueness_ambiguous_across_records() {
     assert_eq!(
         forked,
         Placed::Written {
-            revision: Revision::first("d"),
+            revision: Revision::first("d").unwrap(),
             revised: vec![]
         }
     );
@@ -240,19 +243,19 @@ fn uniqueness_revision_into_a_held_slot() {
     place(&mut history, "b", OnStale::Refuse, title(&["s:2"], "Two"));
     // Revising b to be about s:1 would give s:1 two current titles.
     let moved = Write {
-        revises: vec![Revision::first("b")],
+        revises: vec![Revision::first("b").unwrap()],
         ..title(&["s:1"], "Moved")
     };
     let mut plan = Plan::new("c", 1, arrival(OnStale::Refuse), &mut history);
     assert_eq!(
         plan.add(moved.clone()).unwrap_err().refusal,
         Refusal::SlotTaken {
-            holders: vec![Revision::first("a")]
+            holders: vec![Revision::first("a").unwrap()]
         }
     );
     // Revising a record within its own slot is ordinary.
     let kept = Write {
-        revises: vec![Revision::first("a")],
+        revises: vec![Revision::first("a").unwrap()],
         ..title(&["s:1"], "One, again")
     };
     place(&mut history, "d", OnStale::Refuse, kept);
@@ -289,19 +292,19 @@ fn revision_naming_all_slot_heads_resolves_a_multi_family_slot() {
     let mut history = two_first_titles();
     // A revision of one record alone would leave the other holding the slot.
     let one = Write {
-        revises: vec![Revision::first("b")],
+        revises: vec![Revision::first("b").unwrap()],
         ..title(&["s:1"], "Settled")
     };
     let mut plan = Plan::new("c", 1, arrival(OnStale::Refuse), &mut history);
     assert_eq!(
         plan.add(one).unwrap_err().refusal,
         Refusal::SlotTaken {
-            holders: vec![Revision::first("a")]
+            holders: vec![Revision::first("a").unwrap()]
         }
     );
     // One revision naming every head of both records resolves the conflict.
     let both = Write {
-        revises: vec![Revision::first("b"), Revision::first("a")],
+        revises: vec![Revision::first("b").unwrap(), Revision::first("a").unwrap()],
         ..title(&["s:1"], "Settled")
     };
     let mut plan = Plan::new("d", 1, arrival(OnStale::Refuse), &mut history);
@@ -315,12 +318,15 @@ fn revision_naming_all_slot_heads_resolves_a_multi_family_slot() {
     assert_eq!(
         placed,
         Placed::Written {
-            revision: Revision::new("a", "d"),
-            revised: vec![Revision::first("a"), Revision::first("b")]
+            revision: Revision::new("a", "d").unwrap(),
+            revised: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()]
         }
     );
     let mut graph = CurrentRevisions::new(&mut history);
-    assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "d")]);
+    assert_eq!(
+        graph.heads("a").unwrap(),
+        vec![Revision::new("a", "d").unwrap()]
+    );
     assert!(graph.heads("b").unwrap().is_empty());
 }
 
@@ -336,12 +342,15 @@ fn a_write_without_bases_into_a_multi_family_slot_revises_every_head() {
     assert_eq!(
         placed,
         Placed::Written {
-            revision: Revision::new("a", "c"),
-            revised: vec![Revision::first("a"), Revision::first("b")]
+            revision: Revision::new("a", "c").unwrap(),
+            revised: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()]
         }
     );
     let mut graph = CurrentRevisions::new(&mut history);
-    assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
+    assert_eq!(
+        graph.heads("a").unwrap(),
+        vec![Revision::new("a", "c").unwrap()]
+    );
     assert!(graph.heads("b").unwrap().is_empty());
 }
 
@@ -351,13 +360,16 @@ fn bases_of_records_holding_no_common_slot_stay_refused() {
     place(&mut history, "a", OnStale::Refuse, title(&["s:1"], "One"));
     place(&mut history, "b", OnStale::Refuse, title(&["s:2"], "Two"));
     let both = Write {
-        revises: vec![Revision::first("a"), Revision::first("b")],
+        revises: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()],
         ..title(&["s:1"], "Merged")
     };
     let mut plan = Plan::new("c", 1, arrival(OnStale::Refuse), &mut history);
     assert_eq!(
         plan.add(both).unwrap_err().refusal,
-        Refusal::BasesSpanRoots(vec![Revision::first("a"), Revision::first("b")])
+        Refusal::BasesSpanRoots(vec![
+            Revision::first("a").unwrap(),
+            Revision::first("b").unwrap()
+        ])
     );
 }
 
@@ -384,16 +396,54 @@ fn unknown_authored_times_do_not_select_a_slot_holder_or_change_its_revision_ord
         assert_eq!(
             placed,
             Placed::Written {
-                revision: Revision::new("a", "c"),
-                revised: vec![Revision::first("a"), Revision::first("b")],
+                revision: Revision::new("a", "c").unwrap(),
+                revised: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()],
             }
         );
         assert_eq!(
-            history.record(&Revision::new("a", "c")).unwrap().at,
+            history
+                .record(&Revision::new("a", "c").unwrap())
+                .unwrap()
+                .at,
             Some(0)
         );
         let mut graph = CurrentRevisions::new(&mut history);
-        assert_eq!(graph.heads("a").unwrap(), vec![Revision::new("a", "c")]);
+        assert_eq!(
+            graph.heads("a").unwrap(),
+            vec![Revision::new("a", "c").unwrap()]
+        );
         assert!(graph.heads("b").unwrap().is_empty());
+    }
+}
+
+#[test]
+fn uniqueness_an_equal_tag_is_already_there_on_a_forking_channel_too() {
+    let mut history = History::new();
+    // Two origins each tagged s:1 before seeing the other: two records hold
+    // the tag's one slot.
+    place(&mut history, "a", OnStale::Fork, tag("s:1", "keep"));
+    let merged = tag("s:1", "keep");
+    history.push(
+        authored::Header {
+            root: "b".into(),
+            rev: "b".into(),
+            kind: merged.kind,
+            key: merged.key,
+            value: merged.value,
+            author: "operator".into(),
+            via: "import".into(),
+            at: None,
+            revises: Default::default(),
+            withdraws: Default::default(),
+        },
+        merged.unique.expect("a tag has slots").slots,
+    );
+    for on_stale in [OnStale::Refuse, OnStale::Fork] {
+        assert_eq!(
+            place(&mut history, "c", on_stale, tag("s:1", "keep")),
+            Placed::Already {
+                heads: vec![Revision::first("a").unwrap(), Revision::first("b").unwrap()]
+            }
+        );
     }
 }

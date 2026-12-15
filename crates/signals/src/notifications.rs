@@ -40,6 +40,16 @@ pub enum Outlet {
     Command,
 }
 
+/// The Snooze button's label, naming [`crate::SNOOZE`].
+pub fn snooze_label() -> String {
+    let minutes = crate::SNOOZE / 60_000;
+    if minutes % 60 == 0 {
+        format!("Snooze {}h", minutes / 60)
+    } else {
+        format!("Snooze {minutes}m")
+    }
+}
+
 /// A button a rule supplies besides Open, Snooze and Acknowledge (Live
 /// sessions: Approve, Deny).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -135,6 +145,10 @@ pub struct NotificationConfig {
     /// The deployment's away command: receives each sent-away notice as JSON
     /// on standard input.
     pub away_command: Option<RouteCommand>,
+    /// The deployment's open command: receives a reference the operator
+    /// opened from a notification as its last argument, with
+    /// `XDG_ACTIVATION_TOKEN` when the server sent one.
+    pub open_command: Option<RouteCommand>,
     /// How long one platform call may take before its outcome is unknown.
     pub deadline: std::time::Duration,
 }
@@ -199,7 +213,9 @@ impl NotificationReceipt {
             Some(DesktopEvent::Closed) => outcomes.push(Outcome::Closed {
                 reason: CloseReason::Cleared,
             }),
-            // The product applies these acts through the host policy.
+            // The host policy applies a snooze and records its outcome
+            // (`HostPolicy::apply_receipt`). A rule-supplied action is the
+            // product's to carry out; the receipt is its record.
             Some(DesktopEvent::Snooze | DesktopEvent::Action { .. }) => {}
         }
         outcomes

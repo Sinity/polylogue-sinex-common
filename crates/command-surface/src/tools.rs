@@ -638,17 +638,14 @@ impl OperationTable {
             .authorship()
             .map(|a| &a.author)
             .unwrap_or(&crate::Author::UnidentifiedAgent);
-        let parsed = self.parse_mcp_call_as(tool, arguments, author);
-        let (request, answer) = match parsed {
-            Err(failure) => (None, Answer::error(failure)),
-            Ok(request) => {
-                let answer = self
-                    .call_with(request.clone(), Via::Mcp, caller, metadata, cancellation)
-                    .await;
-                (Some(request), answer)
-            }
+        let request = match self.parse_mcp_call_as(tool, arguments.clone(), author) {
+            Ok(request) => request,
+            Err(failure) => return self.mcp_refusal(&arguments, failure),
         };
-        self.mcp_result(request.as_ref(), answer)
+        let answer = self
+            .call_with(request.clone(), Via::Mcp, caller, metadata, cancellation)
+            .await;
+        self.mcp_result(Some(&request), answer)
     }
 }
 
@@ -950,45 +947,32 @@ impl OperationDeclarations {
         self.request_from_call(call, &name, operation, author)
     }
     /// The MCP `tools/call` result for `answer` to `request` (none when the
-    /// call could not be parsed): the declared text rendering and footer as
-    /// the text part, the answer as `structuredContent` with `used_tokens`
-    /// measured on that text, and `isError`. With `format: text` a
-    /// successful answer's rows are in the text part only: the envelope
-    /// says `value_in_text` and the structured part omits `value`. A proxy
-    /// that forwards the call to its daemon builds its result here too.
+    /// call could not be parsed), as [`mcp_tool_result`] sends it: with
+    /// `format: text` the declared rendering and footer, with `format: json`
+    /// the answer, whose `used_tokens` measures that rendering.
+    /// A proxy that forwards the call to its daemon builds its result here too.
     pub fn mcp_result(&self, request: Option<&RunnableRequest>, answer: Answer<Value>) -> Value {
         let format = request.map_or(Format::Text, |request| request.format);
-        // A failure's completed value is rendered only for a known request row.
-        let value_rendered = request.is_some_and(|request| {
-            self.spec_named(&request.operation)
-                .is_some_and(|spec| spec.kind != crate::OperationKind::Stream)
-        });
         let RenderedAnswer {
-            mut answer,
+            answer,
             value_text,
             footer,
         } = self.render_answer(Via::Mcp, request, answer, TextStyle::Plain);
-        let in_text = match &answer.outcome {
-            Outcome::Error(_) => false,
-            Outcome::ErrorAfter { .. } => value_rendered,
-            _ => true,
+        crate::mcp_tool_result(format, format!("{value_text}{footer}"), &answer)
+    }
+    /// The MCP result of a call refused before it parsed, in the format its
+    /// arguments ask for.
+    pub fn mcp_refusal(&self, arguments: &Value, failure: Failure) -> Value {
+        let format = match arguments.get("format").and_then(Value::as_str) {
+            Some("json") => Format::Json,
+            _ => Format::Text,
         };
-        if format == Format::Text && in_text {
-            // The rows are in the text part; the structured part says so
-            // instead of sending them twice.
-            answer.envelope.value_in_text = true;
-        }
-        let mut structured = serde_json::to_value(&answer).expect("answers serialize");
-        if answer.envelope.value_in_text
-            && let Some(object) = structured.as_object_mut()
-        {
-            object.remove("value");
-        }
-        json!({
-            "isError": answer.is_error(),
-            "structuredContent": structured,
-            "content": [{"type": "text", "text": format!("{value_text}{footer}")}],
-        })
+        let RenderedAnswer {
+            answer,
+            value_text,
+            footer,
+        } = self.render_answer(Via::Mcp, None, Answer::error(failure), TextStyle::Plain);
+        crate::mcp_tool_result(format, format!("{value_text}{footer}"), &answer)
     }
     /// A failure as a program reports it: `failure_line(prefix, …)` and
     /// the shared footer (caret, hint, suggestion, candidates) for `via`.
@@ -1030,9 +1014,15 @@ impl OperationDeclarations {
                 self.render_text("", &answer, style).unwrap_or_default()
             }
             _ if json || streamed || operation.is_empty() => String::new(),
-            _ => self
-                .render_text(operation, &answer, style)
-                .unwrap_or_else(|failure| format!("error (io): {}\n", failure.message)),
+            // A value its renderer refuses is a failed answer on every
+            // surface, not a success whose text happens to describe an error.
+            _ => match self.render_text(operation, &answer, style) {
+                Ok(text) => text,
+                Err(failure) => {
+                    answer.outcome = Outcome::Error(failure);
+                    self.render_text("", &answer, style).unwrap_or_default()
+                }
+            },
         };
         let value_text = full;
         let footer = self.render_footer(via, &answer);
@@ -1049,4 +1039,27 @@ impl OperationDeclarations {
 /// Tokens counted one per four bytes, rounded up, the same way everywhere.
 fn approximate_tokens(text: &str) -> u32 {
     u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX)
+}
+
+/// An answer as an MCP `tools/call` result. Hosts that find a structured
+/// part give the model that instead of the text, so each format sends the
+/// answer once, in one form: with `format: text` the result is `text` alone,
+/// and with `format: json` the answer is `structuredContent` and its compact
+/// JSON is the text, so `content` is never empty. `isError` says whether the
+/// answer failed. Every product's MCP server builds its result here, whether
+/// it renders the text with [`OperationDeclarations::render_answer`] or with
+/// its own view of the value.
+pub fn mcp_tool_result(format: Format, text: String, answer: &Answer<Value>) -> Value {
+    let structured = serde_json::to_value(answer).expect("answers serialize");
+    match format {
+        Format::Text => json!({
+            "isError": answer.is_error(),
+            "content": [{"type": "text", "text": text}],
+        }),
+        Format::Json => json!({
+            "isError": answer.is_error(),
+            "content": [{"type": "text", "text": structured.to_string()}],
+            "structuredContent": structured,
+        }),
+    }
 }

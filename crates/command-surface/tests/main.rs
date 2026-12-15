@@ -12,6 +12,7 @@ mod deadline_policy;
 mod declarations;
 mod exposure;
 mod protocol;
+mod protocol_identity;
 mod query_failure;
 mod request_identity;
 mod runtime;

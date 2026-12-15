@@ -18,7 +18,9 @@ time and paths, before the query-text fallback. This pure classifier does not
 open an archive or resolve evidence. `StepDeclarations::split_step` then finds
 one verb's argument boundary from its typed schema and invokes `parse_step`.
 Required positionals consume verb-looking text; optional positionals leave the
-next verb untouched, and `--` makes a positional literal. Products keep local
+next verb untouched. `--` ends option parsing as it does in `parse_step`:
+each later word fills the next positional literally, and the step ends when
+no positional is left. Products keep local
 flags, destinations, stdin use, terminal behavior and correction text. The
 scanner returns original argument positions for those decisions.
 
@@ -130,7 +132,9 @@ projection; callers never need to parse a displayed command to execute the reque
 `OperationTable::new(declarations)` binds execution separately.
 `bind(name, operation)` and `bind_stream(name, stream)` require an existing
 declaration with the matching row kind and request/response or event schemas;
-a second binding is refused. Operations own only execution and typed access
+a second binding is refused. `unbound()` names declared operations still
+without a handler, and a product calls `check_bound()` once its bindings are
+done so a missing handler fails at startup. Operations own only execution and typed access
 policy. `required_access(request, declared, caller)` defaults to the declaration's
 access; an override may use the authenticated caller to classify the typed request.
 The request binding passes the decoded arguments from access and deadline policy
@@ -272,8 +276,8 @@ serve; the command line's `--json` still prints JSON). A field two rows type
 differently is a choice of its types, described by the rows that use each;
 nothing else is described, the names saying what they are. Each row's own
 schema checks the arguments at dispatch, so a field of another row or a
-mistyped value is refused there. Tools carry no `outputSchema`: results keep
-`structuredContent`, and a product serves the answer's schema
+mistyped value is refused there. Tools carry no `outputSchema`, since a
+text-format result has no `structuredContent`; a product serves the answer's schema
 (`OperationTable::answer_schema`) and each family's full row schemas
 (`OperationDeclarations::family_schemas`) once, from its explain or capabilities
 answer. Hints: read-only follows from the read tier; open-world, idempotent (a
@@ -349,14 +353,11 @@ logical entries. It does not trim rendered lines.
 
 **Text and data.** The text part is the rendering: rows one line each,
 values every row shares printed once in a header line, absolute times, and
-`next` last. Rows travel as data only with `format: json`. Over MCP the text
-is the model's view and the envelope is `structuredContent`; the rows and the
-text are never both sent, so a model reads each row once. In text format the
-structured part leaves the value out and says so (`value_in_text`); a client
-reads it as `Answer<Option<T>>`, whose value is then `None`, while an
-`Answer<T>` refuses it and says where the value is. With `format: json` the
-value is in the structured part and the text part holds only the envelope's
-lines. After the value
+`next` last. Rows travel as data only with `format: json`. Over MCP each
+format sends the answer once, in one form, because a host that finds
+`structuredContent` gives the model that instead of the text: with `format:
+text` the result is the text alone, and with `format: json` the answer is
+`structuredContent` and its compact JSON is the text. After the value
 come, in order: a failure's caret, hint, suggestion and candidates; what a
 degraded answer is missing; `shown N of [at least] M`; facets; coverage that
 is not complete; left-out items with the request that reads each; notes; and
@@ -630,7 +631,11 @@ as the CLI: repeated text-list keys remain whole items, structured values
 are JSON, and the existing flat HTTP boolean spellings (``, `true`, `1`)
 mean true. `request_id`, `cursor`, `deadline`, `budget_tokens` and `fresh`
 are envelope fields; a declared argument called `format` remains an argument.
-Repeated non-list keys are refused.
+Repeated non-list keys are refused. `http_query(request)` is its inverse:
+the flat pairs that parse back to the request (each text-list item its own
+pair, envelope options included, `request_id` left to the serving daemon),
+or the canonical `operation` and JSON `arguments` pairs when an argument
+cannot be written flat.
 
 A GET route that accepts a single step chooses the allowed verb and passes
 only its fields to `StepDeclarations::parse_http_step(verb, pairs)`.
@@ -712,6 +717,9 @@ commit counter, written `generation:counter`; counters compare only within a
 generation. Events, a read's positions and seen marks all use it. `EventLog`
 accepts committed product events; a missing or obsolete resume position, or
 one from another generation, produces one reload event.
+`EventLog::starting_at(position)` begins at the product's current position,
+so a subscriber resuming from where the daemon started is followed rather
+than reloaded.
 
 The tests send a typed sample table's requests through CLI parsing, a Unix
 socket pair, HTTP and MCP; check retries against an independent
@@ -777,10 +785,13 @@ kind's name. Answers use the prefix `error`; a program reporting its own
 failure passes its name. `OperationDeclarations::failure_text(prefix, via,
 failure)` adds the shared footer (caret, hint, suggestion, candidates).
 
-`OperationDeclarations::mcp_result(request, answer)` is the `tools/call`
-result every MCP server returns, including a proxy that forwards the call: the
-declared text rendering and footer as the text part, the answer as
-`structuredContent` with `used_tokens` measured on that text, and `isError`.
-With `format: text` rendered rows travel in the text part only, including
-what completed before an `ErrorAfter` failure; the envelope says
-`value_in_text` and the structured part omits `value`.
+`mcp_tool_result(format, text, answer)` is the `tools/call` result every MCP
+server returns: `isError`, and with `format: text` the text alone, with
+`format: json` the answer as `structuredContent` and its compact JSON as the
+text. `OperationDeclarations::mcp_result(request, answer)` builds it from the
+declared text rendering and footer, including what completed before an
+`ErrorAfter` failure; a proxy that forwards the call to its daemon builds its
+result there too, and a product that renders the value with its own view
+passes that text to `mcp_tool_result`. `mcp_refusal(arguments, failure)` is
+the result of a call refused before it parsed, in the format its arguments
+ask for.

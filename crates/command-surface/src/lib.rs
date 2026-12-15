@@ -18,6 +18,8 @@ mod failure;
 pub mod line;
 #[cfg(feature = "runtime")]
 mod operation;
+#[cfg(feature = "runtime")]
+mod protocol_identity;
 mod status;
 mod step_report;
 #[cfg(feature = "runtime")]
@@ -36,6 +38,9 @@ pub use event::*;
 pub use failure::*;
 #[cfg(feature = "runtime")]
 pub use operation::*;
+#[cfg(feature = "runtime")]
+#[cfg(feature = "runtime")]
+pub use protocol_identity::schema_shape;
 pub use query_language::coverage::CoverageState;
 pub use schemars::JsonSchema;
 pub use status::*;
@@ -44,8 +49,7 @@ pub use step_report::*;
 pub use steps::{LineOption, StepDeclaration, StepDeclarations};
 #[cfg(feature = "runtime")]
 pub use tokio_util::sync::CancellationToken;
-#[cfg(feature = "runtime")]
-pub use tools::{DERIVED_REQUEST, RenderedAnswer, ToolText};
+pub use tools::{DERIVED_REQUEST, RenderedAnswer, ToolText, mcp_tool_result};
 #[cfg(feature = "runtime")]
 pub use transport::*;
 pub use values::*;

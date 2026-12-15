@@ -3,8 +3,8 @@
 //! A test with no parameters costs nothing beyond a plain `#[test]`. An
 //! `async fn` test runs on a current-thread tokio runtime (the test crate
 //! depends on tokio with the `rt` and `time` features), optionally under
-//! `timeout = "30s"`. `multi_thread` runs it on a multi-thread runtime
-//! instead, for a test whose body blocks a thread while other tasks must go
+//! `timeout = "30s"`, scaled by `DEVKIT_WAIT_SCALE`. `multi_thread` runs it
+//! on a multi-thread runtime instead, for a test whose body blocks a thread while other tasks must go
 //! on (the test crate then needs tokio's `rt-multi-thread` feature):
 //! `#[devkit::test(multi_thread, timeout = "30s")]`.
 //!
@@ -93,9 +93,10 @@ fn expand(
     sig.asyncness = None;
     let body = match millis {
         Some(ms) => quote! {
-            ::tokio::time::timeout(::std::time::Duration::from_millis(#ms), async move #block)
+            let __devkit_limit = ::devkit::wait::scaled(::std::time::Duration::from_millis(#ms));
+            ::tokio::time::timeout(__devkit_limit, async move #block)
                 .await
-                .unwrap_or_else(|_| panic!("test timed out after {} ms", #ms))
+                .unwrap_or_else(|_| panic!("test timed out after {__devkit_limit:?}"))
         },
         None => quote! { async move #block.await },
     };

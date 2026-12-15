@@ -160,11 +160,13 @@ async fn tool_call(table: &OperationTable, query: &str, format: &str) -> Value {
 #[tokio::test]
 async fn once() {
     let table = table();
+    // "Over MCP each format sends the answer once, in one form" (README,
+    // Answers: Text and data): a host that finds a structured part shows the
+    // model that instead of the text, so text format sends none.
     let text = tool_call(&table, "rows", "text").await;
+    assert!(text.get("structuredContent").is_none(), "{text}");
     let shown = text["content"][0]["text"].as_str().unwrap();
     assert_eq!(shown.matches("row-one-unique").count(), 1, "{shown}");
-    assert!(text["structuredContent"].get("value").is_none());
-    assert_eq!(text["structuredContent"]["count"]["value"], 3);
     // The text ends with what was left out, written as the tool call that reads it.
     assert!(shown.contains("shown 1 of 3"));
     assert!(shown.contains(
@@ -175,39 +177,25 @@ async fn once() {
         json["structuredContent"]["value"]["rows"],
         json!(["row-one-unique"])
     );
-    // "Rows travel as data only with `format: json`. Over MCP the text is
-    // the model's view and the envelope is `structuredContent`; the rows and
-    // the text are never both sent, so a model reads each row once."
-    // (README, Answers: Text and data.)
-    let shown = json["content"][0]["text"].as_str().unwrap();
-    assert_eq!(shown.matches("row-one-unique").count(), 0, "{shown}");
-    assert!(shown.contains("shown 1 of 3"));
+    assert_eq!(json["structuredContent"]["count"]["value"], 3);
+    // The text is the same answer as compact JSON, so `content` is never
+    // empty for a host that reads only the text.
+    let shown: Value = serde_json::from_str(json["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(shown, json["structuredContent"]);
 }
 
 #[tokio::test]
-async fn text_answers_read_back() {
+async fn json_answers_read_back() {
     let table = table();
-    let text = tool_call(&table, "rows", "text").await;
-    let structured = text["structuredContent"].clone();
-    assert_eq!(structured["value_in_text"], true);
-    let read: Answer<Option<Rows>> = serde_json::from_value(structured.clone()).unwrap();
-    assert_eq!(read.value(), Some(&None));
-    assert!(read.envelope.value_in_text);
-    assert_eq!(read.envelope.count, Some(Count::exact(3)));
-    // A reader that expects the rows is told where they are.
-    let error = serde_json::from_value::<Answer<Rows>>(structured)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("text part"), "{error}");
     let json = tool_call(&table, "rows", "json").await;
-    let read: Answer<Option<Rows>> =
-        serde_json::from_value(json["structuredContent"].clone()).unwrap();
+    let read: Answer<Rows> = serde_json::from_value(json["structuredContent"].clone()).unwrap();
     assert_eq!(
         read.value(),
-        Some(&Some(Rows {
+        Some(&Rows {
             rows: vec!["row-one-unique".into()]
-        }))
+        })
     );
+    assert_eq!(read.envelope.count, Some(Count::exact(3)));
 }
 
 #[tokio::test]
@@ -291,7 +279,7 @@ async fn error_teaches() {
             "candidates: repo · role\n",
         )
     );
-    let mcp = tool_call(&table, "unknown", "text").await;
+    let mcp = tool_call(&table, "unknown", "json").await;
     assert_eq!(mcp["isError"], true);
     let error = &mcp["structuredContent"]["error"];
     assert_eq!(error["kind"], "unknown_field");

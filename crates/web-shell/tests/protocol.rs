@@ -1,4 +1,4 @@
-use command_surface::{Access, Availability, Deadline, OperationSpec, Request, SseDecoder};
+use command_surface::{Access, Availability, Deadline, OperationSpec, Request};
 use http::{Method, Request as HttpRequest, Response, StatusCode};
 use serde_json::json;
 use web_shell::protocol::{Action, CopyForm, CopyTarget};
@@ -186,25 +186,6 @@ fn assets_validate_cache_and_font_identity() {
     }
 }
 
-#[test]
-fn fragment_event_round_trips_through_shared_sse_decoder() {
-    let update = FragmentUpdate::Append {
-        target: "reader".into(),
-        html: "<p>line\nλ</p>".into(),
-    };
-    let event = update.event("position-3").unwrap();
-    let mut decoder = SseDecoder::default();
-    let events = decoder.push(event.as_bytes()).unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].id.as_deref(), Some("position-3"));
-    assert_eq!(events[0].event, "fragment");
-    assert_eq!(
-        serde_json::from_str::<FragmentUpdate>(&events[0].data).unwrap(),
-        update
-    );
-    assert!(update.event("position\ninjected: yes").is_err());
-}
-
 fn operation(write: bool) -> OperationSpec {
     OperationSpec {
         access: if write { Access::Write } else { Access::Read },
@@ -216,6 +197,36 @@ fn operation(write: bool) -> OperationSpec {
             "read one row",
         )
     }
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[allow(dead_code)]
+struct ReadRow {
+    #[serde(rename = "ref")]
+    reference: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    limit: Option<u32>,
+}
+fn table(write: bool) -> std::sync::Arc<command_surface::OperationDeclarations> {
+    let mut declarations = command_surface::OperationDeclarations::builder(
+        "app",
+        command_surface::Deadlines::default(),
+    );
+    let access = if write { Access::Write } else { Access::Read };
+    declarations
+        .declare_tool(command_surface::ToolFamily {
+            name: "read".into(),
+            access,
+            description: "Read rows".into(),
+            open_world: false,
+            idempotent: true,
+            destructive: write,
+        })
+        .unwrap();
+    declarations
+        .declare::<ReadRow, serde_json::Value>(operation(write), |value, _style| value.to_string())
+        .unwrap();
+    declarations.finish()
 }
 #[test]
 fn actions_are_operation_requests_and_keep_unavailable_reasons() {
@@ -229,53 +240,59 @@ fn actions_are_operation_requests_and_keep_unavailable_reasons() {
         fresh: false,
         format: command_surface::Format::Text,
     };
-    let action = Action::from_operation(
-        &operation(true),
+    let action = Action::from_table(
+        &table(true),
         &Availability::Disabled {
             reason: "source unavailable".into(),
         },
         &request,
-        "app read row".into(),
         None,
     )
     .unwrap();
+    assert_eq!(action.href, None);
     let markup = action.render().into_string();
     assert!(markup.contains("method=\"post\""));
     assert!(markup.contains("name=\"request\""));
     assert!(markup.contains("disabled"));
     assert!(markup.contains("source unavailable"));
-    let read = Action::from_operation(
-        &operation(false),
-        &Availability::Enabled,
-        &request,
-        "app read row".into(),
-        None,
-    )
-    .unwrap()
-    .render()
-    .into_string();
+    let read = Action::from_table(&table(false), &Availability::Enabled, &request, None)
+        .unwrap()
+        .render()
+        .into_string();
     assert!(read.contains("href=\"/v1/read?ref=row%20%26%20%3Cone%3E\""));
     let mut wrong = request.clone();
     wrong.operation = "different".into();
+    assert!(Action::from_table(&table(false), &Availability::Enabled, &wrong, None).is_err());
     assert!(
-        Action::from_operation(
-            &operation(false),
-            &Availability::Enabled,
-            &wrong,
-            "".into(),
-            None
-        )
-        .is_err()
-    );
-    assert!(
-        Action::from_operation(
-            &operation(false),
+        Action::from_table(
+            &table(false),
             &Availability::Enabled,
             &request,
-            "".into(),
             Some("j".into())
         )
         .is_err()
+    );
+}
+
+#[test]
+fn a_read_link_carries_the_envelope_and_repeats_list_items() {
+    let request = Request {
+        operation: "read".into(),
+        arguments: json!({"ref": "row", "tags": ["a b", "c"], "limit": 5}),
+        request_id: "request-1".into(),
+        deadline: Deadline::Milliseconds(2500),
+        budget_tokens: command_surface::TokenBudget::Unlimited,
+        cursor: Some("page:2".into()),
+        fresh: true,
+        format: command_surface::Format::Json,
+    };
+    let action = Action::from_table(&table(false), &Availability::Enabled, &request, None).unwrap();
+    assert_eq!(
+        action.href.as_deref(),
+        Some(
+            "/v1/read?ref=row&tags=a%20b&tags=c&limit=5&cursor=page%3A2&deadline=2500\
+             &budget_tokens=none&fresh=true&format=json"
+        )
     );
 }
 

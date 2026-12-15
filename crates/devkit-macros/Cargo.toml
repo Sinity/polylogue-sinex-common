@@ -17,4 +17,5 @@ quote = "1"
 syn = { version = "2", features = ["full"] }
 
 [dev-dependencies]
+devkit = { path = "../devkit", default-features = false }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"] }

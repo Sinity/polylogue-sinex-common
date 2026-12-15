@@ -492,3 +492,44 @@ async fn typed_access_policy_reads_authenticated_caller_before_execution() {
     );
     assert_eq!(effects.load(Ordering::SeqCst), 1);
 }
+
+struct Answering;
+impl Operation for Answering {
+    type Request = Input;
+    type Response = bool;
+    fn execute(&self, _: Input, _: RequestContext) -> OperationFuture<'_, Answer<bool>> {
+        Box::pin(async { Answer::ok(true) })
+    }
+}
+
+#[test]
+fn a_table_names_every_declared_operation_left_without_a_handler() {
+    let mut declarations = builder();
+    for name in ["first", "second"] {
+        declarations
+            .declare::<Input, bool>(spec(name), |value, _style| value.to_string())
+            .unwrap();
+    }
+    declarations
+        .declare_local::<Input>(OperationSpec {
+            kind: OperationKind::Local,
+            http_route: None,
+            ..OperationSpec::request("here", &["here"], "query", "Local", "Runs locally")
+        })
+        .unwrap();
+    let mut table = OperationTable::new(declarations.finish());
+    assert_eq!(table.unbound(), ["first", "second"]);
+    let failure = table.check_bound().unwrap_err();
+    assert_eq!(failure.kind, FailureKind::NotConfigured);
+    assert!(
+        failure.message.contains("first, second"),
+        "{}",
+        failure.message
+    );
+    table.bind("second", Answering).unwrap();
+    assert_eq!(table.unbound(), ["first"]);
+    assert!(table.check_bound().is_err());
+    table.bind("first", Answering).unwrap();
+    assert!(table.unbound().is_empty());
+    table.check_bound().unwrap();
+}

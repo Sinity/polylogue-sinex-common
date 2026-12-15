@@ -403,7 +403,11 @@ impl Run {
             return self.step(name, |_| Ok(()));
         }
         let mut env = options.env.clone();
-        env.extend(setup(self)?);
+        let started = setup(self)?;
+        // A server the setup started is reaped once it exists.
+        #[cfg(feature = "pg")]
+        crate::pg::Server::prepare_run(&started);
+        env.extend(started);
         let (temp, state, env, junit, config) = self.step(&format!("{name} setup"), |run| {
             let temp = RunTemp::new()?;
             // Tests keep state, such as a history store of runs they start, in a

@@ -189,7 +189,7 @@ def main():
     if not (pkglib / "vector.so").is_file() or not (sharedir / "extension/vector.control").is_file():
         raise RuntimeError("pgvector library or extension control file is missing")
     run([sys.executable, Path(__file__).with_name("smoke.py"), "--scratch", prefix], env=env)
-    entries = {"CARGO_HOME": str(cargo), "RUSTUP_HOME": str(rustup), "PATH": env["PATH"], "LINKING_COMMON": "1", "TMPDIR": str(scratch)}
+    entries = {"CARGO_HOME": str(cargo), "RUSTUP_HOME": str(rustup), "PATH": env["PATH"], "TMPDIR": str(scratch)}
     if bootstrap_kind == "debian13":
         entries |= {key: env[key] for key in ("M4", "BISON_PKGDATADIR")}
     environment = prefix / "env.sh"

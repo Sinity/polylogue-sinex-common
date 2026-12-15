@@ -152,13 +152,14 @@ impl Deliverer {
         deadline: Instant,
     ) -> Completion {
         let view = self.state.presentation(notice, prepared.actions);
+        let snooze = snooze_label();
         let mut actions: Vec<&str> = Vec::new();
         if prepared.actions {
             actions.extend([
                 "default",
                 "Open",
                 "snooze",
-                "Snooze 1h",
+                &snooze,
                 "acknowledge",
                 "Acknowledge",
             ]);
@@ -319,7 +320,45 @@ impl Deliverer {
             },
             event => event,
         };
-        self.state.desktop_event(id, event)
+        let receipts = self.state.desktop_event(id, event);
+        for receipt in &receipts {
+            if let Some(DesktopEvent::OpenReference {
+                reference,
+                activation_token,
+            }) = &receipt.event
+            {
+                self.open(reference, activation_token.as_deref());
+            }
+        }
+        receipts
+    }
+    /// Open a reference through the deployment's open command, with the
+    /// server's activation token so focus moves under Wayland's activation
+    /// rules. It runs beside the deliverer, bounded by the deadline.
+    fn open(&self, reference: &str, activation_token: Option<&str>) {
+        let Some(command) = &self.config.open_command else {
+            return;
+        };
+        let mut process = Command::new(&command.program);
+        process
+            .args(&command.arguments)
+            .arg(reference)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        if let Some(token) = activation_token {
+            process.env("XDG_ACTIVATION_TOKEN", token);
+        }
+        let Ok(mut child) = process.spawn() else {
+            return;
+        };
+        let deadline = self.deadline();
+        tokio::spawn(async move {
+            if timeout_at(deadline, child.wait()).await.is_err() {
+                let _ = child.kill().await;
+            }
+        });
     }
     async fn probe_owner(&mut self) -> Option<String> {
         let connection = self.connection.clone()?;

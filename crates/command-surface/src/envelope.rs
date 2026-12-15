@@ -421,10 +421,6 @@ pub struct Envelope {
     pub collapsed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_tokens: Option<u32>,
-    /// The value is left out because the answer's text part holds it (an
-    /// MCP answer in text format). Read such an answer as `Answer<Option<T>>`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub value_in_text: bool,
 }
 
 impl Envelope {
@@ -609,15 +605,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Answer<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::Error;
         let wire = AnswerWire::<T>::deserialize(deserializer)?;
-        // A value the text part holds is read as `None` by an
-        // `Answer<Option<T>>`; any other value type refuses it.
-        let value = match wire.value {
-            None if wire.envelope.value_in_text => {
-                Some(T::deserialize(ValueInText).map_err(D::Error::custom)?)
-            }
-            value => value,
-        };
-        let outcome = match (wire.outcome, value, wire.error) {
+        let outcome = match (wire.outcome, wire.value, wire.error) {
             (OutcomeName::Error, None, Some(error)) if wire.missing.is_empty() => {
                 Outcome::Error(error)
             }
@@ -656,29 +644,6 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Answer<T> {
         })
     }
 }
-/// Stands for a value an answer's text part holds: an `Option` reads it as
-/// `None`, and every other type refuses it.
-struct ValueInText;
-impl<'de> serde::Deserializer<'de> for ValueInText {
-    type Error = serde::de::value::Error;
-    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
-        Err(serde::de::Error::custom(
-            "the value is in the answer's text part; read it as Answer<Option<T>>",
-        ))
-    }
-    fn deserialize_option<V: serde::de::Visitor<'de>>(
-        self,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        visitor.visit_none()
-    }
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct newtype_struct seq tuple
-        tuple_struct map struct enum identifier ignored_any
-    }
-}
-
 impl<T: JsonSchema> JsonSchema for Answer<T> {
     fn schema_name() -> Cow<'static, str> {
         format!("Answer_for_{}", T::schema_name()).into()

@@ -1503,6 +1503,33 @@ impl OperationTable {
     pub fn declarations(&self) -> &Arc<OperationDeclarations> {
         &self.declarations
     }
+    /// Declared operations that have no handler yet, in declaration order.
+    /// Local rows run in the calling process and need none.
+    pub fn unbound(&self) -> Vec<&str> {
+        self.declarations
+            .descriptions()
+            .iter()
+            .zip(&self.rows)
+            .filter(|(_, row)| row.is_none())
+            .map(|(description, _)| description.spec.name.as_str())
+            .collect()
+    }
+    /// Refuse a table with an operation declared but never bound. A product
+    /// checks once its bindings are done, so a missing handler fails at
+    /// startup rather than on the first call to it.
+    pub fn check_bound(&self) -> Result<(), Failure> {
+        let unbound = self.unbound();
+        if unbound.is_empty() {
+            return Ok(());
+        }
+        Err(Failure::new(
+            FailureKind::NotConfigured,
+            format!(
+                "declared operations have no handler: {}",
+                unbound.join(", ")
+            ),
+        ))
+    }
     pub fn bind<O: Operation>(&mut self, name: &str, operation: O) -> Result<(), Failure> {
         let index = self.binding(
             name,

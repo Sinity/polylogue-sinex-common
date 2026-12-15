@@ -107,7 +107,9 @@ impl StepDeclarations {
     /// Split and type-check one step. `local` may consume a product option by
     /// advancing its index to the last consumed word and returning true.
     /// A required positional consumes a verb-looking word; an optional one
-    /// leaves it for the next step. `--` makes the following positional literal.
+    /// leaves it for the next step. `--` ends option parsing, as in
+    /// [`Self::parse_step`]: each later word fills the next positional
+    /// literally, and the step ends when none is left.
     pub fn split_step<E>(
         &self,
         args: &[String],
@@ -133,25 +135,33 @@ impl StepDeclarations {
         let mut index = start + 1;
         let mut words = Vec::new();
         let mut argument_words = Vec::new();
+        let mut literal = false;
         while index < args.len() {
+            if literal {
+                let Some((field, _)) = positionals.get(positional) else {
+                    break;
+                };
+                argument_words.push(ArgumentWord {
+                    field: field.name.clone(),
+                    index,
+                    positional: true,
+                    literal: true,
+                });
+                words.push(args[index].clone());
+                positional += 1;
+                index += 1;
+                continue;
+            }
             if local(declaration.verb(), args, &mut index).map_err(SplitError::Local)? {
                 index += 1;
                 continue;
             }
             if args[index] == "--" && positional < positionals.len() {
+                if index + 1 == args.len() {
+                    return Err(SplitError::MissingValue { index });
+                }
                 words.push("--".into());
-                index += 1;
-                let value = args
-                    .get(index)
-                    .ok_or(SplitError::MissingValue { index: index - 1 })?;
-                argument_words.push(ArgumentWord {
-                    field: positionals[positional].0.name.clone(),
-                    index,
-                    positional: true,
-                    literal: true,
-                });
-                words.push(value.clone());
-                positional += 1;
+                literal = true;
                 index += 1;
                 continue;
             }
