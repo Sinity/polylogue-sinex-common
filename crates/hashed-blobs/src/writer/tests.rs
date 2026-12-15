@@ -77,11 +77,10 @@ pub(super) fn large() -> Vec<u8> {
 }
 /// Whether the file system under `dir` shares extents between files.
 pub(super) fn reflinks(dir: &std::path::Path) -> bool {
-    use std::os::fd::AsRawFd;
     let mut source = tempfile::tempfile_in(dir).unwrap();
     source.write_all(&[7; 8192]).unwrap();
     let target = tempfile::tempfile_in(dir).unwrap();
-    unsafe { libc::ioctl(target.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 }
+    rustix::fs::ioctl_ficlone(&target, &source).is_ok()
 }
 #[test]
 fn crash_leaves_only_a_tail_at_append_clone_sync_commit_and_truncate() {

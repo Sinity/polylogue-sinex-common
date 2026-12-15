@@ -806,6 +806,7 @@ dependencies = [
  "devkit",
  "hkdf",
  "libc",
+ "rustix",
  "sha2",
  "tempfile",
  "zstd",

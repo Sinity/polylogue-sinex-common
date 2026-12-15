@@ -1,12 +1,13 @@
 //! The single append owner and its dedicated durability thread.
 use crate::{codec, Error, Extent, Hash, Prepared, Result};
+use rustix::fs::{Mode, OFlags};
 use std::{
     collections::{HashMap, VecDeque},
     ffi::{CStr, CString, OsStr},
     fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::Path,
@@ -141,9 +142,8 @@ impl SegmentWriter {
         };
         // An advisory exclusive lock names the actual file, and is inherited
         // by the durability worker's duplicate descriptor.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(io::Error::from)?;
         let length = file.metadata()?.len();
         if length < committed_end {
             return Err(Error::Corrupt {
@@ -423,7 +423,12 @@ fn clone_into(segment: &File, source: &File, end: u64, len: u64) -> Result<Optio
             dest_offset: offset,
         };
         segment.set_len(offset)?;
-        if unsafe { libc::ioctl(segment.as_raw_fd(), libc::FICLONERANGE, &request) } == 0 {
+        // rustix wraps only the whole-file FICLONE; this ranged form is the
+        // crate's one unsafe call. `request` outlives the call, and the kernel
+        // only reads it.
+        #[allow(unsafe_code)]
+        let cloned = unsafe { libc::ioctl(segment.as_raw_fd(), libc::FICLONERANGE, &request) } == 0;
+        if cloned {
             #[cfg(test)]
             boundary("clone");
             return Ok(Some(offset));
@@ -503,26 +508,30 @@ fn validate_punch(segment: &str, end: u64, extent: &Extent) -> Result<()> {
     Ok(())
 }
 fn punch(file: &File, extent: &Extent) -> Result<()> {
-    let offset = i64::try_from(extent.offset)
-        .map_err(|_| Error::Refused("punch offset exceeds filesystem address space".into()))?;
-    let len = i64::try_from(extent.len)
-        .map_err(|_| Error::Refused("punch length exceeds filesystem address space".into()))?;
+    let (offset, len) = (extent.offset, extent.len);
+    if i64::try_from(offset).is_err() {
+        return Err(Error::Refused(
+            "punch offset exceeds filesystem address space".into(),
+        ));
+    }
+    if i64::try_from(len).is_err() {
+        return Err(Error::Refused(
+            "punch length exceeds filesystem address space".into(),
+        ));
+    }
     if len == 0 {
         return Ok(());
     }
     #[cfg(target_os = "linux")]
     {
-        if unsafe {
-            libc::fallocate(
-                file.as_raw_fd(),
-                libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE,
-                offset,
-                len,
-            )
-        } != 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        use rustix::fs::FallocateFlags;
+        rustix::fs::fallocate(
+            file,
+            FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE,
+            offset,
+            len,
+        )
+        .map_err(io::Error::from)?;
         Ok(())
     }
     #[cfg(not(target_os = "linux"))]
@@ -553,17 +562,12 @@ fn shared_directory(root: &Path, relative: &Path) -> Result<Option<(File, u32)>>
     // there, so do not follow symlinks into another tree while setting modes.
     for component in relative.components() {
         let name = entry_name(component.as_os_str())?;
-        let created = if unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o700) } == 0
-        {
-            true
-        } else {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error.into());
-            }
-            false
+        let created = match rustix::fs::mkdirat(&directory, name.as_c_str(), Mode::from(0o700)) {
+            Ok(()) => true,
+            Err(rustix::io::Errno::EXIST) => false,
+            Err(error) => return Err(io::Error::from(error).into()),
         };
-        let child = open_at(&directory, &name, libc::O_DIRECTORY, 0)?;
+        let child = open_at(&directory, &name, OFlags::DIRECTORY, 0)?;
         if created {
             share_entry(&child, group, 0o2750)?;
             directory.sync_all()?;
@@ -579,14 +583,14 @@ fn open_shared_segment(
     allow_create: bool,
 ) -> io::Result<(File, bool)> {
     if allow_create {
-        let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
+        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL;
         match open_at(directory, name, flags, 0o600) {
             Ok(file) => return Ok((file, true)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
     }
-    Ok((open_at(directory, name, libc::O_RDWR, 0)?, false))
+    Ok((open_at(directory, name, OFlags::RDWR, 0)?, false))
 }
 
 fn entry_name(name: &OsStr) -> io::Result<CString> {
@@ -594,30 +598,19 @@ fn entry_name(name: &OsStr) -> io::Result<CString> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
-fn open_at(
-    directory: &File,
-    name: &CStr,
-    flags: libc::c_int,
-    mode: libc::c_uint,
-) -> io::Result<File> {
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            flags | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            mode,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // The successful open returned a new, owned descriptor.
-    Ok(unsafe { File::from_raw_fd(fd) })
+fn open_at(directory: &File, name: &CStr, flags: OFlags, mode: u32) -> io::Result<File> {
+    let fd = rustix::fs::openat(
+        directory,
+        name,
+        flags | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::from(mode),
+    )?;
+    Ok(File::from(fd))
 }
 
 fn share_entry(entry: &File, group: u32, mode: u32) -> Result<()> {
     let metadata = entry.metadata()?;
-    if metadata.gid() != group || metadata.uid() != unsafe { libc::geteuid() } {
+    if metadata.gid() != group || metadata.uid() != rustix::process::geteuid().as_raw() {
         return Err(Error::Refused(
             "new segment entry has unexpected ownership".into(),
         ));
