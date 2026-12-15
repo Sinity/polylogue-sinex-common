@@ -158,10 +158,10 @@ impl Preparation {
         self.frame = frame;
         Ok(self)
     }
-    pub fn plain(&self, reader: impl Read, level: i32) -> Result<Prepared> {
-        self.plain_checked(reader, level, || Ok(()))
-    }
-    pub(crate) fn plain_checked<E: From<Error>>(
+    /// Encode `reader` as plain frames in an anonymous scratch file. `check`
+    /// runs before each input read and through finalization; its error
+    /// abandons the preparation.
+    pub fn plain_checked<E: From<Error>>(
         &self,
         reader: impl Read,
         level: i32,
@@ -169,10 +169,6 @@ impl Preparation {
     ) -> std::result::Result<Prepared, E> {
         let file = tempfile::tempfile_in(&self.scratch).map_err(Error::Io)?;
         self.plain_into_checked(file, reader, level, check)
-    }
-    /// Write the existing encoding to a caller-owned inode, without syncing it.
-    pub fn plain_into(&self, file: File, reader: impl Read, level: i32) -> Result<Prepared> {
-        self.plain_into_checked(file, reader, level, || Ok(()))
     }
     /// Stream a serializer directly into the existing encoded frames.
     /// Finish returns the appendable descriptor; the product owns durability.
@@ -196,7 +192,8 @@ impl Preparation {
             failed: false,
         })
     }
-    pub(crate) fn plain_into_checked<E: From<Error>>(
+    /// Write the plain encoding to a caller-owned inode, without syncing it.
+    pub fn plain_into_checked<E: From<Error>>(
         &self,
         file: File,
         mut reader: impl Read,
@@ -220,9 +217,8 @@ impl Preparation {
         check()?;
         writer.finish_checked(check)
     }
-    pub fn sealed(&self, reader: impl Read + Seek, level: i32, key: &DataKey) -> Result<Prepared> {
-        self.sealed_checked(reader, level, key, || Ok(()))
-    }
+    /// Encode `reader` as sealed frames in an anonymous scratch file, reading
+    /// it twice from its current position. `check` runs between frames.
     pub fn sealed_checked<E: From<Error>>(
         &self,
         reader: impl Read + Seek,
@@ -233,16 +229,8 @@ impl Preparation {
         let file = tempfile::tempfile_in(&self.scratch).map_err(Error::Io)?;
         self.sealed_into_checked(file, reader, level, key, check)
     }
-    pub fn sealed_into(
-        &self,
-        file: File,
-        reader: impl Read + Seek,
-        level: i32,
-        key: &DataKey,
-    ) -> Result<Prepared> {
-        self.sealed_into_checked(file, reader, level, key, || Ok(()))
-    }
-    pub(crate) fn sealed_into_checked<E: From<Error>>(
+    /// Write the sealed encoding to a caller-owned inode, without syncing it.
+    pub fn sealed_into_checked<E: From<Error>>(
         &self,
         mut file: File,
         mut reader: impl Read + Seek,

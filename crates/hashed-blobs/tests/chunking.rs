@@ -45,9 +45,14 @@ impl Store {
     }
     fn plan(&self, bytes: &[u8], sizes: ChunkSizes, key: Option<&DataKey>) -> Chunked {
         self.preparation
-            .chunked(bytes, 3, sizes, key, |hash| {
-                Ok(self.index.get(hash).cloned())
-            })
+            .chunked_checked(
+                bytes,
+                3,
+                sizes,
+                key,
+                |hash| Ok(self.index.get(hash).cloned()),
+                || Ok::<_, hashed_blobs::Error>(()),
+            )
             .unwrap()
     }
     fn commit(&mut self, entries: Vec<GroupEntry>) -> Vec<Extent> {
@@ -285,9 +290,14 @@ fn stored_chunks_are_not_prepared_again() {
         .unwrap();
     let burst = store
         .preparation
-        .chunked(&other[..], 3, small(), None, |hash| {
-            Ok(store.writer.uncommitted(hash))
-        })
+        .chunked_checked(
+            &other[..],
+            3,
+            small(),
+            None,
+            |hash| Ok(store.writer.uncommitted(hash)),
+            || Ok::<_, hashed_blobs::Error>(()),
+        )
         .unwrap();
     assert_eq!(burst.new_chunks(), (0, 0));
     let group = store
@@ -305,11 +315,14 @@ fn a_wrong_index_answer_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::new(dir.path());
     let stored = store.store(b"some other blob", small(), None);
-    let result = store
-        .preparation
-        .chunked(&noise(5_000, 41)[..], 3, small(), None, |_| {
-            Ok(Some(stored[0].clone()))
-        });
+    let result = store.preparation.chunked_checked(
+        &noise(5_000, 41)[..],
+        3,
+        small(),
+        None,
+        |_| Ok(Some(stored[0].clone())),
+        || Ok::<_, hashed_blobs::Error>(()),
+    );
     assert!(result.is_err());
 }
 
