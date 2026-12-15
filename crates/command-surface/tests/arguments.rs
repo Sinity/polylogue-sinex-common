@@ -825,3 +825,25 @@ fn http_query_repeats_text_list_items_and_falls_back_to_the_canonical_form() {
         ]
     );
 }
+
+/// The canonical `arguments` form sorts object keys at every depth, so the
+/// pairs do not depend on whether serde_json keeps insertion order.
+#[test]
+fn http_query_canonical_arguments_sort_keys_at_every_depth() {
+    let table = table();
+    let request = RunnableRequest::new(
+        "exec",
+        json!({"command": [], "b": {"y": 1, "x": [{"q": 1, "p": 2}]}}),
+        "r-3",
+    );
+    assert_eq!(
+        table.http_query(&request).unwrap(),
+        vec![
+            ("operation".to_owned(), "exec".to_owned()),
+            (
+                "arguments".to_owned(),
+                r#"{"b":{"x":[{"p":2,"q":1}],"y":1},"command":[]}"#.to_owned()
+            ),
+        ]
+    );
+}

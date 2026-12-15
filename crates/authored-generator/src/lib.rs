@@ -1,7 +1,7 @@
 //! The shared history generator: random histories of revisions, forks,
-//! conflict resolutions within one record and across two records (kept in
-//! the first by root, as one uniqueness slot's values are), withdrawals of
-//! revisions and roots, and withdrawals of withdrawals. Both products replay them into their stores and check
+//! conflict resolutions, withdrawals of revisions and roots, and withdrawals
+//! of withdrawals; [`history_across_roots`] also resolves two records into
+//! the first by root, as one uniqueness slot's values are. Both products replay them into their stores and check
 //! their stored current revisions against [`History::states`].
 //!
 //! Records are produced in an order in which every link names an earlier
@@ -29,20 +29,30 @@ enum Step {
     Withdraw(Vec<(u16, bool)>),
 }
 
-fn step() -> impl Strategy<Value = Step> {
+fn step(across_roots: u32) -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => Just(Step::New),
         4 => (any::<u16>(), proptest::option::of(any::<u16>()))
             .prop_map(|(first, second)| Step::Revise(first, second)),
-        1 => (any::<u16>(), any::<u16>()).prop_map(|(first, second)| Step::Resolve(first, second)),
+        across_roots => (any::<u16>(), any::<u16>())
+            .prop_map(|(first, second)| Step::Resolve(first, second)),
         3 => proptest::collection::vec((any::<u16>(), any::<bool>()), 1..3)
             .prop_map(Step::Withdraw),
     ]
 }
 
-/// Histories of up to `max_records` records.
+/// Histories of up to `max_records` records, every revision within one
+/// record.
 pub fn history(max_records: usize) -> impl Strategy<Value = History> {
-    proptest::collection::vec(step(), 0..=max_records).prop_map(build)
+    proptest::collection::vec(step(0), 0..=max_records).prop_map(build)
+}
+
+/// Histories that also resolve the current heads of two records into the
+/// first by root, as one uniqueness slot's conflicting values are resolved,
+/// and withdraw such resolvers. A product replaying these must store the
+/// two records as holders of one slot of a single-valued kind.
+pub fn history_across_roots(max_records: usize) -> impl Strategy<Value = History> {
+    proptest::collection::vec(step(1), 0..=max_records).prop_map(build)
 }
 
 fn pick<T: Clone>(items: &[T], choice: u16) -> Option<T> {

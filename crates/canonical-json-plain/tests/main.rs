@@ -8,7 +8,7 @@ use serde_json::Value;
 /// the step that builds this package alone, makes a unified build an error
 /// instead of a reason to stand down.
 fn plain() -> bool {
-    let plain = serde_json::from_str::<Value>("1.50").unwrap().to_string() == "1.5";
+    let plain = serde_json::from_str::<Value>("1.50").unwrap() == serde_json::json!(1.5);
     if std::env::var_os("CANONICAL_JSON_PLAIN").is_some() {
         assert!(plain, "serde_json was built with arbitrary_precision");
     }
