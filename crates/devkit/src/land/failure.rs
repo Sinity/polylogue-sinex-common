@@ -1,5 +1,5 @@
-//! A cone suggests which groups to stage next. It is never proof that a
-//! particular head failed, or permission to merge an untested remainder.
+//! Match failed tests to the changes that could affect them. Only a check
+//! of a change alone can establish that it fails on the current base.
 use super::output;
 use crate::{
     TestStatus, junit,

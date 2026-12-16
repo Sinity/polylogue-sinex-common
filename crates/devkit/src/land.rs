@@ -119,7 +119,7 @@ fn prefixes(len: usize) -> Vec<Vec<usize>> {
     lengths.into_iter().map(|n| (0..n).collect()).collect()
 }
 
-// A cone is a reason to isolate a change, never proof that it broke a test.
+// Check suspects separately before blaming any change for a failed test.
 fn isolation(len: usize, suspects: &[usize]) -> Vec<Vec<usize>> {
     let mut rest = vec![];
     let mut groups = vec![];

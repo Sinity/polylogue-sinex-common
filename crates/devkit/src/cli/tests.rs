@@ -220,3 +220,14 @@ fn status_without_runs_answers_json_and_diagnostic_levels_are_closed() {
     };
     assert_eq!(level, Level::Error);
 }
+
+#[test]
+fn reproduce_takes_the_job_number_from_the_queue_comment() {
+    let help = Cli::try_parse_from(["xtask", "reproduce", "--help"])
+        .err()
+        .expect("requested help");
+    assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+    assert!(help.to_string().contains("reproduce <JOB>"));
+    let cli = Cli::try_parse_from(["xtask", "reproduce", "42"]).unwrap();
+    assert!(matches!(cli.command, Command::Reproduce { job: 42 }));
+}

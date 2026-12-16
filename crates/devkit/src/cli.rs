@@ -37,7 +37,7 @@ pub enum Command {
         base: String,
     },
     /// Recheck a local gate job at its original commit without merging.
-    Reproduce { run: u64 },
+    Reproduce { job: u64 },
     /// Check and land a pull request, verify it without merging, or run the queue.
     Land {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -292,9 +292,9 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
     let json = command.json();
     let result = match command {
-        Command::Reproduce { run } => std::env::set_current_dir(&root)
+        Command::Reproduce { job } => std::env::set_current_dir(&root)
             .map_err(|e| e.to_string())
-            .and_then(|()| crate::land::reproduce(project, run)),
+            .and_then(|()| crate::land::reproduce(project, job)),
         Command::Land { arguments } => std::env::set_current_dir(&root)
             .map_err(|e| e.to_string())
             .and_then(|()| crate::land::run(&arguments)),
