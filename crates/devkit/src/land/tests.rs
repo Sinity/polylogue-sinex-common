@@ -16,14 +16,11 @@ fn suspects_are_isolated_and_remainder_keeps_order() {
 fn never_joins_independent_greens_or_blames_a_red_combination() {
     let results: &[(&[usize], bool)] = &[(&[0], true), (&[0, 1], false), (&[1], true)];
     assert_eq!(
-        disposition(2, results.iter().copied()),
+        disposition(results.iter().copied()),
         (vec![], Some([0].as_slice()))
     );
     let results: &[(&[usize], bool)] = &[(&[0], false), (&[0, 1], true)];
-    assert_eq!(
-        disposition(2, results.iter().copied()),
-        (vec![], Some([0, 1].as_slice()))
-    );
+    assert_eq!(disposition(results.iter().copied()), (vec![0], None));
 }
 
 #[test]
@@ -35,7 +32,7 @@ fn a_red_head_is_sent_back_only_with_its_own_evidence() {
         (&[0, 2], true),
     ];
     assert_eq!(
-        disposition(3, results.iter().copied()),
+        disposition(results.iter().copied()),
         (vec![1], Some([0, 2].as_slice()))
     );
 }

@@ -7,6 +7,7 @@ use std::{path::PathBuf, process::Command};
 pub(super) const CONTEXT: &str = "local-check";
 #[derive(Clone)]
 pub(super) struct Check {
+    commit: String,
     pub job: Job,
     pub junit: Option<PathBuf>,
     pub digest: Option<String>,
@@ -126,10 +127,18 @@ fn parse(
         (Some(4), Some("failure"), Some(false)) => None,
         _ => return Err(format!("job {job} incomplete or unverified")),
     };
-    Ok(Check { job, junit, digest })
+    Ok(Check {
+        commit: commit.into(),
+        job,
+        junit,
+        digest,
+    })
 }
 
 pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), String> {
+    if head != check.commit {
+        return Err("check belongs to a different commit".into());
+    }
     let digest = check.digest.as_ref().ok_or("no verified result")?;
     let description = format!("Host verified {head:.12} · {digest}");
     let response: Value = serde_json::from_str(&cmd(

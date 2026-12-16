@@ -254,13 +254,23 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | proposal | a proposed set of targets to compare; each chosen target carries the reason it was chosen (`Choice` in code) |
 | uncompared | a target that no counted judgment names yet |
 
+## Landing
+
+| Name | Meaning |
+|---|---|
+| head | the exact commit submitted in one pull request |
+| base | the default branch commit the queue starts from |
+| batch | an ordered selection of pull requests checked together on the base |
+| prefix | a batch consisting of the first changes in queue order |
+| suspect | a change that could affect a failed test and needs a separate check before the queue can reject it |
+| send back | report a check that failed for one change and wait for a different head |
+
 ## Development runs
 
 | Name | Meaning |
 |---|---|
 | run | one `xtask` invocation, recorded in the history store |
 | job | one operation submitted to AgentCTL. The queue pairs its task number and stable job ID as `TASK_NUMBER/JOB_ID` for `cargo xtask reproduce JOB` |
-| suspect | a change that could affect a failed test and needs a separate check before the queue can reject it |
 | run stage | one timed step of a run |
 | tree | the Git tree object of a run's HEAD; with the hash of uncommitted changes it says what a run tested |
 | fixture | a value `#[devkit::test]` creates for a test parameter |

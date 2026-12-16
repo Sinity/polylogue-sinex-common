@@ -201,24 +201,36 @@ the signed result’s digest on that head only. A changed commit needs a new che
 even if its tree is identical. Private keys, reports and test output stay
 on the host. Nightly CI is independent of the required status.
 
-Git builds deterministic local squash commits on the current base. The
-queue stages the first change, the first half rounded up and the entire
-batch in parallel. An already verified head with the same tree covers
-its single-change proposal. A red combination gets one more parallel
-round. Devkit matches JUnit failures to each head's affected tests,
-checks suspects separately and checks the remainder together. An unknown
-failure expands the selection to all heads. Only an individual failure
-sends a change back. A new head requeues it. The queue never retries a
-failed job automatically. Copy the complete `cargo xtask reproduce JOB`
-command from the comment to check the original commit again without
+Git builds a chain of local squash commits on the current base. The
+queue checks the first change, the first half rounded up and the entire
+batch in parallel. A verified head with the same tree covers its
+single-change batch. For a failed batch, devkit matches JUnit failures
+to the tests each change could affect. It checks those changes separately
+and the remainder together. When a failure is unexplained, it checks
+each change alone.
+
+AgentCTL keeps completed failures by commit as well as signed successes.
+An interruption cannot turn a failure into another automatic test attempt.
+Before sending a change back, the queue checks that it failed alone, the
+base passed, and both the base and that head are still current. It posts
+the failure before revalidating the other heads. If the base also fails,
+the queue leaves the change open and can still land a fix for the base.
+
+A new head requeues a change. Copy the complete `cargo xtask reproduce JOB`
+command from a failure comment to check the original commit again without
 publishing or merging. `JOB` pairs the task number with a stable job ID
 (`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
-The queue selects one green group, preferring the largest then earliest.
-It checks the base and heads again, merges the exact heads in order and
-compares every resulting tree to the proposal. It never combines separate
-green results into an untested tree. An interruption or incomplete result
-cannot authorize a merge.
+The queue selects the largest passing batch without a failed single,
+preferring earlier changes on a tie. It never joins independent passes.
+For one change it requests a protected squash merge of the submitted head
+and verifies the resulting tree. For several changes it publishes the signed
+status on the checked batch tip, revalidates its heads and base, then
+fast-forwards the protected branch to that exact commit in one atomic push.
+If the server refuses the push, no part of the batch lands. The queue
+closes each included PR with a link to the landed commit because the linear
+squashes do not include the original commits as parents. A publication or
+confirmation error stops the controller.
 
 ## History
 
