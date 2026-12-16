@@ -60,7 +60,7 @@ impl Operation for Sample {
     fn execute(&self, request: Read, context: RequestContext) -> OperationFuture<'_, Answer<Rows>> {
         Box::pin(async move {
             self.active.fetch_add(1, Ordering::SeqCst);
-            let _active = Active(self.active.clone());
+            let _active: Active = Active(self.active.clone());
             context.progress("scan", 42, None).unwrap();
             if request.wait {
                 std::future::pending::<()>().await;

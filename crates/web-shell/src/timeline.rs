@@ -177,8 +177,10 @@ pub struct Days {
 }
 impl Days {
     pub fn new(time_zone: &str, day_start: jiff::civil::Time) -> Result<Self, TimelineError> {
-        let zone = jiff::tz::TimeZone::get(time_zone)
-            .map_err(|_zone| TimelineError::UnknownTimeZone(time_zone.to_owned()))?;
+        // The public error identifies the unavailable zone without exposing host database paths.
+        let Ok(zone) = jiff::tz::TimeZone::get(time_zone) else {
+            return Err(TimelineError::UnknownTimeZone(time_zone.to_owned()));
+        };
         Ok(Self {
             name: time_zone.to_owned(),
             zone,

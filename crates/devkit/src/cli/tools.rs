@@ -29,7 +29,7 @@ pub enum Tools {
     Doctor,
     /// Execute a prebuilt command on a private copy of product state.
     Lab {
-        #[arg(long,value_parser=["polylogue","sinex"])]
+        #[arg(long)]
         product: Option<String>,
         #[arg(required = true, last = true)]
         command: Vec<String>,
@@ -46,10 +46,11 @@ pub enum Tools {
     Vm(crate::vm::Vm),
 }
 
-/// Generation deliberately changes the checkout, so it has no immutable test receipt.
+/// Generation edits the checkout and is separate from test recording.
 pub fn tools(
     project: &str,
     command: Tools,
+    products: &[&str],
     scenarios: &[&str],
     generate: impl FnOnce(bool) -> Result<(), String>,
 ) -> ExitCode {
@@ -57,17 +58,15 @@ pub fn tools(
         Tools::Gen { check } => generate(check),
         Tools::Doctor => doctor(),
         Tools::Lab { product, command } => {
-            let product = product.as_deref().unwrap_or(project);
-            if !matches!(product, "polylogue" | "sinex")
-                || (project != "polylogue-sinex-common" && product != project)
-            {
-                Err("choose the product's own lab, or specify --product in common".into())
-            } else {
-                status(
-                    Command::new("labd")
-                        .args(["run", product, "--"])
-                        .args(command),
-                )
+            let selected = product.as_deref().or(match products {
+                [only] => Some(*only),
+                _ => None,
+            });
+            match selected {
+                Some(name) if products.contains(&name) => {
+                    status(Command::new("labd").args(["run", name, "--"]).args(command))
+                }
+                _ => Err(format!("choose --product from {}", products.join(", "))),
             }
         }
         Tools::Vm(options) => {
@@ -177,3 +176,40 @@ fn doctor() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// Consume the JSON exported by the product's operations example. The
+/// declarations remain the only stored copy of the protocol.
+pub fn operations(package: &str) -> Result<(), String> {
+    let json = output(crate::cargo_command().args([
+        "run",
+        "--locked",
+        "--quiet",
+        "-p",
+        package,
+        "--example",
+        "operations",
+    ]))?;
+    validate_operations(&json)
+}
+
+fn validate_operations(json: &[u8]) -> Result<(), String> {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(json).map_err(|e| format!("operation table: {e}"))?;
+    if rows.is_empty() {
+        return Err("empty operation table".into());
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for row in &rows {
+        let name = row["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("operation without a name")?;
+        if !names.insert(name) {
+            return Err(format!("duplicate operation {name}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -212,7 +212,11 @@ impl Input {
         let fd = match unsafe { AsyncFd::register(fd) }.map_err(io::Error::from) {
             Ok(fd) => fd,
             Err(error) => {
-                let _restore = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
+                if let Err(restore) = rustix::fs::fcntl_setfl(std::io::stdin(), flags) {
+                    return Err(io::Error::other(format!(
+                        "register stdin: {error}, restore flags: {restore}"
+                    )));
+                }
                 return Err(error);
             }
         };
@@ -230,7 +234,9 @@ impl Input {
 impl Drop for Input {
     /// The description is shared with whoever else holds standard input.
     fn drop(&mut self) {
-        let _restore = rustix::fs::fcntl_setfl(self.fd.get_ref(), self.flags);
+        if let Err(error) = rustix::fs::fcntl_setfl(self.fd.get_ref(), self.flags) {
+            eprintln!("cannot restore stdin flags after MCP session: {error}");
+        }
     }
 }
 
@@ -435,13 +441,19 @@ fn replace(relaunch: &Relaunch, session: &Mutex<Session>, continuation: &OsStr) 
     if let Err(error) = rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()) {
         return error.into();
     }
-    if let Some(flags) = session.stdin_flags {
-        let _restore = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
+    if let Some(flags) = session.stdin_flags
+        && let Err(error) = rustix::fs::fcntl_setfl(std::io::stdin(), flags)
+    {
+        return error.into();
     }
     let error = command.exec();
-    if let Some(flags) = session.stdin_flags {
-        let _restore =
-            rustix::fs::fcntl_setfl(std::io::stdin(), flags | rustix::fs::OFlags::NONBLOCK);
+    if let Some(flags) = session.stdin_flags
+        && let Err(restore) =
+            rustix::fs::fcntl_setfl(std::io::stdin(), flags | rustix::fs::OFlags::NONBLOCK)
+    {
+        return io::Error::other(format!(
+            "relaunch: {error}, restore nonblocking stdin: {restore}"
+        ));
     }
     drop(session);
     error

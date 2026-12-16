@@ -516,7 +516,7 @@ fn readers_keep_extents_open_while_writer_appends() {
         .unwrap();
     let mut head = [0; 7];
     held.read_exact(&mut head).unwrap();
-    let _later = put(&mut writer, &p, b"append concurrently held extent");
+    let _later: Extent = put(&mut writer, &p, b"append concurrently held extent");
     held.seek(SeekFrom::Start(0)).unwrap();
     let mut bytes = Vec::new();
     held.read_to_end(&mut bytes).unwrap();
@@ -685,7 +685,7 @@ fn large_encodings_are_placed_by_reference_where_the_file_system_shares_extents(
     drop(writer);
 
     // Reopening at the committed end keeps every extent readable.
-    let _writer = open(root, after.end());
+    let _writer: SegmentWriter = open(root, after.end());
     let reader = Reader::new(root);
     assert_eq!(
         reader.read(std::slice::from_ref(&small), None).unwrap(),
@@ -742,7 +742,7 @@ fn a_large_encoding_changed_after_preparation_is_refused() {
         .append_group(std::iter::once(Ok(changed)), |_| Ok(None))
         .is_err());
     drop(writer);
-    let _writer = open(root, first.end());
+    let _writer: SegmentWriter = open(root, first.end());
     assert_eq!(
         fs::metadata(root.join("segment.zst")).unwrap().len(),
         first.end()

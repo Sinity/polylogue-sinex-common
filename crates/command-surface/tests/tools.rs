@@ -52,10 +52,9 @@ impl StreamOperation for Follow {
         _: RequestContext,
     ) -> OperationFuture<'_, Result<EventReceiver<u64>, Failure>> {
         Box::pin(async move {
-            let count: u64 = request
-                .text
-                .parse()
-                .map_err(|_cause| Failure::new(FailureKind::BadValue, "not a count"))?;
+            let count: u64 = request.text.parse().map_err(|error| {
+                Failure::new(FailureKind::BadValue, format!("not a count: {error}"))
+            })?;
             let (sender, receiver) = tokio::sync::mpsc::channel(8);
             for n in 1..=count {
                 sender.try_send(Ok(n)).unwrap();
@@ -710,11 +709,13 @@ async fn streams_reach_the_command_line_and_the_socket() {
     };
     let ((), received) = tokio::join!(
         async {
-            let _server_exit = tokio::time::timeout(
+            tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 table.serve_socket(server),
             )
-            .await;
+            .await
+            .expect("socket server must exit after disconnect")
+            .unwrap();
         },
         reading
     );

@@ -452,11 +452,14 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
 /// standard output, `{"error": {"message": ...}}`, and standard error stays
 /// empty; otherwise the message goes to standard error.
 fn report(error: String, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let _reported = if json {
+    // A broken output stream cannot report its own failure. Preserve the
+    // failing exit code without writing JSON diagnostics to a second stream.
+    if json {
         writeln!(out, "{}", json!({"error": {"message": error}}))
     } else {
         writeln!(err, "{error}")
-    };
+    }
+    .ok();
     ExitCode::FAILURE
 }
 

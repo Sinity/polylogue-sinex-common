@@ -180,8 +180,8 @@ fn failed_databases_are_kept_newest_first_in_a_fixed_set() {
             panic!("the test failed");
         }));
         assert!(outcome.is_err());
-        let _cleanup = session.kill();
-        let _cleanup = session.wait();
+        session.kill().unwrap();
+        session.wait().unwrap();
     }
     assert_eq!(
         test_databases(&server, "ring"),
@@ -202,7 +202,7 @@ fn failed_databases_are_kept_newest_first_in_a_fixed_set() {
     // With none kept, a failed database stays in its slot until it is taken.
     let none = Slots { failed: 0, ..slots };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _database = take(&server, &databases.template, Family::Ordinary, &none);
+        let _database: TestDatabase = take(&server, &databases.template, Family::Ordinary, &none);
         panic!("the test failed");
     }));
     assert!(outcome.is_err());

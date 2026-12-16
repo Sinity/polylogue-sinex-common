@@ -181,7 +181,8 @@ proptest! {
     }
     #[test]
     fn arbitrary_cursor_bytes_never_panic(text in ".*") {
-        let _decoded=CursorSeal::new([3;32]).open(&SealedCursor::from_wire(text),QueryId([0;32]), resolve_zone, |_|true);
+        // Any authenticated result or refusal is valid. A panic on hostile input is not.
+        CursorSeal::new([3;32]).open(&SealedCursor::from_wire(text),QueryId([0;32]), resolve_zone, |_|true).ok();
     }
 }
 

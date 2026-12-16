@@ -244,7 +244,9 @@ impl Deliverer {
             Ok(Ok(status)) => AttemptResult::NotSent(format!("command_exit:{status}")),
             Ok(Err(_)) => AttemptResult::Unknown,
             Err(_) => {
-                let _cleanup = child.kill().await;
+                // Neither killing the command nor a racing exit can prove delivery.
+                // kill_on_drop retries termination if the explicit kill fails.
+                child.kill().await.ok();
                 AttemptResult::Unknown
             }
         }
@@ -271,13 +273,16 @@ impl Deliverer {
         };
         for id in ids {
             let deadline = self.deadline();
-            let _notification_close = timeout_at(deadline, async {
+            // A vanished notification server cannot undo local deactivation.
+            // Still attempt every remaining ID, even if one close times out.
+            timeout_at(deadline, async {
                 zbus::Proxy::new_owned(connection.clone(), owner.clone(), PATH, DESTINATION)
                     .await?
                     .call::<_, _, ()>("CloseNotification", &(id,))
                     .await
             })
-            .await;
+            .await
+            .ok();
         }
     }
     /// The condition cleared or the operator acted: deactivate the occurrence,
@@ -355,8 +360,10 @@ impl Deliverer {
         };
         let deadline = self.deadline();
         tokio::spawn(async move {
-            if timeout_at(deadline, child.wait()).await.is_err() {
-                let _cleanup = child.kill().await;
+            if timeout_at(deadline, child.wait()).await.is_err()
+                && let Err(error) = child.kill().await
+            {
+                eprintln!("cannot stop timed-out notification opener: {error}");
             }
         });
     }

@@ -92,7 +92,7 @@ pub(crate) fn sweep(base: &Path, prefix: &str, cleanup: &str) {
             continue;
         };
         if !alive(pid) {
-            let _cleanup = as_owner_of(&mut Command::new("sh"), &entry.path())
+            let result = as_owner_of(&mut Command::new("sh"), &entry.path())
                 .arg("-c")
                 .arg(cleanup)
                 .arg("sh")
@@ -101,6 +101,11 @@ pub(crate) fn sweep(base: &Path, prefix: &str, cleanup: &str) {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
+            match result {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("devkit: cleanup of {name} exited with {status}"),
+                Err(error) => eprintln!("devkit: could not start cleanup of {name}: {error}"),
+            }
         }
     }
 }

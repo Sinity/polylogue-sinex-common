@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod bindings;
 mod cache;
 pub const LINTS: &[&str] = &[
     "--",
@@ -193,18 +194,19 @@ impl Tree {
                     hasher.update(name);
                     let path = root.join(std::ffi::OsStr::from_bytes(name));
                     let metadata = fs::symlink_metadata(&path)
-                        .map_err(|_io| "untracked metadata unreadable")?;
+                        .map_err(|e| format!("untracked metadata unreadable: {e}"))?;
                     if metadata.file_type().is_symlink() {
                         hasher.update(b"symlink\0");
-                        let target =
-                            fs::read_link(&path).map_err(|_io| "untracked symlink unreadable")?;
+                        let target = fs::read_link(&path)
+                            .map_err(|e| format!("untracked symlink unreadable: {e}"))?;
                         let bytes = target.as_os_str().as_bytes();
                         hasher.update(&(bytes.len() as u64).to_le_bytes());
                         hasher.update(bytes);
                     } else if metadata.is_file() {
                         hasher.update(b"file\0");
                         hasher.update(&(metadata.permissions().mode() & 0o111).to_le_bytes());
-                        let bytes = fs::read(&path).map_err(|_io| "untracked file unreadable")?;
+                        let bytes = fs::read(&path)
+                            .map_err(|e| format!("untracked file unreadable: {e}"))?;
                         hasher.update(&(bytes.len() as u64).to_le_bytes());
                         hasher.update(&bytes);
                     } else {
@@ -390,6 +392,7 @@ impl Run {
 
     /// The same strict lint gate for all workspaces, including database-backed builds.
     pub fn clippy(&mut self, extra: &[&str], env: &[(String, String)]) -> Result {
+        self.step("ignored errors", |run| bindings::check(&run.root))?;
         let mut args = vec![
             "clippy",
             "--locked",

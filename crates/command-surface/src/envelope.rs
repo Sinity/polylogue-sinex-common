@@ -68,10 +68,9 @@ impl std::str::FromStr for Deadline {
     fn from_str(word: &str) -> Result<Self, Failure> {
         match word {
             "none" => Ok(Self::None),
-            _ => word
-                .parse()
-                .map(Self::Milliseconds)
-                .map_err(|_parse| bad_request("deadline must be milliseconds or none")),
+            _ => word.parse().map(Self::Milliseconds).map_err(|error| {
+                bad_request(format!("deadline must be milliseconds or none: {error}"))
+            }),
         }
     }
 }
@@ -108,10 +107,11 @@ impl std::str::FromStr for TokenBudget {
     fn from_str(word: &str) -> Result<Self, Failure> {
         match word {
             "none" => Ok(Self::Unlimited),
-            _ => word
-                .parse()
-                .map(Self::Tokens)
-                .map_err(|_parse| bad_request("budget must be a number of tokens or none")),
+            _ => word.parse().map(Self::Tokens).map_err(|error| {
+                bad_request(format!(
+                    "budget must be a number of tokens or none: {error}"
+                ))
+            }),
         }
     }
 }

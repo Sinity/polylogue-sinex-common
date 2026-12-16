@@ -184,9 +184,13 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(owned) = &mut self.owned {
-            let _cleanup = owned.child.kill();
-            let _cleanup = owned.child.wait();
-            let _cleanup = fs::remove_dir_all(&owned.dir);
+            crate::process::kill_and_wait(&mut owned.child);
+            if let Err(error) = fs::remove_dir_all(&owned.dir) {
+                eprintln!(
+                    "devkit: removing NATS directory {}: {error}",
+                    owned.dir.display()
+                );
+            }
         }
     }
 }

@@ -74,14 +74,9 @@ fn main() -> ExitCode {
         Cli::Tools(command) => tools::tools(
             PROJECT,
             command,
+            &["polylogue", "sinex"],
             &["compiler-cache", "web-shell"],
-            |check| {
-                tools::generated(
-                    Path::new("dev/verbs.json"),
-                    &format!("[\"{}\"]\n", tools::VERBS.join("\",\"")).into_bytes(),
-                    check,
-                )
-            },
+            generate,
         ),
         Cli::Compile { args } => tools::cargo(PROJECT, "compile", &args),
         Cli::Build { args } => tools::cargo(PROJECT, "build", &args),
@@ -103,7 +98,16 @@ fn lint(run: &mut Run) -> devkit::Result {
     run.clippy(&["--all-features"], &[])
 }
 
+fn generate(check: bool) -> Result<(), String> {
+    tools::generated(
+        Path::new("dev/verbs.json"),
+        format!("[\"{}\"]\n", tools::VERBS.join("\",\"")).as_bytes(),
+        check,
+    )
+}
+
 fn check(run: &mut Run) -> devkit::Result {
+    run.step("generated files", |_| Ok(generate(true)?))?;
     lint(run)?;
     // Compile runtime and fixture surfaces without the workspace's all-feature
     // unification, then retain the complete clippy and conformance run below.

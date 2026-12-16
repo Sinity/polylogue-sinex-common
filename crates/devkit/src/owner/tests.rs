@@ -5,8 +5,7 @@ use std::process::Child;
 struct FixtureChild(Child);
 impl Drop for FixtureChild {
     fn drop(&mut self) {
-        let _cleanup = self.0.kill();
-        let _cleanup = self.0.wait();
+        crate::process::kill_and_wait(&mut self.0);
     }
 }
 fn fixture(command: &mut Command) -> FixtureChild {
@@ -25,7 +24,7 @@ fn the_watchdog_stops_a_server_whose_owner_is_killed() {
     fs::create_dir(&owned).unwrap();
     let mut owner = fixture(Command::new("sleep").arg("60"));
     let mut server = fixture(Command::new("sleep").arg("300").process_group(0));
-    let _watchdog =
+    let _watchdog: FixtureChild =
         FixtureChild(watch(owner.0.id(), &owned, &group_cleanup(server.0.id(), &owned)).unwrap());
     owner.0.kill().unwrap();
     owner.0.wait().unwrap();

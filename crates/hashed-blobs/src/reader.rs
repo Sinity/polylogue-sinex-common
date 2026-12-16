@@ -662,13 +662,19 @@ impl OpenExtent {
     }
     fn at(&self, offset: u64, len: u64) -> Result<Vec<u8>> {
         let position = self.checked_position(offset, len)?;
-        let size = usize::try_from(len).map_err(|_overflow| {
-            Error::corrupt(&self.extent, "frame length exceeds address space")
+        let size = usize::try_from(len).map_err(|error| {
+            Error::corrupt(
+                &self.extent,
+                format!("frame length exceeds address space: {error}"),
+            )
         })?;
         let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|_allocation| Error::corrupt(&self.extent, "cannot allocate encoded frame"))?;
+        bytes.try_reserve_exact(size).map_err(|error| {
+            Error::corrupt(
+                &self.extent,
+                format!("cannot allocate encoded frame: {error}"),
+            )
+        })?;
         bytes.resize(size, 0);
         self.read_at(position, &mut bytes)?;
         Ok(bytes)
@@ -683,12 +689,18 @@ impl OpenExtent {
         let mut frame_error = None;
         let mut at = 0;
         for (number, frame) in self.index.frames.iter().enumerate() {
-            let size = usize::try_from(frame.stored).map_err(|_overflow| {
-                Error::corrupt(&self.extent, "frame length exceeds address space")
+            let size = usize::try_from(frame.stored).map_err(|error| {
+                Error::corrupt(
+                    &self.extent,
+                    format!("frame length exceeds address space: {error}"),
+                )
             })?;
             let mut encoded = Vec::new();
-            encoded.try_reserve_exact(size).map_err(|_allocation| {
-                Error::corrupt(&self.extent, "cannot allocate encoded frame")
+            encoded.try_reserve_exact(size).map_err(|error| {
+                Error::corrupt(
+                    &self.extent,
+                    format!("cannot allocate encoded frame: {error}"),
+                )
             })?;
             while encoded.len() < size {
                 check()?;
@@ -780,16 +792,22 @@ impl OpenExtent {
                             aad: &self.index.aad(number),
                         },
                     )
-                    .map_err(|_cause| {
+                    .map_err(|chacha20poly1305::aead::Error| {
                         Error::corrupt(&self.extent, "sealed frame authentication failed")
                     })?
             }
         };
-        let expected = usize::try_from(frame.decoded).map_err(|_overflow| {
-            Error::corrupt(&self.extent, "decoded frame exceeds address space")
+        let expected = usize::try_from(frame.decoded).map_err(|error| {
+            Error::corrupt(
+                &self.extent,
+                format!("decoded frame exceeds address space: {error}"),
+            )
         })?;
-        let bytes = zstd::bulk::decompress(&compressed, expected).map_err(|_cause| {
-            Error::corrupt(&self.extent, "zstd frame decode or checksum failed")
+        let bytes = zstd::bulk::decompress(&compressed, expected).map_err(|error| {
+            Error::corrupt(
+                &self.extent,
+                format!("zstd frame decode or checksum failed: {error}"),
+            )
         })?;
         if bytes.len() != expected {
             return Err(Error::corrupt(&self.extent, "decoded frame length differs"));

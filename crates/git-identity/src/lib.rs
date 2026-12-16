@@ -418,8 +418,13 @@ fn git(
                 std::thread::sleep(Duration::from_millis(1));
             }
             waited => {
-                let _cleanup = child.kill();
-                let _cleanup = child.wait();
+                // Git can exit between try_wait and kill. Reap it in either case.
+                if let Err(error) = child.kill()
+                    && child.try_wait().map_err(Unavailable::Unreadable)?.is_none()
+                {
+                    return Err(Unavailable::Unreadable(error));
+                }
+                child.wait().map_err(Unavailable::Unreadable)?;
                 return Err(match waited {
                     Err(error) => Unavailable::Unreadable(error),
                     _ => Unavailable::DeadlinePassed,

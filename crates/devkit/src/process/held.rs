@@ -107,8 +107,7 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _cleanup = child.kill();
-            let _cleanup = child.wait();
+            crate::process::kill_and_wait(&mut child);
         }
     }
 }

@@ -28,9 +28,10 @@ fn exercise(text: &str) {
     assert_eq!(copy, query);
     drop(format!("{query:?}"));
     drop(serde_json::to_string(&query).unwrap());
-    let _binding = bind(&query, &catalog);
+    // Binding may reject arbitrary terms. Exercise destruction of both outcomes on this stack.
+    bind(&query, &catalog).ok();
     if let Ok(rendered) = format_query(&query, &catalog) {
-        let _parsed = parse(&rendered, &catalog);
+        parse(&rendered, &catalog).expect("formatted query must parse");
     }
     // The normal form is a JSON tree as deep as the query: drop it a level
     // at a time.

@@ -1448,9 +1448,9 @@ pub fn arguments_from_schema(
         .iter()
         .map(|(name, property)| {
             let form = match property.get("argument_form") {
-                Some(form) => serde_json::from_value(form.clone()).map_err(|_cause| {
+                Some(form) => serde_json::from_value(form.clone()).map_err(|error| {
                     bad_request(format!(
-                        "{name}: argument_form {form} names no argument form"
+                        "{name}: argument_form {form} names no argument form: {error}"
                     ))
                 })?,
                 None => match single_type(property, schema) {

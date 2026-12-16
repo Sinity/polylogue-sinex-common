@@ -679,12 +679,16 @@ impl RequestArguments<'_> {
     fn decode<T: DeserializeOwned + Send + 'static>(self) -> Result<T, Failure> {
         match self {
             Self::Wire(arguments) => decode_request(arguments),
-            Self::Decoded(arguments) => arguments
-                .downcast::<T>()
-                .map(|arguments| *arguments)
-                .map_err(|_cause| {
-                    Failure::new(FailureKind::Io, "operation argument type mismatch")
-                }),
+            // The downcast failure returns the request itself. Never print caller data.
+            Self::Decoded(arguments) => {
+                let Ok(arguments) = arguments.downcast::<T>() else {
+                    return Err(Failure::new(
+                        FailureKind::Io,
+                        "operation argument type mismatch",
+                    ));
+                };
+                Ok(*arguments)
+            }
         }
     }
 }

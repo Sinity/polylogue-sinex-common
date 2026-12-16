@@ -30,12 +30,16 @@ fn groups() -> Result<&'static Groups, String> {
                 .spawn(move || {
                     for signal in signals.forever() {
                         let groups = watched.lock().unwrap();
-                        if groups.is_empty() {
-                            let _delivery = signal_hook::low_level::emulate_default_handler(signal);
+                        if groups.is_empty()
+                            && let Err(error) = signal_hook::low_level::emulate_default_handler(signal)
+                        {
+                            eprintln!("devkit: could not restore signal {signal}: {error}");
                         }
                         for (&pid, received) in groups.iter() {
                             received.store(signal, Ordering::Release);
-                            let _delivery = signal_group(pid, signal);
+                            if let Err(error) = signal_group(pid, signal) {
+                                eprintln!("devkit: could not forward signal {signal} to group {pid}: {error}");
+                            }
                         }
                     }
                 })
@@ -57,6 +61,16 @@ fn signal_group(pid: u32, signal: i32) -> io::Result<bool> {
         Ok(false)
     } else {
         Err(error)
+    }
+}
+
+/// Destructors must reap their child even during an assertion failure.
+pub(crate) fn kill_and_wait(child: &mut Child) {
+    if let Err(error) = child.kill() {
+        eprintln!("devkit: failed to kill child {}: {error}", child.id());
+    }
+    if let Err(error) = child.wait() {
+        eprintln!("devkit: failed to reap child {}: {error}", child.id());
     }
 }
 
@@ -169,7 +183,14 @@ impl Process {
 }
 impl Drop for Process {
     fn drop(&mut self) {
-        let _cleanup = self.stop();
+        if self.finished.is_none()
+            && let Err(error) = self.stop()
+        {
+            eprintln!(
+                "devkit: failed to stop process group {}: {error}",
+                self.id()
+            );
+        }
     }
 }
 

@@ -145,7 +145,7 @@ fn no_reply_is_admitted_between_the_last_write_and_the_relaunch() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let _entered = runtime.enter();
+    let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
     let written = std::pin::pin!(writes.admit());
     let Poll::Ready(writing) = poll_once(written) else {
         panic!("a reply is admitted while no relaunch is under way");

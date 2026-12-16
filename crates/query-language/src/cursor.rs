@@ -129,8 +129,10 @@ impl CursorSeal {
         domain: &'static [u8],
         cursor: &SealedCursor,
     ) -> Result<T, Error> {
-        let bytes = hex::decode(cursor.as_str())
-            .map_err(|_invalid| invalid("the cursor encoding is invalid"))?;
+        // Never echo unauthenticated cursor characters or payload fields into diagnostics.
+        let Ok(bytes) = hex::decode(cursor.as_str()) else {
+            return Err(invalid("the cursor encoding is invalid"));
+        };
         if bytes.len() <= SIGNATURE_BYTES {
             return Err(invalid("the cursor is incomplete"));
         }
@@ -143,8 +145,10 @@ impl CursorSeal {
         if payload[0] != WIRE_VERSION {
             return Err(invalid("the cursor version is unsupported"));
         }
-        serde_json::from_slice(&payload[1..])
-            .map_err(|_invalid| invalid("the cursor payload is invalid"))
+        let Ok(value) = serde_json::from_slice(&payload[1..]) else {
+            return Err(invalid("the cursor payload is invalid"));
+        };
+        Ok(value)
     }
 }
 

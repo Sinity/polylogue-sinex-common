@@ -12,17 +12,14 @@ fn check_preserves_the_file_and_generation_converges() {
 }
 
 #[test]
-fn replay_selects_only_failed_cases_across_shards() {
-    let dir = tempfile::tempdir().unwrap();
-    let shard = dir.path().join("junit-1");
-    fs::create_dir(&shard).unwrap();
-    fs::write(shard.join("suite.xml"),r#"<testsuites tests="2"><testsuite name="example"><testcase name="ok"/><testcase name="bad"><failure/></testcase></testsuite></testsuites>"#).unwrap();
-    let mut terms = std::collections::BTreeSet::new();
-    reports(dir.path(), &mut terms).unwrap();
-    assert_eq!(
-        terms.into_iter().collect::<Vec<_>>(),
-        ["(binary_id(=example) & test(=bad))"]
-    );
-    fs::write(shard.join("suite.xml"), "<testsuites>").unwrap();
-    assert!(reports(dir.path(), &mut Default::default()).is_err());
+fn operation_names_must_be_present_and_unique() {
+    validate_operations(br#"[{"name":"read"},{"name":"write"}]"#).unwrap();
+    for input in [
+        "[]",
+        "[{}]",
+        r#"[{"name":"read"},{"name":"read"}]"#,
+        "malformed",
+    ] {
+        assert!(validate_operations(input.as_bytes()).is_err());
+    }
 }

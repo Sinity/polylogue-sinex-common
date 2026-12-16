@@ -312,23 +312,32 @@ impl Server {
                 ),
             )?;
             if let Err(error) = (schema.bootstrap)(self, &building) {
-                let _cleanup = self.drop_database(&building);
+                if let Err(cleanup) = self.drop_database(&building) {
+                    return Err(format!(
+                        "schema bootstrap: {error}, dropping {building}: {cleanup}"
+                    ));
+                }
                 return Err(format!("schema bootstrap: {error}"));
             }
             self.stamp_used(&building)?;
             // Renaming installs the template only once it is complete. If a
             // builder that does not take this lock finished first, its copy
             // is used.
-            if self
-                .sql(
-                    "postgres",
-                    &format!("ALTER DATABASE {building} RENAME TO {}", databases.template),
-                )
-                .is_err()
-            {
-                let _cleanup = self.drop_database(&building);
+            if let Err(rename) = self.sql(
+                "postgres",
+                &format!("ALTER DATABASE {building} RENAME TO {}", databases.template),
+            ) {
+                self.drop_database(&building).map_err(|e| {
+                    format!(
+                        "installing {}: {rename}, dropping {building}: {e}",
+                        databases.template
+                    )
+                })?;
                 if !self.database_exists(&databases.template)? {
-                    return Err(format!("could not install {}", databases.template));
+                    return Err(format!(
+                        "could not install {}: {rename}",
+                        databases.template
+                    ));
                 }
             }
         }
@@ -534,13 +543,13 @@ impl Server {
             check_name(&name)?;
             // Held through the drop: a version that a server value uses, or
             // that a builder is building, is skipped.
-            let mut _version_locks = Vec::new();
+            let mut version_locks = Vec::new();
             if schema_parts(&name).is_some() {
                 let mut free = true;
                 for kind in [VersionLock::Use, VersionLock::Build] {
                     let file = self.version_lock(&name, kind)?;
                     match file.try_lock() {
-                        Ok(()) => _version_locks.push(file),
+                        Ok(()) => version_locks.push(file),
                         Err(fs::TryLockError::WouldBlock) => free = false,
                         Err(fs::TryLockError::Error(error)) => {
                             return Err(format!("schema lock: {error}"));
@@ -634,20 +643,39 @@ impl Drop for Server {
     fn drop(&mut self) {
         if let Some(owned) = &mut self.owned {
             if let Some(child) = &mut owned.child {
-                if matches!(child.try_wait(), Ok(None)) {
-                    let _cleanup =
-                        crate::owner::as_owner_of(&mut Command::new("pg_ctl"), &self.socket)
-                            .arg("-D")
-                            .arg(&owned.data)
-                            .args(["-m", "immediate", "-w", "stop"])
-                            .output();
-                    // The exact child remains reserved until wait, including
-                    // when pg_ctl fails or the postmaster already exited.
-                    let _cleanup = child.kill();
+                match child.try_wait() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        let stopped =
+                            crate::owner::as_owner_of(&mut Command::new("pg_ctl"), &self.socket)
+                                .arg("-D")
+                                .arg(&owned.data)
+                                .args(["-m", "immediate", "-w", "stop"])
+                                .output();
+                        // If pg_ctl cannot stop the server, the unreaped child
+                        // still reserves its PID for the direct kill below.
+                        match stopped {
+                            Ok(output) if output.status.success() => {}
+                            Ok(output) => {
+                                eprintln!("devkit: pg_ctl stop exited with {}", output.status)
+                            }
+                            Err(error) => eprintln!("devkit: pg_ctl stop: {error}"),
+                        }
+                        crate::process::kill_and_wait(child);
+                    }
+                    Err(error) => {
+                        // Leave the directory for the watchdog if the server could still be running.
+                        eprintln!("devkit: checking PostgreSQL process: {error}");
+                        return;
+                    }
                 }
-                let _cleanup = child.wait();
             }
-            let _cleanup = fs::remove_dir_all(&self.socket);
+            if let Err(error) = fs::remove_dir_all(&self.socket) {
+                eprintln!(
+                    "devkit: removing PostgreSQL directory {}: {error}",
+                    self.socket.display()
+                );
+            }
         }
     }
 }
@@ -887,7 +915,7 @@ impl TestDatabase {
             .map(PathBuf::from)
             .ok_or("DEVKIT_PG_SOCKET is not set; run the tests through xtask")?;
         let template =
-            env::var("DEVKIT_PG_TEMPLATE").map_err(|_missing| "DEVKIT_PG_TEMPLATE is not set")?;
+            env::var("DEVKIT_PG_TEMPLATE").map_err(|e| format!("DEVKIT_PG_TEMPLATE: {e}"))?;
         Self::take(&socket, &template, family, &Slots::from_env()?)
     }
 
@@ -1079,12 +1107,12 @@ impl Drop for TestDatabase {
                     self.name
                 ),
             }
-        } else {
-            let _cleanup = sql_at(
-                &self.socket,
-                "postgres",
-                &format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name),
-            );
+        } else if let Err(error) = sql_at(
+            &self.socket,
+            "postgres",
+            &format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name),
+        ) {
+            eprintln!("devkit: dropping test database {}: {error}", self.name);
         }
         self.family.held().fetch_sub(1, Ordering::SeqCst);
     }

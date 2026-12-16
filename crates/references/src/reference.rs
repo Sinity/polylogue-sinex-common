@@ -358,8 +358,9 @@ pub(crate) fn parse_object(
         Some((id, revision)) => (id, Some(revision)),
         None => (before_selector, None),
     };
-    let decode =
-        |part: &str| escape::decode(part).map_err(|_utf8| ReferenceError::NotUtf8(text.to_owned()));
+    let decode = |part: &str| {
+        escape::decode(part).map_err(|escape::NotUtf8| ReferenceError::NotUtf8(text.to_owned()))
+    };
     if id.is_empty() {
         return Err(ReferenceError::EmptyId(text.to_owned()));
     }

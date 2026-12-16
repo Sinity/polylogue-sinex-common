@@ -156,6 +156,13 @@ fn coverage_below_threshold_fails() {
             .iter()
             .any(|item| item.name == "coverage threshold" && item.ok)
     );
+    // A failing tool with coverage above the threshold is a command error.
+    let broken = format!(
+        r#"case " $* " in *' --fail-under-lines '*) exit 19;; esac
+{script}"#
+    );
+    let error = fake_report(&broken, "json", Some(40.0)).1.unwrap_err();
+    assert!(error.contains("exited with exit status: 19"), "{error}");
     let (_, result, run) = fake_report(script, "json", Some(60.0));
     assert_eq!(result.unwrap_err(), "line coverage 50.00% below 60%");
     assert!(

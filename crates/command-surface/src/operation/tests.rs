@@ -164,7 +164,7 @@ impl Operation for DurableWrite {
         Box::pin(async move {
             self.store.attempts.fetch_add(1, Ordering::SeqCst);
             self.store.active.fetch_add(1, Ordering::SeqCst);
-            let _active = Active(self.store.active.clone());
+            let _active: Active = Active(self.store.active.clone());
             if let Some(gate) = &self.gate
                 && gate.before.load(Ordering::SeqCst)
             {

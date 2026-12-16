@@ -77,8 +77,12 @@ impl PrivateBus {
 }
 impl Drop for PrivateBus {
     fn drop(&mut self) {
-        let _cleanup = self.process.kill();
-        let _cleanup = self.process.wait();
+        if let Err(error) = self.process.kill() {
+            eprintln!("cannot stop test bus: {error}");
+        }
+        if let Err(error) = self.process.wait() {
+            eprintln!("cannot reap test bus: {error}");
+        }
     }
 }
 

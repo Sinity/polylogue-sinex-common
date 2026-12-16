@@ -82,7 +82,18 @@ sccache server for non-incremental units without SQLx externs. Run
 `nix develop .#format -c cargo fmt --all` to format without building.
 
 `cargo xtask gen --check` compares generated files without rewriting them.
-Generation exports the shared verb table to `dev/verbs.json`.
+The full check runs the same comparison. Generation exports the shared verb table
+to `dev/verbs.json`. In each product, the operations example exports the live
+declarations as JSON. Generation checks that the table parses and every operation
+has a distinct name. Use `cargo run -p PACKAGE --example operations` to read it.
+
+Handle failures where the caller can act. Propagate the error or report the
+cause with context. When an error has no effect on the outcome, explain why at
+the call and discard it with `.ok();`. Clippy checks bare wildcards. The shared
+source check also flags underscore-prefixed bindings of calls and awaits and
+ignored error parameters in `map_err`. For a guard held until scope exit, give
+the binding its concrete type or handle acquisition with `?` or `expect`.
+
 For common, select the lab with `--product polylogue` or `--product sinex`.
 
 Use `cargo xtask reproduce JOB` with the complete `TASK_NUMBER/JOB_ID` from the landing queue comment. This identifies the original job even if another job reuses its number.

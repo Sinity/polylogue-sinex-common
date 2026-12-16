@@ -182,9 +182,10 @@ fn literal(value: &Value, like: &Scalar) -> Result<Scalar, Error> {
                         .filter(|n| n.is_finite())
                         .ok_or_else(|| bad("expected a finite number"))?,
                 ),
-                Scalar::Bool(_) => {
-                    Scalar::Bool(text.parse().map_err(|_parse| bad("expected a boolean"))?)
-                }
+                Scalar::Bool(_) => Scalar::Bool(
+                    text.parse()
+                        .map_err(|error| bad(&format!("expected a boolean: {error}")))?,
+                ),
                 _ => Scalar::Text(text.clone()),
             }),
             Value::Set { values } => Ok(Scalar::List(

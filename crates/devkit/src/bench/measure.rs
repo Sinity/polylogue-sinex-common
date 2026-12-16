@@ -216,17 +216,22 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _cleanup = fs::remove_dir_all(&self.0);
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!(
+                "devkit: removing benchmark directory {}: {error}",
+                self.0.display()
+            );
+        }
     }
 }
 
 fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
     let serial = UNITS.fetch_add(1, Ordering::Relaxed);
     let name = format!("devkit-measure-{}-{serial}.service", std::process::id());
-    let scratch =
-        Scratch(env::temp_dir().join(format!("devkit-measure-{}-{serial}", std::process::id())));
-    let _cleanup = fs::remove_dir_all(&scratch.0);
-    fs::create_dir_all(&scratch.0).map_err(|e| format!("{}: {e}", scratch.0.display()))?;
+    let directory = env::temp_dir().join(format!("devkit-measure-{}-{serial}", std::process::id()));
+    // Never reuse or delete another run's output if a PID has been recycled.
+    fs::create_dir(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let scratch = Scratch(directory);
     let stdout = scratch.0.join("stdout");
     let stderr = scratch.0.join("stderr");
     let dir = match &process.dir {
@@ -279,7 +284,9 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
     let load = LoadMonitor::start()?;
     let started = command.output().map_err(|e| format!("systemd-run: {e}"))?;
     if !started.status.success() {
-        let _cleanup = systemctl(&["reset-failed", &name]);
+        // A rejected launch may never have registered a unit. Preserve
+        // systemd-run's reason even if there is no failed unit to reset.
+        systemctl(&["reset-failed", &name]).ok();
         return Err(format!(
             "systemd-run could not start {}: {}",
             process.program.display(),
@@ -298,7 +305,9 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
         let properties = match shown {
             Ok(text) => parse_properties(&text),
             Err(e) => {
-                let _cleanup = systemctl(&["stop", &name]);
+                if let Err(stop) = systemctl(&["stop", &name]) {
+                    return Err(format!("{e}, stopping the measurement also failed: {stop}"));
+                }
                 return Err(e);
             }
         };
@@ -309,9 +318,19 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let load = load.finish()?;
-    let _cleanup = systemctl(&["stop", &name]);
-    let _cleanup = systemctl(&["reset-failed", &name]);
+    let load = load.finish();
+    if properties
+        .get("ActiveState")
+        .is_some_and(|state| state == "failed")
+    {
+        systemctl(&["reset-failed", &name])?;
+    } else if properties
+        .get("SubState")
+        .is_some_and(|state| state == "exited")
+    {
+        systemctl(&["stop", &name])?;
+    }
+    let load = load?;
     let number = |key: &str| properties.get(key).and_then(|v| unit_number(v));
     let wall_seconds = number("ExecMainStartTimestampMonotonic")
         .zip(number("ExecMainExitTimestampMonotonic"))

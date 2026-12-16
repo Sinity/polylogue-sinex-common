@@ -64,9 +64,9 @@ impl EncodedBlob {
                 return Err(Error::Refused("encoded index lies outside file".into()));
             }
             let mut bytes = Vec::new();
-            bytes
-                .try_reserve_exact(length)
-                .map_err(|_allocation| Error::Refused("cannot allocate encoded index".into()))?;
+            bytes.try_reserve_exact(length).map_err(|error| {
+                Error::Refused(format!("cannot allocate encoded index: {error}"))
+            })?;
             bytes.resize(length, 0);
             file.read_exact_at(&mut bytes, offset)?;
             Ok(bytes)
@@ -111,8 +111,9 @@ impl EncodedBlob {
             .ok_or_else(|| Error::Refused("frame index exceeds encoded file".into()))?;
         let bytes = at(
             index_start,
-            usize::try_from(length)
-                .map_err(|_overflow| Error::Refused("frame index exceeds address space".into()))?,
+            usize::try_from(length).map_err(|error| {
+                Error::Refused(format!("frame index exceeds address space: {error}"))
+            })?,
         )?;
         let index = codec::Index::decode(&bytes)?;
         let decoded_len = index.frames.iter().try_fold(0u64, |length, frame| {

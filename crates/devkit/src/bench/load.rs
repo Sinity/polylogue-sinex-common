@@ -157,22 +157,27 @@ impl LoadMonitor {
     }
 
     pub fn finish(mut self) -> Result<LoadInterval, String> {
-        if let Some(stop) = self.stop.take() {
-            let _already_stopped = stop.try_send(());
-        }
+        // Disconnecting the sole sender wakes recv_timeout immediately.
+        drop(self.stop.take());
         self.worker
             .take()
             .expect("load sampler exists")
             .join()
-            .map_err(|_parse| "benchmark load sampler stopped unexpectedly".to_owned())
+            .map_err(|panic| {
+                let reason = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string panic");
+                format!("benchmark load sampler panicked: {reason}")
+            })
     }
 }
 
 impl Drop for LoadMonitor {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _already_stopped = stop.try_send(());
-        }
+        // Disconnecting the sole sender wakes recv_timeout immediately.
+        drop(self.stop.take());
         if self
             .worker
             .take()

@@ -156,6 +156,17 @@ pub enum SelectorError {
     OutOfBounds { part: &'static str, detail: String },
 }
 
+impl SelectorError {
+    // Constructors format their numeric inputs. When parsing, retain the original
+    // selector spelling, including clock notation and leading zeros.
+    fn with_input(mut self, input: impl FnOnce() -> String) -> Self {
+        if let Self::Malformed { value, .. } = &mut self {
+            *value = input();
+        }
+        self
+    }
+}
+
 impl LineRange {
     pub fn new(first: u64, last: u64) -> Result<Self, SelectorError> {
         if first == 0 || last < first {
@@ -256,7 +267,7 @@ impl FromStr for Seconds {
                 .ok_or_else(bad)?,
             _ => return Err(bad()),
         };
-        Seconds::new(whole, fraction).map_err(|_parse| bad())
+        Seconds::new(whole, fraction).map_err(|error| error.with_input(|| text.to_owned()))
     }
 }
 
@@ -739,13 +750,15 @@ const RECTANGLE_EXPECTED: &str =
 const TEXT_RANGE_EXPECTED: &str = "<start>-<end> with start <= end";
 
 pub(crate) fn parse_ordinal(text: &str) -> Result<u64, SelectorError> {
-    crate::local::number(text).map_err(|_cause| {
-        malformed(
+    // Selector errors describe the full ordinal grammar for either a missing or invalid value.
+    let Ok(number) = crate::local::number(text) else {
+        return Err(malformed(
             "ordinal",
             text.to_owned(),
             "a nonnegative integer without leading zeros",
-        )
-    })
+        ));
+    };
+    Ok(number)
 }
 
 fn malformed(part: &'static str, value: String, expected: &'static str) -> SelectorError {
@@ -777,7 +790,7 @@ fn digits(text: &str) -> Option<u64> {
 }
 
 fn decode(part: &'static str, value: &str) -> Result<String, SelectorError> {
-    escape::decode(value).map_err(|_utf8| SelectorError::NotUtf8(part))
+    escape::decode(value).map_err(|escape::NotUtf8| SelectorError::NotUtf8(part))
 }
 
 fn parse_lines(text: &str) -> Result<LineRange, SelectorError> {
@@ -790,11 +803,11 @@ fn parse_lines(text: &str) -> Result<LineRange, SelectorError> {
         digits(first).ok_or_else(bad)?,
         digits(last).ok_or_else(bad)?,
     )
-    .map_err(|_parse| bad())
+    .map_err(|error| error.with_input(|| format!("L{text}")))
 }
 
 fn parse_time(value: &str) -> Result<TimeRange, SelectorError> {
-    let bad = || malformed("time", format!("t={value}"), TIME_EXPECTED);
+    let original = |error: SelectorError| error.with_input(|| format!("t={value}"));
     let range = value.strip_prefix("npt:").unwrap_or(value);
     let (start, end) = match range.split_once(',') {
         Some((start, end)) => (start, Some(end)),
@@ -802,12 +815,12 @@ fn parse_time(value: &str) -> Result<TimeRange, SelectorError> {
     };
     let start = match start {
         "" if end.is_some() => Seconds::new(0, "")?,
-        _ => start.parse().map_err(|_parse| bad())?,
+        _ => start.parse().map_err(original)?,
     };
     let end = end
-        .map(|end| end.parse::<Seconds>().map_err(|_parse| bad()))
+        .map(|end| end.parse::<Seconds>().map_err(original))
         .transpose()?;
-    TimeRange::new(start, end).map_err(|_parse| bad())
+    TimeRange::new(start, end).map_err(original)
 }
 
 fn print_time(time: &TimeRange) -> String {

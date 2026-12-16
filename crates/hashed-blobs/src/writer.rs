@@ -76,7 +76,7 @@ impl PendingGroup {
     pub fn wait(self) -> Result<SyncedGroup> {
         self.reply
             .recv()
-            .map_err(|_disconnected| Error::Refused("segment sync worker stopped".into()))??;
+            .map_err(|error| Error::Refused(format!("segment sync worker stopped: {error}")))??;
         Ok(self.group)
     }
 }
@@ -328,7 +328,7 @@ impl SegmentWriter {
             .as_ref()
             .expect("live sync thread")
             .send(SyncRequest { reply })
-            .map_err(|_disconnected| Error::Refused("segment sync worker stopped".into()))?;
+            .map_err(|error| Error::Refused(format!("segment sync worker stopped: {error}")))?;
         let id = self.next;
         self.next = self
             .next

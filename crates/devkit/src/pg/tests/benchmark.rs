@@ -177,7 +177,6 @@ struct Writer(std::process::Child);
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        let _cleanup = self.0.kill();
-        let _cleanup = self.0.wait();
+        crate::process::kill_and_wait(&mut self.0);
     }
 }

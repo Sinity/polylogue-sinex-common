@@ -94,7 +94,8 @@ use Error::{Incomplete, Invalid};
 
 fn part(text: &str) -> Result<Cow<'_, str>, Error> {
     nonempty(text)?;
-    escape::decode_part(text).map_err(|_cause| Invalid("escapes do not decode to UTF-8 text"))
+    escape::decode_part(text)
+        .map_err(|escape::NotUtf8| Invalid("escapes do not decode to UTF-8 text"))
 }
 
 pub fn nonempty(text: &str) -> Result<&str, Error> {
@@ -112,8 +113,11 @@ pub(crate) fn number(text: &str) -> Result<u64, Error> {
     {
         return Err(Invalid("expected a nonnegative integer"));
     }
-    text.parse()
-        .map_err(|_cause| Invalid("integer is out of range"))
+    // The ASCII digit checks above leave only u64 overflow.
+    let Ok(number) = text.parse() else {
+        return Err(Invalid("integer is out of range"));
+    };
+    Ok(number)
 }
 
 pub(crate) fn ordinal_tail(text: &str) -> Option<(&str, &str)> {
