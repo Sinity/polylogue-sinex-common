@@ -171,11 +171,7 @@ their locators are equal under the current canonicalizer.
   stays.
 - **The fragment becomes the selector.** A URL's fragment that is selector
   text (`#t=30`) is parsed as one; any other fragment is kept as an `id=`
-  part. A YouTube video's start time is read from either place YouTube
-  writes it, `?t=` or `#t=`, in seconds (`90`, `90s`) or its `1h2m3s` form,
-  and becomes the same time selector (`youtube:X#t=90`); a fragment time
-  wins over `?t=`. The video stays `youtube:X`, and its web address keeps
-  the time as `#t=`. `Locator::new` gives the bare video for a `?t=` link. A locator takes no revision, so `@` is plain inside it
+  part. A locator takes no revision, so `@` is plain inside it
   (`medium.com/@name`, `node_modules/@types`).
 - **The original address is kept by the product** beside the locator; the
   canonical form decides identity only.
