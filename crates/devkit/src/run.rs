@@ -810,7 +810,7 @@ pub(crate) fn strip_ansi(text: &str) -> String {
 
 /// Owns only its exclusive child, never the inherited job scratch parent,
 /// which the job runner removes after the job, even one killed before Drop.
-struct RunTemp {
+pub(crate) struct RunTemp {
     directory: PathBuf,
     visible: PathBuf,
     // Linux socket paths can use this short directory view while the run lives.
@@ -818,7 +818,7 @@ struct RunTemp {
 }
 
 impl RunTemp {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         Self::with_roots(
             &env::temp_dir(),
             env::var_os("DEVKIT_SCRATCH").as_deref().map(Path::new),
@@ -886,7 +886,7 @@ impl RunTemp {
         }
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.visible
     }
 }

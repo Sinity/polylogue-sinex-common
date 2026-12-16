@@ -187,32 +187,38 @@ built to run it (`None` for all), so a caller can pass them to Cargo as
 ## Landing
 
 `cargo xtask land <number>` lands one pull request once the required checks
-on its head are green. When the default branch requires a status the head
-does not carry (the `check` status a staging run gives), it tests the pull
-request alone on a staging commit, as the queue does, and merges it when
-green. Otherwise it squash-merges it when the base commit the `check`
-workflow tested (its "tested base" annotation) is still current for the
-packages the pull request changes, and if not it merges the base branch into
-the pull request's branch and waits again. `cargo xtask land --queue` is the landing
-queue: each cycle it puts the ready pull requests, oldest first, as squash
-commits on one staging commit on the default branch's tip, dispatches the
-`check` workflow on it (input `rev`, run titled `Staging <rev>`), and merges
-the batch in order when that run is green on an unmoved default branch; when
-red it splits the batch in half. A pull request red alone has its failed
-jobs run once more, unless their logs show a property-test counterexample
-(proptest's "minimal failing input", Hypothesis's "Falsifying example"):
-then it is sent back at once with the counterexample in the comment, and
-`cargo xtask land <n>` refuses that head too. The staging run's last step, `land.sh --mark
-success|failure` at the revision the product's lock pins, posts the commit
-status `check` with the run's own token on each member's head, naming the
-merged tree and the run (a failure only on a pull request staged alone,
-once the queue's rerun of its failed jobs has failed too), so
-branch protection can require `check` from GitHub Actions. `land.sh --staged`
-is a master push run's lookup of the successful staging run of its exact
-tree, so the push need not run the suite again. The
-required checks come from the default branch's protection on GitHub, so the
-same script serves every repository. The script is `src/land.sh`; it needs
-bash, git, gh and awk, and keeps no state beyond what GitHub holds.
+on its head are green. For a repository requiring both `quick` and
+`check`, the queue stages it alone first. In a repository with direct checks
+it compares the annotated tested base with the current base for affected
+packages, updating the branch if necessary.
+
+`cargo xtask land --queue` takes up to eight ready same-repository heads,
+oldest first. It uses Git squash trees without touching the working tree.
+It dispatches the first member, the first half (rounded up) and the whole
+batch in parallel, once per distinct group. A second controller in the
+same Git directory cannot take the queue lock. On restart the queue looks
+up the proposal by tree and checks the source heads, intermediate trees,
+base tree and exact workflow attempt before resuming or reusing evidence.
+`--once` runs a single cycle. `--dry-run` stops before pushing or merging.
+
+A failed combined check gets one parallel round. The queue matches failed
+JUnit cases against each head's affected tests, checks each suspect alone
+and tests the rest together. Missing or ambiguous evidence can expand
+the selection to every head. A group already staged is never run twice
+within the round. A red combination alone cannot incriminate a member.
+A solo failure gets a comment with its run, failed jobs, available tests,
+property counterexamples and `cargo xtask reproduce RUN`. A new head
+requeues it. There is no automatic failed-job retry.
+
+Only one green group lands, preferring the largest and then earliest.
+Each squash requires an unchanged head and base, and the queue compares
+each resulting tree with the tested one. It never combines independent
+passes into a new untested tree. In hosted checks the pinned common
+revision runs `cargo xtask land --mark success` to post the required
+`check` status on member heads. On push, `cargo xtask land --staged`
+prints the successful attempt for that exact tree and final member.
+A missing match leaves full verification enabled. Git and the GitHub CLI
+supply all durable state.
 
 ## History
 

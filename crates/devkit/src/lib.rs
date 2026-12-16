@@ -32,7 +32,7 @@ pub mod cli;
 #[cfg(feature = "history")]
 pub mod history;
 #[cfg(feature = "cli")]
-mod land;
+pub mod land;
 #[cfg(feature = "nats")]
 pub mod nats;
 #[cfg(feature = "pg")]

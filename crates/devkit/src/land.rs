@@ -1,18 +1,327 @@
-//! `land`: merge one pull request once its checks are green on a current
-//! base, or run the landing queue. The script (`land.sh`) holds the rules;
-//! this module runs it with bash in the checkout's root.
-use std::{os::unix::process::CommandExt, path::Path, process::Command};
+//! Protected squash landing. Git holds proposals and GitHub holds the checks.
+//! Only a green combined tree may be merged, in its original order.
+use serde_json::Value;
+use std::{fs::File, process::Command, thread, time::Duration};
 
-const SCRIPT: &str = include_str!("land.sh");
+mod failure;
+mod pulls;
+mod staging;
+#[cfg(test)]
+mod tests;
+mod workflow;
 
-/// Replaces this process with the landing script. Returns only when bash
-/// could not be started.
-pub fn exec(root: &Path, arguments: &[String]) -> std::io::Error {
-    Command::new("bash")
-        .arg("-c")
-        .arg(SCRIPT)
-        .arg("land")
-        .args(arguments)
-        .current_dir(root)
-        .exec()
+use pulls::Pull;
+use staging::{Proposal, Receipt};
+
+const AUTHOR: &str = "landing-queue@users.noreply.github.com";
+
+fn output(command: &mut Command) -> Result<String, String> {
+    let result = command.output().map_err(|e| format!("{command:?}: {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "{} {}: {}",
+            command.get_program().to_string_lossy(),
+            result.status,
+            String::from_utf8_lossy(&result.stderr).trim()
+        ));
+    }
+    String::from_utf8(result.stdout).map_err(|e| e.to_string())
+}
+fn cmd(program: &str, args: &[&str]) -> Result<String, String> {
+    output(Command::new(program).args(args)).map(|s| s.trim().to_string())
+}
+fn api(path: &str) -> Result<Value, String> {
+    serde_json::from_str(&cmd("gh", &["api", path])?).map_err(|e| e.to_string())
+}
+fn git(args: &[&str]) -> Result<String, String> {
+    cmd("git", args)
+}
+fn tip(branch: &str) -> Result<String, String> {
+    git(&[
+        "ls-remote",
+        "--exit-code",
+        "origin",
+        &format!("refs/heads/{branch}"),
+    ])?
+    .split_whitespace()
+    .next()
+    .map(str::to_owned)
+    .ok_or_else(|| format!("missing branch {branch}"))
+}
+
+/// Run in the repository root, or in a hosted check with GITHUB_* set.
+pub fn run(args: &[String]) -> Result<(), String> {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--mark" | "--staged")
+    ) {
+        return workflow::run(args);
+    }
+    let usage =
+        "usage: cargo xtask land [--dry-run] [--now] <number> | --queue [--once] [--dry-run]";
+    let (mut number, mut queue, mut once, mut dry, mut now) = (None, false, false, false, false);
+    for arg in args {
+        match arg.as_str() {
+            "--queue" => queue = true,
+            "--once" => once = true,
+            "--dry-run" => dry = true,
+            "--now" => now = true,
+            _ if number.is_none() => {
+                number = Some(arg.parse::<u64>().ok().filter(|n| *n > 0).ok_or(usage)?)
+            }
+            _ => return Err(usage.into()),
+        }
+    }
+    if queue == number.is_some() || (queue && now) || (!queue && once) {
+        return Err(usage.into());
+    }
+    let info = cmd(
+        "gh",
+        &[
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner,defaultBranchRef",
+            "--jq",
+            "[.nameWithOwner,.defaultBranchRef.name]|@tsv",
+        ],
+    )?;
+    let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
+    if let Some(n) = number {
+        return pulls::single(repo, branch, n, now, dry);
+    }
+    let _lock = if dry {
+        None
+    } else {
+        let dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let file = File::open(&dir).map_err(|e| e.to_string())?;
+        file.try_lock()
+            .map_err(|e| format!("landing queue lock for {dir}: {e}"))?;
+        Some(file)
+    };
+    loop {
+        let result = pulls::ready(repo, branch, &[]).and_then(|mut members| {
+            members.truncate(8);
+            if members.is_empty() {
+                return Ok(());
+            }
+            batch(repo, branch, members, dry)
+        });
+        match &result {
+            Ok(()) => println!("land: cycle complete"),
+            Err(e) => eprintln!("land: cycle failed: {e}"),
+        }
+        if once || dry {
+            return result;
+        }
+        thread::sleep(Duration::from_secs(60))
+    }
+}
+
+fn prefixes(len: usize) -> Vec<Vec<usize>> {
+    let mut lengths = vec![1, len.div_ceil(2), len];
+    lengths.dedup();
+    lengths.into_iter().map(|n| (0..n).collect()).collect()
+}
+
+// A cone is a reason to isolate a change, never proof that it broke a test.
+fn isolation(len: usize, suspects: &[usize]) -> Vec<Vec<usize>> {
+    let mut rest = vec![];
+    let mut groups = vec![];
+    for index in 0..len {
+        if suspects.is_empty() || suspects.contains(&index) {
+            groups.push(vec![index])
+        } else {
+            rest.push(index)
+        }
+    }
+    if !rest.is_empty() {
+        groups.push(rest)
+    }
+    groups
+}
+
+// Evidence can overlap. Never let a speculative red prefix veto a
+// successful full proposal, or join two independent green trees.
+fn disposition<'a>(
+    n: usize,
+    checks: impl Iterator<Item = (&'a [usize], bool)>,
+) -> (Vec<usize>, Option<&'a [usize]>) {
+    let checks: Vec<_> = checks.collect();
+    if let Some(&(full, _)) = checks
+        .iter()
+        .find(|(group, green)| *green && group.len() == n)
+    {
+        return (vec![], Some(full));
+    }
+    let rejected: Vec<_> = checks
+        .iter()
+        .filter(|(group, green)| !green && group.len() == 1)
+        .map(|(g, _)| g[0])
+        .collect();
+    let best = checks
+        .into_iter()
+        .filter(|(group, green)| *green && group.iter().all(|i| !rejected.contains(i)))
+        .map(|(g, _)| g)
+        .max_by_key(|g| (g.len(), std::cmp::Reverse(*g)));
+    (rejected, best)
+}
+
+fn batch(repo: &str, branch: &str, members: Vec<Pull>, dry: bool) -> Result<(), String> {
+    let base = tip(branch)?;
+    let mut fetch = vec!["fetch", "-q", "--no-tags", "origin", &base];
+    fetch.extend(members.iter().map(|p| p.head.as_str()));
+    git(&fetch)?;
+    let mut accepted = vec![];
+    let mut parent = base.clone();
+    for p in members {
+        match staging::squash(&parent, &p)? {
+            None => eprintln!("left out #{} (conflict): {}", p.number, p.title),
+            Some(commit) => {
+                parent = commit;
+                accepted.push(p)
+            }
+        }
+    }
+    if accepted.is_empty() {
+        return Err("no clean merge".into());
+    }
+    println!(
+        "staging {:?} on {base}",
+        accepted.iter().map(|p| p.number).collect::<Vec<_>>()
+    );
+    if dry {
+        return Ok(());
+    }
+    let mut checked = vec![];
+    let result = decide(repo, branch, &base, &accepted, &mut checked);
+    for receipt in checked {
+        if let Err(e) = receipt.cleanup() {
+            eprintln!("land: staging cleanup: {e}")
+        }
+    }
+    result
+}
+
+fn round(
+    repo: &str,
+    base: &str,
+    members: &[Pull],
+    groups: Vec<Vec<usize>>,
+    checked: &mut Vec<Receipt>,
+) -> Result<(), String> {
+    let mut pending = vec![];
+    for group in groups {
+        if checked.iter().any(|r| r.proposal.group == group) {
+            continue;
+        }
+        if let Some(proposal) = Proposal::build(base, members, group)? {
+            pending.push(proposal)
+        }
+    }
+    let results = thread::scope(|s| {
+        let jobs: Vec<_> = pending
+            .into_iter()
+            .map(|p| s.spawn(move || p.check(repo)))
+            .collect();
+        jobs.into_iter()
+            .map(|job| job.join().expect("staging worker"))
+            .collect::<Vec<_>>()
+    });
+    let mut failures = vec![];
+    for result in results {
+        match result {
+            Ok(r) => checked.push(r),
+            Err(e) => failures.push(e),
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
+fn decide(
+    repo: &str,
+    branch: &str,
+    base: &str,
+    members: &[Pull],
+    checked: &mut Vec<Receipt>,
+) -> Result<(), String> {
+    let n = members.len();
+    round(repo, base, members, prefixes(n), checked)?;
+    let full = checked.last().ok_or("no staging result")?;
+    if full.proposal.group.len() != n {
+        return Err("combined proposal unavailable".into());
+    }
+    let red = !full.green;
+    if red && n > 1 {
+        let diagnosis = full.diagnose(repo)?;
+        println!("run {}: {}", full.id, diagnosis.summary);
+        round(
+            repo,
+            base,
+            members,
+            isolation(n, &diagnosis.suspects),
+            checked,
+        )?;
+    }
+    let numbers: Vec<_> = members.iter().map(|p| p.number).collect();
+    let current = pulls::ready(repo, branch, &numbers)?;
+    if tip(branch)? != base
+        || !members.iter().all(|p| {
+            current
+                .iter()
+                .any(|q| q.number == p.number && p.head == q.head)
+        })
+    {
+        return Err("base or ready heads changed during staging".into());
+    }
+    let (rejected, best) = disposition(
+        n,
+        checked
+            .iter()
+            .map(|r| (r.proposal.group.as_slice(), r.green)),
+    );
+    for r in checked
+        .iter()
+        .filter(|r| r.proposal.group.len() == 1 && rejected.contains(&r.proposal.group[0]))
+    {
+        let i = r.proposal.group[0];
+        let p = &members[i];
+        let diagnosis = r.diagnose(repo)?;
+        let text = format!(
+            "<!-- land-queue sent back {} -->\nThe full check failed on this head alone against `{base}`.\n\nhttps://github.com/{repo}/actions/runs/{}/attempts/{}\n\n{}\n\nReproduce with `cargo xtask reproduce {}`. Push a new head to requeue.",
+            p.head, r.id, r.attempt, diagnosis.summary, r.id
+        );
+        cmd(
+            "gh",
+            &[
+                "pr",
+                "comment",
+                &p.number.to_string(),
+                "-R",
+                repo,
+                "--body",
+                &text,
+            ],
+        )?;
+    }
+    if let Some(group) = best {
+        checked
+            .iter()
+            .find(|r| r.proposal.group == group)
+            .expect("selected receipt")
+            .proposal
+            .merge(repo, branch, base, members)?;
+    }
+    if red {
+        Err(format!(
+            "combined check failed; {} sent back",
+            rejected.len()
+        ))
+    } else {
+        Ok(())
+    }
 }

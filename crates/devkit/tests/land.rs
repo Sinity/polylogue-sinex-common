@@ -1,28 +1,28 @@
-//! The landing script's workflow modes, `--staged` and `--mark`, run against
+//! The landing queue's workflow modes, `--staged` and `--mark`, run against
 //! a stand-in for `gh` that answers each API path from a JSON file and
 //! records what would be posted.
+#![cfg(feature = "cli")]
+
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
 const REPO: &str = "owner/archives";
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/land.sh");
 const QUEUE: &str = "landing-queue@users.noreply.github.com";
 
 fn sha(c: char) -> String {
     std::iter::repeat_n(c, 40).collect()
 }
 
-/// A stand-in `gh api`: GET answers from `<dir>/<path>.json` through jq,
+/// A stand-in `gh api`: GET answers from `<dir>/<path>.json`,
 /// POST appends the path and fields to `<dir>/posts`.
 const FAKE_GH: &str = r#"#!/usr/bin/env bash
 set -eu
 [ "$1" = api ] || exit 2
 shift
-method=GET path= expression= fields=()
+method=GET path= fields=()
 while [ $# -gt 0 ]; do
     case $1 in
         --method) method=$2; shift 2 ;;
-        --jq) expression=$2; shift 2 ;;
         -f|-F|-H) fields+=("$2"); shift 2 ;;
         *) path=$1; shift ;;
     esac
@@ -33,8 +33,21 @@ if [ "$method" = POST ]; then
 fi
 file="$FAKE_GH/${path%%\?*}.json"
 [ -f "$file" ] || { echo "no answer for $path" >&2; exit 1; }
-if [ -n "$expression" ]; then jq -r "$expression" "$file"; else cat "$file"; fi
+cat "$file"
 "#;
+
+// Give each workflow its own PATH and GitHub environment, even under
+// parallel libtest. The markers delimit the command's stdout from libtest.
+#[test]
+fn workflow_process() {
+    let Ok(args) = std::env::var("LAND_TEST_ARGS") else {
+        return;
+    };
+    let args: Vec<String> = serde_json::from_str(&args).unwrap();
+    println!("BEGIN WORKFLOW");
+    devkit::land::run(&args).unwrap();
+    println!("END WORKFLOW");
+}
 
 struct Github {
     dir: tempfile::TempDir,
@@ -56,7 +69,7 @@ impl Github {
         fs::write(file, value.to_string()).unwrap();
     }
 
-    /// Runs the script with `arguments` as the workflow run `sha` would;
+    /// Runs the command with `arguments` as the workflow run `sha` would;
     /// its standard output and the posts it made.
     fn run(&self, sha: &str, arguments: &[&str]) -> (String, Vec<String>) {
         self.run_attempt(sha, "2", arguments)
@@ -64,11 +77,28 @@ impl Github {
 
     /// As [`Self::run`], as attempt `attempt` of the workflow run.
     fn run_attempt(&self, sha: &str, attempt: &str, arguments: &[&str]) -> (String, Vec<String>) {
+        let output = self.invoke(sha, attempt, arguments);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let posts = fs::read_to_string(self.dir.path().join("api/posts")).unwrap_or_default();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, body) = stdout.split_once("BEGIN WORKFLOW\n").unwrap();
+        let (result, _) = body.split_once("END WORKFLOW").unwrap();
+        (
+            result.to_owned(),
+            posts.lines().map(str::to_owned).collect(),
+        )
+    }
+
+    fn invoke(&self, sha: &str, attempt: &str, arguments: &[&str]) -> std::process::Output {
         let bin: PathBuf = self.dir.path().join("bin");
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        let output = Command::new("bash")
-            .arg(SCRIPT)
-            .args(arguments)
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workflow_process", "--nocapture"])
+            .env("LAND_TEST_ARGS", json!(arguments).to_string())
             .env("PATH", path)
             .env("FAKE_GH", self.dir.path().join("api"))
             .env("GITHUB_SHA", sha)
@@ -78,17 +108,7 @@ impl Github {
             .env("GITHUB_RUN_ID", "36")
             .env("GITHUB_RUN_ATTEMPT", attempt)
             .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let posts = fs::read_to_string(self.dir.path().join("api/posts")).unwrap_or_default();
-        (
-            String::from_utf8(output.stdout).unwrap(),
-            posts.lines().map(str::to_owned).collect(),
-        )
+            .unwrap()
     }
 }
 
@@ -214,101 +234,51 @@ fn a_green_staging_run_marks_every_member_head_with_the_tree_it_checked() {
 }
 
 #[test]
-fn a_red_staging_run_marks_only_a_pull_request_staged_alone_after_its_rerun() {
+fn a_failed_prefix_never_marks_members_red_even_on_a_later_attempt() {
     let github = staged_batch();
-    assert_eq!(
-        github.run(&sha('2'), &["--mark", "failure"]).1,
-        Vec::<String>::new()
-    );
-    // The first attempt posts nothing: the queue runs the failed jobs again.
-    assert_eq!(
-        github.run_attempt(&sha('1'), "1", &["--mark", "failure"]).1,
-        Vec::<String>::new()
-    );
-    let (_, posts) = github.run(&sha('1'), &["--mark", "failure"]);
-    assert_eq!(
-        posts,
-        [format!(
-            "repos/{REPO}/statuses/{} state=failure context=check description=full check failed on merged tree ffffffffffff (staging 1111111111) target_url=https://github.com/owner/archives/actions/runs/36/attempts/2",
-            sha('d')
-        )]
-    );
-}
-
-/// Runs the queue's `counterexample_blocks` function alone on `log`.
-fn counterexamples(log: &str) -> String {
-    let script = fs::read_to_string(SCRIPT).unwrap();
-    let start = script.find("\ncounterexample_blocks() {").unwrap();
-    let end = start + script[start..].find("\n}\n").unwrap() + 3;
-    let mut child = Command::new("bash")
-        .arg("-c")
-        .arg(format!(
-            "set -euo pipefail\n{}\ncounterexample_blocks",
-            &script[start..end]
-        ))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(log.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap()
-}
-
-/// A shortened failed-job log of a Polylogue staging run: nextest prints a
-/// proptest failure twice, its input on the lines after the match.
-#[test]
-fn a_proptest_counterexample_is_quoted_whole_once_without_log_prefixes() {
-    let log = include_str!("data/proptest_failure.log");
-    let quoted = counterexamples(log);
-    assert!(
-        quoted.starts_with("minimal failing input: case = (\n    World {\n        inputs: [\n")
-    );
-    assert!(
-        quoted.ends_with("    ],\n    None,\n), events = 2\n"),
-        "{quoted}"
-    );
-    assert_eq!(quoted.matches("minimal failing input").count(), 1);
-    assert!(!quoted.contains("successes") && !quoted.contains("UNKNOWN STEP"));
-    assert_eq!(quoted.lines().count(), 18);
-}
-
-#[test]
-fn a_hypothesis_example_is_quoted_and_a_plain_failure_is_not() {
-    let line = |text: &str| format!("test\tRun\t2026-01-01T00:00:00.1000000Z {text}\n");
-    let hypothesis = [
-        "Falsifying example: test_round_trip(",
-        "    text='',",
-        ")",
-        "",
-    ]
-    .map(line)
-    .concat();
-    assert_eq!(
-        counterexamples(&hypothesis),
-        "Falsifying example: test_round_trip(\n    text='',\n)\n"
-    );
-    assert_eq!(
-        counterexamples(&line("error: connection reset by peer")),
-        ""
-    );
-}
-
-#[test]
-fn a_long_counterexample_is_cut_at_forty_lines() {
-    let mut log = String::from("j\ts\t2026-01-01T00:00:00Z     minimal failing input: v = [\n");
-    for n in 0..50 {
-        log.push_str(&format!("j\ts\t2026-01-01T00:00:00Z         {n},\n"));
+    for head in [sha('1'), sha('2')] {
+        for attempt in ["1", "2"] {
+            assert!(
+                github
+                    .run_attempt(&head, attempt, &["--mark", "failure"])
+                    .1
+                    .is_empty()
+            );
+        }
     }
-    log.push_str("j\ts\t2026-01-01T00:00:00Z     ]\n");
-    let quoted = counterexamples(&log);
-    assert_eq!(quoted.lines().count(), 41);
-    assert!(quoted.ends_with("    38,\n... 12 more lines\n"), "{quoted}");
+}
+
+#[test]
+fn malformed_earlier_member_prevents_even_a_partial_success() {
+    let github = staged_batch();
+    github.answer(
+        &format!("repos/{REPO}/git/commits/{}", sha('1')),
+        json!({"author":{"email": QUEUE}, "parents":[{"sha":sha('0')}],
+            "message":format!("#28\n\nSource head: {}\nSource head: {}",sha('d'),sha('b'))}),
+    );
+    let result = github.invoke(&sha('2'), "1", &["--mark", "success"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("ambiguous staging member"));
+    assert!(!github.dir.path().join("api/posts").exists());
+}
+
+#[test]
+fn a_listing_cannot_vouch_for_another_attempt_or_branch() {
+    for (field, value) in [
+        ("id", json!(35)),
+        ("run_attempt", json!(1)),
+        ("head_branch", json!("land-queue-different")),
+        ("head_repository", json!({"full_name":"another/archives"})),
+        ("status", json!("in_progress")),
+        ("conclusion", json!("failure")),
+        ("event", json!("push")),
+        ("path", json!(".github/workflows/another.yml")),
+        ("display_title", json!("Full check")),
+    ] {
+        let github = checked_master();
+        let mut attempt = staging_run(&sha('b'));
+        attempt[field] = value;
+        github.answer(&format!("repos/{REPO}/actions/runs/36/attempts/2"), attempt);
+        assert_eq!(github.run(&sha('a'), &["--staged"]).0, "", "{field}");
+    }
 }

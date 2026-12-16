@@ -291,11 +291,9 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
     let json = command.json();
     let result = match command {
-        Command::Land { arguments } => {
-            let error = crate::land::exec(&root, &arguments);
-            eprintln!("land: bash could not be started: {error}");
-            return ExitCode::FAILURE;
-        }
+        Command::Land { arguments } => std::env::set_current_dir(&root)
+            .map_err(|e| e.to_string())
+            .and_then(|()| crate::land::run(&arguments)),
         Command::Changed { base } => {
             select::changed(&root, &base).map(|selection| match selection.filterset() {
                 Some(filter) => println!("{filter}"),
