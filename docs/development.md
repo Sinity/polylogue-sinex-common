@@ -89,9 +89,7 @@ sccache server for non-incremental units without SQLx externs. Run
 Generation exports the shared verb table to `dev/verbs.json`.
 For common, select the lab with `--product polylogue` or `--product sinex`.
 
-Use `cargo xtask reproduce RUN` in a clean checkout of the hosted commit.
-It reads failed JUnit cases and selects their binary IDs and test names.
-A missing or incomplete report cannot count as a successful replay.
+Use `cargo xtask reproduce JOB` with the local job ID reported by the landing queue.
 Use `fuzz list` to find targets, `coverage --output DIR` for coverage and
 `vm --output DIR` to run exported checks. See `run --help` and `bench --help`
 for workspace workloads. Where labd is installed, `lab -- /absolute/program`

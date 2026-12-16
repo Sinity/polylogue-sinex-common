@@ -33,7 +33,37 @@ fn paths_of(values: &[&str]) -> String {
     serde_json::to_string(values).expect("strings serialize")
 }
 
+fn median(durations: &mut [i64]) -> Option<f64> {
+    durations.sort_unstable();
+    if durations.is_empty() {
+        None
+    } else {
+        let middle = durations.len() / 2;
+        Some(if durations.len().is_multiple_of(2) {
+            durations[middle - 1] as f64 / 2.0 + durations[middle] as f64 / 2.0
+        } else {
+            durations[middle] as f64
+        })
+    }
+}
+
 impl Store {
+    /// The verdict needs only timings for successful runs of this invocation.
+    pub(crate) fn prior_median(&self, id: i64) -> rusqlite::Result<Option<f64>> {
+        let mut query = self.conn.prepare(
+            "SELECT prior.duration_ms FROM runs current JOIN runs prior
+             ON prior.project = current.project AND prior.checkout = current.checkout
+             AND prior.command = current.command AND prior.args = current.args
+             AND prior.host IS current.host AND prior.toolchain IS current.toolchain
+             WHERE current.id = ?1 AND prior.id < current.id
+             AND prior.status = 'passed' AND prior.duration_ms >= 0",
+        )?;
+        let mut times = query
+            .query_map([id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        Ok(median(&mut times))
+    }
+
     /// Tests that passed in one run and failed in another at the same Git
     /// tree and the same uncommitted changes. Runs whose checkout could not be
     /// read are left out and their results counted.
@@ -282,17 +312,7 @@ impl Store {
             .filter(|row| row["left_out"].is_null())
             .filter_map(|row| row["duration_ms"].as_i64())
             .collect();
-        durations.sort_unstable();
-        let median = if durations.is_empty() {
-            None
-        } else {
-            let middle = durations.len() / 2;
-            Some(if durations.len().is_multiple_of(2) {
-                durations[middle - 1] as f64 / 2.0 + durations[middle] as f64 / 2.0
-            } else {
-                durations[middle] as f64
-            })
-        };
+        let median = median(&mut durations);
         let run_count = rows
             .iter()
             .filter_map(|row| row["run"].as_i64())

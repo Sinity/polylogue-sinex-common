@@ -357,7 +357,13 @@ impl Run {
 
     /// The same strict lint gate for all workspaces, including database-backed builds.
     pub fn clippy(&mut self, extra: &[&str], env: &[(String, String)]) -> Result {
-        let mut args = vec!["clippy", "--locked", "--workspace", "--all-targets"];
+        let mut args = vec![
+            "clippy",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+            "--keep-going",
+        ];
         args.extend_from_slice(extra);
         args.extend_from_slice(LINTS);
         self.cargo_with("clippy", &args, env)
@@ -616,18 +622,7 @@ impl Run {
         let median = self
             .record
             .as_ref()
-            .and_then(|(store, _)| {
-                store
-                    .durations(
-                        &self.project,
-                        &[self.root.display().to_string()],
-                        &self.command,
-                        &self.args,
-                        None,
-                    )
-                    .ok()
-            })
-            .and_then(|values| values["median_ms"].as_f64())
+            .and_then(|(store, id)| store.prior_median(*id).ok().flatten())
             .filter(|ms| *ms > 0.);
         #[cfg(not(feature = "history"))]
         let median: Option<f64> = None;

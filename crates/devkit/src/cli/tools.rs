@@ -27,8 +27,6 @@ pub const VERBS: &[&str] = &[
 pub enum Tools {
     /// Check the pinned development tools and locked dependency graph.
     Doctor,
-    /// Rerun failed JUnit cases of a hosted check on its exact tree.
-    Reproduce { run: u64 },
     /// Execute a prebuilt command on a private copy of product state.
     Lab {
         #[arg(long,value_parser=["polylogue","sinex"])]
@@ -57,7 +55,6 @@ pub fn tools(
 ) -> ExitCode {
     let result = match command {
         Tools::Gen { check } => generate(check),
-        Tools::Reproduce { run } => reproduce(run),
         Tools::Doctor => doctor(),
         Tools::Lab { product, command } => {
             let product = product.as_deref().unwrap_or(project);
@@ -79,7 +76,9 @@ pub fn tools(
             });
         }
         Tools::Fuzz(options) => {
-            return recorded(project, "fuzz", |run| crate::fuzz::execute(run, &options));
+            return recorded(project, "fuzz", |run| {
+                crate::fuzz::execute(run, &options, &[])
+            });
         }
     };
     match result {
@@ -178,78 +177,3 @@ fn doctor() -> Result<(), String> {
     );
     Ok(())
 }
-
-fn reproduce(id: u64) -> Result<(), String> {
-    let id = id.to_string();
-    let sha = output(
-        Command::new("gh").args(["run", "view", &id, "--json", "headSha", "--jq", ".headSha"]),
-    )?;
-    let sha = std::str::from_utf8(&sha).map_err(|e| e.to_string())?.trim();
-    let hosted = output(Command::new("gh").args([
-        "api",
-        &format!("repos/{{owner}}/{{repo}}/commits/{sha}"),
-        "--jq",
-        ".commit.tree.sha",
-    ]))?;
-    let expected = std::str::from_utf8(&hosted)
-        .map_err(|e| e.to_string())?
-        .trim();
-    let tree = crate::Tree::observe(Path::new("."));
-    if tree.dirty.is_some()
-        || tree.observation_error.is_some()
-        || tree.git_tree.as_deref() != Some(expected)
-    {
-        return Err(format!(
-            "hosted run {id} requires a clean checkout of {sha}"
-        ));
-    }
-    let dir = crate::run::RunTemp::new()?;
-    status(
-        Command::new("gh")
-            .args(["run", "download", &id, "-p", "junit-*", "-D"])
-            .arg(dir.path()),
-    )?;
-    let mut terms = std::collections::BTreeSet::new();
-    reports(dir.path(), &mut terms).map_err(|e| e.to_string())?;
-    if terms.is_empty() {
-        return Err(format!("run {id} has no failed JUnit cases"));
-    }
-    status(crate::cargo_command().args([
-        "xtask",
-        "test",
-        "-E",
-        &terms.into_iter().collect::<Vec<_>>().join(" | "),
-    ]))
-}
-
-fn reports(path: &Path, terms: &mut std::collections::BTreeSet<String>) -> std::io::Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let path = entry.path();
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            reports(&path, terms)?
-        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "xml") {
-            for case in
-                crate::junit::outcomes(&fs::read_to_string(path)?).map_err(std::io::Error::other)?
-            {
-                if case.status == TestStatus::Failed {
-                    let escape = |s: &str| {
-                        s.replace('\\', "\\\\")
-                            .replace(')', "\\)")
-                            .replace('(', "\\(")
-                            .replace(',', "\\,")
-                    };
-                    terms.insert(format!(
-                        "(binary_id(={}) & test(={}))",
-                        escape(&case.binary),
-                        escape(&case.name)
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-#[cfg(test)]
-mod tests;

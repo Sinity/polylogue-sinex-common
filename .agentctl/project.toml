@@ -92,8 +92,7 @@ arguments = "required"
 result = "exit"
 
 [operations.reproduce]
-source = "snapshot"
-description = "Rerun failed tests from hosted JUnit"
+description = "Replay the exact commit of a local gate job in a fresh snapshot"
 exec = ["cargo", "xtask", "reproduce"]
 arguments = "required"
 result = "exit"

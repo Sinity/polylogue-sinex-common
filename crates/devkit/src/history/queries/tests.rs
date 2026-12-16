@@ -156,6 +156,8 @@ fn durations_list_runs_left_out_of_the_summary() {
     let total = s
         .durations("demo", &selected(), "check", &[], None)
         .unwrap();
+    assert_eq!(s.prior_median(3).unwrap(), Some(100.0));
+    assert_eq!(s.prior_median(5).unwrap(), None);
     assert_eq!(total["sample_count"], 2);
     assert_eq!(total["median_ms"], 250.0);
     assert_eq!(total["run_count"], 4);

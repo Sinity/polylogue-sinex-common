@@ -68,9 +68,14 @@ pub fn targets(root: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-pub fn execute(run: &mut Run, options: &Fuzz) -> Result<(), String> {
-    let result =
-        targets(&run.root).and_then(|names| execute_with(run, options, names, cargo_command));
+pub fn execute(run: &mut Run, options: &Fuzz, env: &[(String, String)]) -> Result<(), String> {
+    let result = targets(&run.root).and_then(|names| {
+        execute_with(run, options, names, || {
+            let mut command = cargo_command();
+            command.envs(env.iter().cloned());
+            command
+        })
+    });
     run.fail_with(&result);
     result
 }

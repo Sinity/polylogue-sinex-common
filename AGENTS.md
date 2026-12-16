@@ -33,7 +33,7 @@ through the relevant clients and retire disposable run data.
 
 Change common and both callers as one batch. Branch from `origin/master`,
 stage explicit paths, preserve other edits, commit why. Master requires
-hosted `check`. Use the tested landing command; don't
+a signed local check of the exact commit. Use the landing command and never
 bypass protection. Leave unfinished work as a draft PR. Rebase for actual
 conflicts. PRs describe behavior, reasons, verification and any product
 changes needed. Fix a broken default branch.
