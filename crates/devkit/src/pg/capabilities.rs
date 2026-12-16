@@ -9,7 +9,7 @@ impl Server {
         let actual = actual
             .trim()
             .parse::<u32>()
-            .map_err(|_| format!("invalid PostgreSQL server version: {actual:?}"))?
+            .map_err(|_invalid| format!("invalid PostgreSQL server version: {actual:?}"))?
             / 10_000;
         if actual != expected {
             return Err(format!(

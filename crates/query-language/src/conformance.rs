@@ -183,7 +183,7 @@ fn literal(value: &Value, like: &Scalar) -> Result<Scalar, Error> {
                         .ok_or_else(|| bad("expected a finite number"))?,
                 ),
                 Scalar::Bool(_) => {
-                    Scalar::Bool(text.parse().map_err(|_| bad("expected a boolean"))?)
+                    Scalar::Bool(text.parse().map_err(|_parse| bad("expected a boolean"))?)
                 }
                 _ => Scalar::Text(text.clone()),
             }),

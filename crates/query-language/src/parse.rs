@@ -1366,7 +1366,7 @@ impl Parser<'_> {
     }
     fn number(&mut self) -> Result<u64, Error> {
         let t = self.next()?;
-        t.text.parse().map_err(|_| {
+        t.text.parse().map_err(|_cause| {
             Error::new(
                 ErrorKind::BadValue,
                 "expected a nonnegative integer",
@@ -1733,7 +1733,7 @@ impl Parser<'_> {
                         let n = if n.is_empty() {
                             self.number()?
                         } else {
-                            n.parse().map_err(|_| {
+                            n.parse().map_err(|_cause| {
                                 Error::new(
                                     ErrorKind::BadValue,
                                     "expected a nonnegative integer",

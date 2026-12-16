@@ -158,23 +158,27 @@ impl LoadMonitor {
 
     pub fn finish(mut self) -> Result<LoadInterval, String> {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.try_send(());
+            let _already_stopped = stop.try_send(());
         }
         self.worker
             .take()
             .expect("load sampler exists")
             .join()
-            .map_err(|_| "benchmark load sampler stopped unexpectedly".to_owned())
+            .map_err(|_parse| "benchmark load sampler stopped unexpectedly".to_owned())
     }
 }
 
 impl Drop for LoadMonitor {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.try_send(());
+            let _already_stopped = stop.try_send(());
         }
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        if self
+            .worker
+            .take()
+            .is_some_and(|worker| worker.join().is_err())
+        {
+            eprintln!("background worker panicked during shutdown");
         }
     }
 }

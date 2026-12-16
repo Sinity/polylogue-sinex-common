@@ -76,7 +76,7 @@ impl PendingGroup {
     pub fn wait(self) -> Result<SyncedGroup> {
         self.reply
             .recv()
-            .map_err(|_| Error::Refused("segment sync worker stopped".into()))??;
+            .map_err(|_disconnected| Error::Refused("segment sync worker stopped".into()))??;
         Ok(self.group)
     }
 }
@@ -195,7 +195,8 @@ impl SegmentWriter {
                     if result.is_ok() {
                         boundary("sync");
                     }
-                    let _ = request.reply.send(result);
+                    // A dropped receipt has no waiting reader.
+                    drop(request.reply.send(result));
                 }
             })?;
         let mut identity = [0; 8];
@@ -327,7 +328,7 @@ impl SegmentWriter {
             .as_ref()
             .expect("live sync thread")
             .send(SyncRequest { reply })
-            .map_err(|_| Error::Refused("segment sync worker stopped".into()))?;
+            .map_err(|_disconnected| Error::Refused("segment sync worker stopped".into()))?;
         let id = self.next;
         self.next = self
             .next
@@ -389,8 +390,12 @@ impl SegmentWriter {
 impl Drop for SegmentWriter {
     fn drop(&mut self) {
         self.sync.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        if self
+            .worker
+            .take()
+            .is_some_and(|worker| worker.join().is_err())
+        {
+            eprintln!("background worker panicked during shutdown");
         }
     }
 }

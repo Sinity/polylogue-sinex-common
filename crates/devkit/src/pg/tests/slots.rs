@@ -180,8 +180,8 @@ fn failed_databases_are_kept_newest_first_in_a_fixed_set() {
             panic!("the test failed");
         }));
         assert!(outcome.is_err());
-        let _ = session.kill();
-        let _ = session.wait();
+        let _cleanup = session.kill();
+        let _cleanup = session.wait();
     }
     assert_eq!(
         test_databases(&server, "ring"),

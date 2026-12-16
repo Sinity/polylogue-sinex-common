@@ -92,7 +92,7 @@ pub(crate) fn sweep(base: &Path, prefix: &str, cleanup: &str) {
             continue;
         };
         if !alive(pid) {
-            let _ = as_owner_of(&mut Command::new("sh"), &entry.path())
+            let _cleanup = as_owner_of(&mut Command::new("sh"), &entry.path())
                 .arg("-c")
                 .arg(cleanup)
                 .arg("sh")

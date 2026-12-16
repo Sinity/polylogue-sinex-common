@@ -71,7 +71,7 @@ impl std::str::FromStr for Deadline {
             _ => word
                 .parse()
                 .map(Self::Milliseconds)
-                .map_err(|_| bad_request("deadline must be milliseconds or none")),
+                .map_err(|_parse| bad_request("deadline must be milliseconds or none")),
         }
     }
 }
@@ -111,7 +111,7 @@ impl std::str::FromStr for TokenBudget {
             _ => word
                 .parse()
                 .map(Self::Tokens)
-                .map_err(|_| bad_request("budget must be a number of tokens or none")),
+                .map_err(|_parse| bad_request("budget must be a number of tokens or none")),
         }
     }
 }

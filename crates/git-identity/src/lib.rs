@@ -418,8 +418,8 @@ fn git(
                 std::thread::sleep(Duration::from_millis(1));
             }
             waited => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _cleanup = child.kill();
+                let _cleanup = child.wait();
                 return Err(match waited {
                     Err(error) => Unavailable::Unreadable(error),
                     _ => Unavailable::DeadlinePassed,

@@ -31,11 +31,11 @@ fn groups() -> Result<&'static Groups, String> {
                     for signal in signals.forever() {
                         let groups = watched.lock().unwrap();
                         if groups.is_empty() {
-                            let _ = signal_hook::low_level::emulate_default_handler(signal);
+                            let _delivery = signal_hook::low_level::emulate_default_handler(signal);
                         }
                         for (&pid, received) in groups.iter() {
                             received.store(signal, Ordering::Release);
-                            let _ = signal_group(pid, signal);
+                            let _delivery = signal_group(pid, signal);
                         }
                     }
                 })
@@ -169,7 +169,7 @@ impl Process {
 }
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.stop();
+        let _cleanup = self.stop();
     }
 }
 

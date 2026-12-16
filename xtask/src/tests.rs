@@ -35,3 +35,13 @@ fn default_feature_argument_precedes_test_name_separator() {
         args(&["--all-features", "--", "--features"])
     );
 }
+
+#[test]
+fn development_commands_have_the_shared_surface() {
+    use clap::CommandFactory;
+    let cli = crate::Cli::command();
+    for verb in devkit::cli::tools::VERBS {
+        assert!(cli.find_subcommand(verb).is_some(), "missing {verb}");
+    }
+    cli.debug_assert();
+}

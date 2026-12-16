@@ -303,7 +303,7 @@ impl Preparation {
                         aad: &index.aad(number),
                     },
                 )
-                .map_err(|_| Error::Refused("frame encryption failed".into()))?;
+                .map_err(|_cause| Error::Refused("frame encryption failed".into()))?;
             index.frames[number].digest = Hash::of(&encrypted);
             file.write_all(&encrypted).map_err(Error::Io)?;
         }
@@ -472,7 +472,7 @@ fn finish<E: From<Error>>(
         .map_err(Error::Io)?;
     file.write_all(
         &u32::try_from(metadata_len)
-            .map_err(|_| Error::Refused("zstd index frame length overflows".into()))?
+            .map_err(|_overflow| Error::Refused("zstd index frame length overflows".into()))?
             .to_le_bytes(),
     )
     .map_err(Error::Io)?;
@@ -484,7 +484,7 @@ fn finish<E: From<Error>>(
         // A standard zstd seek table includes the skippable index as a zero-byte
         // decoded frame. Stock zstd can decode the complete extent unchanged.
         let count = u32::try_from(index.frames.len() + 1)
-            .map_err(|_| Error::Refused("zstd frame count overflows".into()))?;
+            .map_err(|_overflow| Error::Refused("zstd frame count overflows".into()))?;
         file.write_all(&0x184D_2A5Eu32.to_le_bytes())
             .map_err(Error::Io)?;
         file.write_all(
@@ -499,7 +499,7 @@ fn finish<E: From<Error>>(
             check()?;
             file.write_all(
                 &u32::try_from(f.stored)
-                    .map_err(|_| Error::Refused("zstd frame length overflows".into()))?
+                    .map_err(|_overflow| Error::Refused("zstd frame length overflows".into()))?
                     .to_le_bytes(),
             )
             .map_err(Error::Io)?;
@@ -508,7 +508,7 @@ fn finish<E: From<Error>>(
         }
         file.write_all(
             &u32::try_from(metadata_len + 8)
-                .map_err(|_| Error::Refused("zstd metadata length overflows".into()))?
+                .map_err(|_overflow| Error::Refused("zstd metadata length overflows".into()))?
                 .to_le_bytes(),
         )
         .map_err(Error::Io)?;

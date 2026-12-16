@@ -43,3 +43,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: cargo xtask check
         run: cargo xtask check
+        env:
+          DEVKIT_JUNIT: ${{ runner.temp }}/junit.xml
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-test
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore

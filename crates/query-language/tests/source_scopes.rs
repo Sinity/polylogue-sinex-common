@@ -664,3 +664,24 @@ fn source_unit_typos_offer_runnable_canonical_corrections_without_changing_liter
         );
     }
 }
+
+#[test]
+fn invalid_nested_set_in_a_saved_argument_fails_canonicalization() {
+    let catalog = catalog();
+    let mut query = parse("query:failing", &catalog).unwrap();
+    let Source::Saved { arguments, .. } = &mut query.source else {
+        panic!("expected a saved query")
+    };
+    arguments.push(Argument {
+        parameter: "items".into(),
+        value: Value::Set {
+            values: vec![Value::Set { values: vec![] }],
+        },
+    });
+    assert_eq!(
+        query_language::format::canonicalize(&mut query, &catalog)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidQuery
+    );
+}

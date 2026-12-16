@@ -27,24 +27,19 @@ Measure actual resource/throughput tradeoffs; host tuning belongs to the host.
 
 ## Development and delivery
 
-[Development](docs/development.md) owns commands. On the workstation run
-every Cargo or xtask build, check and test as a declared operation of the
-`polylogue_sinex_common` project: `agentctl job start --project <checkout>
-compile|focused|check -- <args>` (`focused -- -p <crate> -E 'test(<name>)'`).
-Cargo started from an agent shell has no memory ceiling and has caused a
-host OOM. Plain `cargo xtask` in `nix develop` is for cloud sessions. Verify
-real product behavior at the exact revision for shared interface changes.
+[Development](docs/development.md) owns commands, environments and local overrides.
+Select packages and targets for the affected work. Verify actual behavior
+through the relevant clients and retire disposable run data.
 
 Change common and both callers as one batch. Branch from `origin/master`,
 stage explicit paths, preserve other edits, commit why. Master requires
-hosted `check`. `cargo xtask land <n>` owns the normal tested landing; don't
+hosted `check`. Use the tested landing command; don't
 bypass protection. Leave unfinished work as a draft PR. Rebase for actual
 conflicts. PRs describe behavior, reasons, verification and any product
 changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
-local linking. Use `cargo xtask link-common` in each affected product;
-unlink before committing its lock. Common's product matrix qualifies the
+local linking. Link each affected product locally and unlink before committing its lock. Common's product matrix qualifies the
 combined changes. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
 

@@ -165,9 +165,9 @@ impl<'a> Cursor<'a> {
     }
     pub fn string(&mut self) -> Result<String> {
         let n = usize::try_from(self.u64()?)
-            .map_err(|_| Error::Refused("string length overflows".into()))?;
+            .map_err(|_overflow| Error::Refused("string length overflows".into()))?;
         String::from_utf8(self.take(n)?.to_vec())
-            .map_err(|_| Error::Refused("invalid UTF-8 identifier".into()))
+            .map_err(|_utf8| Error::Refused("invalid UTF-8 identifier".into()))
     }
     pub fn kind(&mut self) -> Result<Kind> {
         match self.take(1)?[0] {

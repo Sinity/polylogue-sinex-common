@@ -21,7 +21,6 @@
         config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "timescaledb";
       };
       toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-      llvmTools = "${toolchain}/lib/rustlib/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/bin";
       craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
       # Keep fixture data and browser assets alongside Rust sources.
       src = pkgs.lib.fileset.toSource {
@@ -50,10 +49,25 @@
         p.timescaledb
         p.pgvector
       ]);
+      shells = import ./dev/mkRustDevShell.nix {
+        inherit pkgs toolchain;
+        packages = [
+          postgres
+          pkgs.zstd
+          pkgs.dbus
+          pkgs.sqlite
+          pkgs.jq
+          pkgs.nats-server
+          pkgs.nodejs
+          pkgs.typescript
+          pkgs.esbuild
+        ];
+      };
     in
     {
       formatter.${system} = pkgs.nixfmt-tree;
       checks.${system} = {
+        inherit (shells) compiler-cache;
         fmt = craneLib.cargoFmt {
           inherit (cargoArgs) src pname version;
           cargoExtraArgs = "--all";
@@ -101,43 +115,6 @@
               touch "$out"
             '';
       };
-      devShells.${system}.default = craneLib.devShell {
-        checks = self.checks.${system};
-        packages = [
-          toolchain
-          pkgs.git
-          pkgs.cargo-nextest
-          pkgs.cargo-llvm-cov
-          pkgs.cargo-fuzz
-          pkgs.cargo-deny
-          pkgs.mold
-          pkgs.sqlite
-          pkgs.jq
-          pkgs.gcc
-          pkgs.pkg-config
-          pkgs.zstd
-          postgres
-          pkgs.nats-server
-          pkgs.dbus
-          pkgs.nodejs
-          pkgs.typescript
-          pkgs.esbuild
-        ];
-        # mold compresses the debug sections it writes: a 137 MB test binary
-        # becomes 75.5 MB, and panic backtraces keep file and line (std reads
-        # zlib-compressed DWARF). On the write-bound /realm drive, link output
-        # is build time.
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold -C link-arg=-Wl,--compress-debug-sections=zlib";
-        TZDIR = "${pkgs.tzdata}/share/zoneinfo";
-        RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
-        LLVM_COV = "${llvmTools}/llvm-cov";
-        LLVM_PROFDATA = "${llvmTools}/llvm-profdata";
-        shellHook = ''
-          if [ -d .githooks ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-            && ! git config --get core.hooksPath >/dev/null; then
-            git config --local core.hooksPath .githooks
-          fi
-        '';
-      };
+      devShells.${system} = { inherit (shells) default format; };
     };
 }

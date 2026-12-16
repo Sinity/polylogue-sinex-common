@@ -11,7 +11,7 @@ publish.workspace = true
 [features]
 default = ["cli"]
 # The clap commands each project's xtask flattens into its own.
-cli = ["dep:clap", "history"]
+cli = ["dep:clap", "history", "dep:tempfile"]
 # Runs, source-aware test selection and local dependency linking.
 runner = ["dep:quick-xml", "dep:syn", "dep:proc-macro2"]
 # PostgreSQL schema databases and per-test clones, through the PostgreSQL
@@ -29,6 +29,7 @@ bench = ["history"]
 tokio = ["dep:tokio"]
 
 [dependencies]
+tempfile = { version = "3", optional = true }
 blake3 = "1"
 libc = "0.2"
 signal-hook = "0.3"

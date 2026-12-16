@@ -244,7 +244,7 @@ impl Deliverer {
             Ok(Ok(status)) => AttemptResult::NotSent(format!("command_exit:{status}")),
             Ok(Err(_)) => AttemptResult::Unknown,
             Err(_) => {
-                let _ = child.kill().await;
+                let _cleanup = child.kill().await;
                 AttemptResult::Unknown
             }
         }
@@ -271,7 +271,7 @@ impl Deliverer {
         };
         for id in ids {
             let deadline = self.deadline();
-            let _ = timeout_at(deadline, async {
+            let _notification_close = timeout_at(deadline, async {
                 zbus::Proxy::new_owned(connection.clone(), owner.clone(), PATH, DESTINATION)
                     .await?
                     .call::<_, _, ()>("CloseNotification", &(id,))
@@ -356,7 +356,7 @@ impl Deliverer {
         let deadline = self.deadline();
         tokio::spawn(async move {
             if timeout_at(deadline, child.wait()).await.is_err() {
-                let _ = child.kill().await;
+                let _cleanup = child.kill().await;
             }
         });
     }

@@ -1114,7 +1114,7 @@ fn command_json(arguments: &Value) -> String {
     let mut out = String::new();
     for c in arguments.to_string().chars() {
         if command_control(c) {
-            let _ = write!(out, "\\u{:04x}", c as u32);
+            write!(out, "\\u{:04x}", c as u32).expect("writing to a String");
         } else {
             out.push(c);
         }
@@ -1448,7 +1448,7 @@ pub fn arguments_from_schema(
         .iter()
         .map(|(name, property)| {
             let form = match property.get("argument_form") {
-                Some(form) => serde_json::from_value(form.clone()).map_err(|_| {
+                Some(form) => serde_json::from_value(form.clone()).map_err(|_cause| {
                     bad_request(format!(
                         "{name}: argument_form {form} names no argument form"
                     ))

@@ -312,7 +312,7 @@ impl Server {
                 ),
             )?;
             if let Err(error) = (schema.bootstrap)(self, &building) {
-                let _ = self.drop_database(&building);
+                let _cleanup = self.drop_database(&building);
                 return Err(format!("schema bootstrap: {error}"));
             }
             self.stamp_used(&building)?;
@@ -326,7 +326,7 @@ impl Server {
                 )
                 .is_err()
             {
-                let _ = self.drop_database(&building);
+                let _cleanup = self.drop_database(&building);
                 if !self.database_exists(&databases.template)? {
                     return Err(format!("could not install {}", databases.template));
                 }
@@ -635,18 +635,19 @@ impl Drop for Server {
         if let Some(owned) = &mut self.owned {
             if let Some(child) = &mut owned.child {
                 if matches!(child.try_wait(), Ok(None)) {
-                    let _ = crate::owner::as_owner_of(&mut Command::new("pg_ctl"), &self.socket)
-                        .arg("-D")
-                        .arg(&owned.data)
-                        .args(["-m", "immediate", "-w", "stop"])
-                        .output();
+                    let _cleanup =
+                        crate::owner::as_owner_of(&mut Command::new("pg_ctl"), &self.socket)
+                            .arg("-D")
+                            .arg(&owned.data)
+                            .args(["-m", "immediate", "-w", "stop"])
+                            .output();
                     // The exact child remains reserved until wait, including
                     // when pg_ctl fails or the postmaster already exited.
-                    let _ = child.kill();
+                    let _cleanup = child.kill();
                 }
-                let _ = child.wait();
+                let _cleanup = child.wait();
             }
-            let _ = fs::remove_dir_all(&self.socket);
+            let _cleanup = fs::remove_dir_all(&self.socket);
         }
     }
 }
@@ -886,7 +887,7 @@ impl TestDatabase {
             .map(PathBuf::from)
             .ok_or("DEVKIT_PG_SOCKET is not set; run the tests through xtask")?;
         let template =
-            env::var("DEVKIT_PG_TEMPLATE").map_err(|_| "DEVKIT_PG_TEMPLATE is not set")?;
+            env::var("DEVKIT_PG_TEMPLATE").map_err(|_missing| "DEVKIT_PG_TEMPLATE is not set")?;
         Self::take(&socket, &template, family, &Slots::from_env()?)
     }
 
@@ -1079,7 +1080,7 @@ impl Drop for TestDatabase {
                 ),
             }
         } else {
-            let _ = sql_at(
+            let _cleanup = sql_at(
                 &self.socket,
                 "postgres",
                 &format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name),

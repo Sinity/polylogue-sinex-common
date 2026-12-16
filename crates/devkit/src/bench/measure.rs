@@ -216,7 +216,7 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _cleanup = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -225,7 +225,7 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
     let name = format!("devkit-measure-{}-{serial}.service", std::process::id());
     let scratch =
         Scratch(env::temp_dir().join(format!("devkit-measure-{}-{serial}", std::process::id())));
-    let _ = fs::remove_dir_all(&scratch.0);
+    let _cleanup = fs::remove_dir_all(&scratch.0);
     fs::create_dir_all(&scratch.0).map_err(|e| format!("{}: {e}", scratch.0.display()))?;
     let stdout = scratch.0.join("stdout");
     let stderr = scratch.0.join("stderr");
@@ -279,7 +279,7 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
     let load = LoadMonitor::start()?;
     let started = command.output().map_err(|e| format!("systemd-run: {e}"))?;
     if !started.status.success() {
-        let _ = systemctl(&["reset-failed", &name]);
+        let _cleanup = systemctl(&["reset-failed", &name]);
         return Err(format!(
             "systemd-run could not start {}: {}",
             process.program.display(),
@@ -298,7 +298,7 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
         let properties = match shown {
             Ok(text) => parse_properties(&text),
             Err(e) => {
-                let _ = systemctl(&["stop", &name]);
+                let _cleanup = systemctl(&["stop", &name]);
                 return Err(e);
             }
         };
@@ -310,8 +310,8 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
         std::thread::sleep(Duration::from_millis(100));
     };
     let load = load.finish()?;
-    let _ = systemctl(&["stop", &name]);
-    let _ = systemctl(&["reset-failed", &name]);
+    let _cleanup = systemctl(&["stop", &name]);
+    let _cleanup = systemctl(&["reset-failed", &name]);
     let number = |key: &str| properties.get(key).and_then(|v| unit_number(v));
     let wall_seconds = number("ExecMainStartTimestampMonotonic")
         .zip(number("ExecMainExitTimestampMonotonic"))

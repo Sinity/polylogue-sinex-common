@@ -81,7 +81,7 @@ pub(crate) fn decode(text: &str) -> Result<String, NotUtf8> {
 pub(crate) fn decode_part(text: &str) -> Result<Cow<'_, str>, NotUtf8> {
     percent_encoding::percent_decode_str(text)
         .decode_utf8()
-        .map_err(|_| NotUtf8)
+        .map_err(|_utf8| NotUtf8)
 }
 
 /// Decoded percent escapes that do not form UTF-8 text.

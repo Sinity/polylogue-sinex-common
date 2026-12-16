@@ -159,7 +159,7 @@ fn execute_with(
             .args(report_args(&options.args)?)
             .envs(env.iter().cloned());
         run.command("coverage threshold", &mut command)
-            .map_err(|_| format!("line coverage {percent:.2}% below {threshold}%"))?;
+            .map_err(|_cause| format!("line coverage {percent:.2}% below {threshold}%"))?;
     }
     Ok(())
 }

@@ -26,11 +26,11 @@ fn exercise(text: &str) {
     };
     let copy = query.clone();
     assert_eq!(copy, query);
-    let _ = format!("{query:?}");
-    let _ = serde_json::to_string(&query).unwrap();
-    let _ = bind(&query, &catalog);
+    drop(format!("{query:?}"));
+    drop(serde_json::to_string(&query).unwrap());
+    let _binding = bind(&query, &catalog);
     if let Ok(rendered) = format_query(&query, &catalog) {
-        let _ = parse(&rendered, &catalog);
+        let _parsed = parse(&rendered, &catalog);
     }
     // The normal form is a JSON tree as deep as the query: drop it a level
     // at a time.

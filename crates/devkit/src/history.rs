@@ -200,7 +200,7 @@ impl Store {
             // SQLite on copy-on-write btrfs fragments badly. The flag only
             // takes effect on an empty directory; elsewhere it fails
             // harmlessly.
-            let _ = Command::new("chattr").arg("+C").arg(dir).output();
+            let _optional_tuning = Command::new("chattr").arg("+C").arg(dir).output();
         }
         Self::open_at(&path)
     }

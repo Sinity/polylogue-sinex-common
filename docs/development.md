@@ -16,14 +16,6 @@ cargo xtask test -p devkit --all-features
 and compiler wrappers. Cargo's default output directory is `target/`; a
 caller may set `CARGO_TARGET_DIR` explicitly.
 
-Declared AgentCTL operations clear an ambient `CARGO_TARGET_DIR` before entering
-the actual workspace's shell. Jobs share its cached Nix evaluation and run its
-shell hook on each entry. The host can select and seed an isolated
-build directory for the checkout. The development shell runs the toolchain's
-Cargo directly. For an explicit target experiment, pass
-`exec -- env CARGO_TARGET_DIR=... cargo ...`; this assignment runs after shell
-selection. Keep the experimental target exclusive to the same checkout.
-
 `nix flake check` builds sealed formatting, Clippy, nextest and browser-shell
 checks. Clippy and nextest reuse one Crane dependency artifact build with the
 same Rust toolchain and all workspace features. The source includes fixture
@@ -36,10 +28,7 @@ tools support the existing notification and browser checks.
 
 The shell installs this checkout's Git hooks when `core.hooksPath` is unset.
 An explicitly configured hook path is preserved. The hooks check staged
-whitespace and staged Rust formatting before a commit, with the loaded shell's
-tools when available or by entering the declared shell once for the staged
-set. Formatting supplies an unused local target to skip compiler cache
-selection and seeding; an explicit target setting is preserved. There is no push hook:
+whitespace and staged Rust formatting before a commit, using the pinned format shell. There is no push hook.
 Clippy and tests remain in the native full check, which GitHub Actions runs for
 every pull request. Timezone tests use the shell's declared tzdata,
 and notification tests start their own configured private D-Bus service.
@@ -48,9 +37,7 @@ and notification tests start their own configured private D-Bus service.
 cargo-deny, mold, sqlite and jq. Coverage uses the LLVM tools from the declared
 Rust toolchain.
 
-A host may queue these commands through its own job runner. AgentCTL routes
-focused tests and compilation through its `compile` queue. The host decides
-how many operations can run at once and supplies each job's scratch directory.
+A host may queue these commands through its own job runner.
 The downstream Polylogue and Sinex jobs skip pull requests that only change
 this page or the AgentCTL descriptor. The required check still runs.
 
@@ -86,3 +73,26 @@ These properties hold for every input and are checked by generated or exhaustive
 - A crash at append, sync, commit or truncate leaves only a tail the next open removes (`crash_leaves_only_a_tail_at_append_sync_commit_and_truncate`).
 - References and selectors print and parse back unchanged, and canonical locators are stable (`references`, `round_trip`, `selector_round_trip`, `locator_idempotent`).
 - A notice that could not be sent is retried once under the same identity, and an unanswered one is never resent (`signals`, `not_sent_retried_once_unknown_never_and_restart_keeps_identity`).
+
+
+## Shared development commands
+
+In the development shell, use `cargo xtask doctor` to verify tools and the
+locked dependency graph. Use `lint` for formatting and strict Clippy,
+`test` for nextest and `check` for the full gate. Use `compile` to type-check
+and `build` to produce binaries. The profiling profile keeps debug symbols.
+The shell links with mold, keeps frame pointers and uses an available
+sccache server for non-incremental units without SQLx externs. Run
+`nix develop .#format -c cargo fmt --all` to format without building.
+
+`cargo xtask gen --check` compares generated files without rewriting them.
+Generation exports the shared verb table to `dev/verbs.json`.
+For common, select the lab with `--product polylogue` or `--product sinex`.
+
+Use `cargo xtask reproduce RUN` in a clean checkout of the hosted commit.
+It reads failed JUnit cases and selects their binary IDs and test names.
+A missing or incomplete report cannot count as a successful replay.
+Use `fuzz list` to find targets, `coverage --output DIR` for coverage and
+`vm --output DIR` to run exported checks. See `run --help` and `bench --help`
+for workspace workloads. Where labd is installed, `lab -- /absolute/program`
+runs a prebuilt program in a disposable product lab.

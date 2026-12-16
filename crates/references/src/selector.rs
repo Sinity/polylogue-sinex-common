@@ -256,7 +256,7 @@ impl FromStr for Seconds {
                 .ok_or_else(bad)?,
             _ => return Err(bad()),
         };
-        Seconds::new(whole, fraction).map_err(|_| bad())
+        Seconds::new(whole, fraction).map_err(|_parse| bad())
     }
 }
 
@@ -739,7 +739,7 @@ const RECTANGLE_EXPECTED: &str =
 const TEXT_RANGE_EXPECTED: &str = "<start>-<end> with start <= end";
 
 pub(crate) fn parse_ordinal(text: &str) -> Result<u64, SelectorError> {
-    crate::local::number(text).map_err(|_| {
+    crate::local::number(text).map_err(|_cause| {
         malformed(
             "ordinal",
             text.to_owned(),
@@ -777,7 +777,7 @@ fn digits(text: &str) -> Option<u64> {
 }
 
 fn decode(part: &'static str, value: &str) -> Result<String, SelectorError> {
-    escape::decode(value).map_err(|_| SelectorError::NotUtf8(part))
+    escape::decode(value).map_err(|_utf8| SelectorError::NotUtf8(part))
 }
 
 fn parse_lines(text: &str) -> Result<LineRange, SelectorError> {
@@ -790,7 +790,7 @@ fn parse_lines(text: &str) -> Result<LineRange, SelectorError> {
         digits(first).ok_or_else(bad)?,
         digits(last).ok_or_else(bad)?,
     )
-    .map_err(|_| bad())
+    .map_err(|_parse| bad())
 }
 
 fn parse_time(value: &str) -> Result<TimeRange, SelectorError> {
@@ -802,12 +802,12 @@ fn parse_time(value: &str) -> Result<TimeRange, SelectorError> {
     };
     let start = match start {
         "" if end.is_some() => Seconds::new(0, "")?,
-        _ => start.parse().map_err(|_| bad())?,
+        _ => start.parse().map_err(|_parse| bad())?,
     };
     let end = end
-        .map(|end| end.parse::<Seconds>().map_err(|_| bad()))
+        .map(|end| end.parse::<Seconds>().map_err(|_parse| bad()))
         .transpose()?;
-    TimeRange::new(start, end).map_err(|_| bad())
+    TimeRange::new(start, end).map_err(|_parse| bad())
 }
 
 fn print_time(time: &TimeRange) -> String {

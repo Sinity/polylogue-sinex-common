@@ -134,5 +134,7 @@ fn parse_duration(literal: &LitStr) -> syn::Result<u64> {
         .trim()
         .parse::<u64>()
         .map(|n| n * factor)
-        .map_err(|_| syn::Error::new(literal.span(), "expected a whole number before the unit"))
+        .map_err(|_parse| {
+            syn::Error::new(literal.span(), "expected a whole number before the unit")
+        })
 }

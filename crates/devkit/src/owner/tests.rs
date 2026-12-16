@@ -5,8 +5,8 @@ use std::process::Child;
 struct FixtureChild(Child);
 impl Drop for FixtureChild {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _cleanup = self.0.kill();
+        let _cleanup = self.0.wait();
     }
 }
 fn fixture(command: &mut Command) -> FixtureChild {

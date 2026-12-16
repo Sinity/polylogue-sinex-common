@@ -7,8 +7,8 @@ root_markers = ["Cargo.toml", "flake.nix", "xtask"]
 [environment]
 kind = "nix-develop"
 command = ["nix", "develop", "--command"]
-cache_inputs = ["flake.nix", "flake.lock", "rust-toolchain.toml"]
-inherit = ["HOME", "USER", "PATH", "LANG", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]
+cache_inputs = ["flake.nix", "flake.lock", "rust-toolchain.toml", "dev/mkRustDevShell.nix", "dev/pre-commit"]
+inherit = ["SCCACHE_CLIENT", "SCCACHE_SERVER_UDS", "SCCACHE_DIR", "HOME", "USER", "PATH", "LANG", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]
 unset = ["CARGO_TARGET_DIR", "DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "SQLX_OFFLINE"]
 
 [environment.values]
@@ -20,27 +20,14 @@ CARGO_INCREMENTAL = "0"
 source = "snapshot"
 description = "Formatting, clippy and every test, with build and test timings"
 exec = ["cargo", "xtask", "check"]
-pool = "bulk"
 result = "exit"
-timeout_seconds = 1800
-cache = "none"
-
-[operations.fmt]
-environment = { CARGO_TARGET_DIR = "target" }
-description = "Format the workspace"
-exec = ["cargo", "fmt", "--all"]
-pool = "interactive"
-result = "exit"
-timeout_seconds = 300
 cache = "none"
 
 [operations.exec]
 description = "Run an explicit focused command in the shared development shell"
 exec = ["env"]
 arguments = "required"
-pool = "bulk"
 result = "exit"
-timeout_seconds = 1800
 cache = "none"
 
 [operations.focused]
@@ -48,37 +35,105 @@ source = "snapshot"
 description = "Selected shared-crate tests with a typed run result"
 exec = ["cargo", "xtask", "test", "--locked"]
 arguments = "required"
-pool = "compile"
 result = "json"
 environment = { DEVKIT_RUN_RESULT = "json" }
-timeout_seconds = 1800
 cache = "none"
 
 [operations.compile]
 source = "snapshot"
 description = "Selected package or target compilation"
-exec = ["cargo", "check", "--locked"]
+exec = ["cargo", "xtask", "compile"]
 arguments = "required"
-pool = "compile"
 result = "exit"
-timeout_seconds = 1800
 cache = "none"
 
 [operations.codex]
 description = "Run one Codex worker in this checkout: codex-worker <effort> <prompt-file> <output-schema> <output-dir> [model]"
 exec = ["codex-worker"]
 arguments = "required"
-pool = "codex"
 result = "exit"
-timeout_seconds = 28800
 cache = "none"
 
 [operations.lint]
 source = "snapshot"
-description = "Selected package Clippy checks"
-exec = ["cargo", "clippy", "--locked"]
-arguments = "required"
-pool = "compile"
+description = "Check formatting and strict Clippy"
+exec = ["cargo", "xtask", "lint"]
 result = "exit"
-timeout_seconds = 1800
-cache = "none"
+
+[operations.test]
+source = "snapshot"
+description = "Run the full test suite"
+exec = ["cargo", "xtask", "test"]
+result = "exit"
+
+[operations.build]
+source = "snapshot"
+description = "Build selected targets"
+exec = ["cargo", "xtask", "build"]
+arguments = "required"
+result = "exit"
+
+[operations.doctor]
+source = "snapshot"
+description = "Check the development environment"
+exec = ["cargo", "xtask", "doctor"]
+result = "exit"
+
+[operations.gen]
+description = "Refresh generated files"
+exec = ["cargo", "xtask", "gen"]
+result = "exit"
+
+[operations.lab]
+source = "snapshot"
+description = "Run a prebuilt command on isolated product state"
+exec = ["cargo", "xtask", "lab"]
+arguments = "required"
+result = "exit"
+
+[operations.reproduce]
+source = "snapshot"
+description = "Rerun failed tests from hosted JUnit"
+exec = ["cargo", "xtask", "reproduce"]
+arguments = "required"
+result = "exit"
+
+[operations.fuzz]
+source = "snapshot"
+description = "List, replay or run fuzz targets"
+exec = ["cargo", "xtask", "fuzz"]
+arguments = "required"
+result = "exit"
+
+[operations.vm]
+source = "snapshot"
+description = "Run exported Nix checks"
+exec = ["cargo", "xtask", "vm"]
+arguments = "required"
+result = "exit"
+
+[operations.coverage]
+source = "snapshot"
+description = "Measure test coverage"
+exec = ["cargo", "xtask", "coverage"]
+arguments = "required"
+result = "exit"
+
+[operations.bench]
+source = "snapshot"
+description = "Run benchmarks"
+exec = ["cargo", "xtask", "bench"]
+arguments = "required"
+result = "exit"
+
+[operations.gen_check]
+source = "snapshot"
+description = "Check generated files without writing"
+exec = ["cargo", "xtask", "gen", "--check"]
+result = "exit"
+
+[operations.run]
+description = "Run a selected development workload"
+exec = ["cargo", "xtask", "run"]
+arguments = "required"
+result = "exit"

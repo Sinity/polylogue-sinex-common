@@ -153,7 +153,12 @@ impl Server {
         let Ok(stream) = TcpStream::connect(("127.0.0.1", self.port)) else {
             return false;
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+        if stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .is_err()
+        {
+            return false;
+        }
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).is_ok() && line.starts_with("INFO ")
     }
@@ -179,9 +184,9 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(owned) = &mut self.owned {
-            let _ = owned.child.kill();
-            let _ = owned.child.wait();
-            let _ = fs::remove_dir_all(&owned.dir);
+            let _cleanup = owned.child.kill();
+            let _cleanup = owned.child.wait();
+            let _cleanup = fs::remove_dir_all(&owned.dir);
         }
     }
 }

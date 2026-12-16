@@ -545,8 +545,8 @@ fn reap_rechecks_use_and_connections_after_choosing_names() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let dropped = server.drop_unused(names.clone()).unwrap();
-    let _ = holder.kill();
-    let _ = holder.wait();
+    let _cleanup = holder.kill();
+    let _cleanup = holder.wait();
     assert!(dropped.is_empty());
     for name in &names {
         assert!(server.database_exists(name).unwrap());
@@ -679,8 +679,8 @@ fn earlier_test_databases_go_once_nothing_is_connected() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let dropped = server.reap(&Reap::default()).unwrap();
-    let _ = holder.kill();
-    let _ = holder.wait();
+    let _cleanup = holder.kill();
+    let _cleanup = holder.wait();
     assert_eq!(dropped, vec!["t_1_2_3".to_owned()]);
     assert!(server.database_exists("t_4_5_6").unwrap());
     assert!(server.database_exists("t_other").unwrap());
@@ -755,6 +755,6 @@ fn a_built_template_accepts_no_connections() {
     server
         .clone_database(&databases.template, "sealed_copy")
         .unwrap();
-    let _ = session.kill();
-    let _ = session.wait();
+    let _cleanup = session.kill();
+    let _cleanup = session.wait();
 }

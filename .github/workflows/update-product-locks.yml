@@ -51,12 +51,18 @@ jobs:
             status=$?
             if [ "$status" -ne 2 ]; then exit "$status"; fi
           fi
+      - uses: cachix/install-nix-action@v31
+        if: ${{ hashFiles('flake.lock') != '' }}
       - name: Move shared crates in every workspace lock to this commit
         id: update
         env:
           GIT_TERMINAL_PROMPT: "0"
           COMMON_COMMIT: ${{ github.sha }}
         run: |
+          if jq -e '.nodes.root.inputs.common' flake.lock >/dev/null; then
+            nix flake lock --override-input common "github:Sinity/polylogue-sinex-common/$COMMON_COMMIT"
+            jq -e --arg rev "$COMMON_COMMIT" '.nodes[.nodes.root.inputs.common].locked.rev == $rev' flake.lock
+          fi
           locks=()
           while IFS= read -r -d '' lock; do
             manifest="${lock%Cargo.lock}Cargo.toml"

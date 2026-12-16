@@ -16,7 +16,7 @@ impl Color {
         let mut channels = [0; 3];
         for (index, channel) in channels.iter_mut().enumerate() {
             *channel = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)
-                .map_err(|_| "invalid colour")?;
+                .map_err(|_invalid| "invalid colour")?;
         }
         Ok(Self(channels))
     }

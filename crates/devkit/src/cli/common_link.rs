@@ -129,7 +129,7 @@ fn workspace_root() -> Result<PathBuf, String> {
     }
     let manifest = PathBuf::from(
         String::from_utf8(output.stdout)
-            .map_err(|_| "the workspace path is not valid UTF-8".to_owned())?
+            .map_err(|_cause| "the workspace path is not valid UTF-8".to_owned())?
             .trim(),
     );
     manifest

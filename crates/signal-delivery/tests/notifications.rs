@@ -77,8 +77,8 @@ impl PrivateBus {
 }
 impl Drop for PrivateBus {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        let _cleanup = self.process.kill();
+        let _cleanup = self.process.wait();
     }
 }
 

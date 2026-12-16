@@ -17,6 +17,7 @@ use std::{
 mod common_link;
 #[cfg(feature = "pg")]
 pub mod db;
+pub mod tools;
 
 pub use common_link::{COMMON_PATCH_FILE, CommonLink, common_link};
 
@@ -447,7 +448,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
 /// standard output, `{"error": {"message": ...}}`, and standard error stays
 /// empty; otherwise the message goes to standard error.
 fn report(error: String, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let _ = if json {
+    let _reported = if json {
         writeln!(out, "{}", json!({"error": {"message": error}}))
     } else {
         writeln!(err, "{error}")

@@ -682,7 +682,9 @@ impl RequestArguments<'_> {
             Self::Decoded(arguments) => arguments
                 .downcast::<T>()
                 .map(|arguments| *arguments)
-                .map_err(|_| Failure::new(FailureKind::Io, "operation argument type mismatch")),
+                .map_err(|_cause| {
+                    Failure::new(FailureKind::Io, "operation argument type mismatch")
+                }),
         }
     }
 }
@@ -2074,9 +2076,9 @@ pub(crate) fn terminal_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_control() && c != '\n' && c != '\t' {
-            let _ = write!(out, "\\x{:02x}", c as u32);
+            write!(out, "\\x{:02x}", c as u32).expect("writing to a String");
         } else if bidi_control(c) {
-            let _ = write!(out, "\\u{{{:04x}}}", c as u32);
+            write!(out, "\\u{{{:04x}}}", c as u32).expect("writing to a String");
         } else {
             out.push(c);
         }

@@ -1,11 +1,41 @@
 //! `cargo xtask check` for this repository, plus devkit's shared commands.
 use clap::Parser;
+use devkit::cli::tools;
+use std::path::Path;
+const PROJECT: &str = "polylogue-sinex-common";
+
 use devkit::{Nextest, Run};
 use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(name = "xtask")]
 enum Cli {
+    #[command(flatten)]
+    Tools(tools::Tools),
+    /// Type-check selected targets.
+    Compile {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Build selected targets.
+    Build {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Measure test coverage.
+    Coverage(devkit::coverage::Coverage),
+    /// Formatting, vocabulary and strict Clippy without running tests.
+    Lint,
+    /// Run a workspace binary or example.
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Run Cargo benchmarks.
+    Bench {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Formatting, clippy and every test.
     Check,
     /// Run selected tests, optionally limited to the current diff.
@@ -19,28 +49,50 @@ enum Cli {
 
 fn main() -> ExitCode {
     match Cli::parse() {
+        Cli::Lint => tools::recorded(PROJECT, "lint", |run| Ok(lint(run)?)),
+        Cli::Run { args } => tools::cargo(PROJECT, "run", &args),
+        Cli::Bench { args } => tools::cargo(PROJECT, "bench", &args),
         Cli::Check => {
             let mut run = Run::start("polylogue-sinex-common", "check", &[]);
-            let _ = check(&mut run);
+            let result = check(&mut run);
+            run.fail_with(&result);
             run.finish()
         }
         Cli::Test { args } => {
             let args = test_features(args);
             let mut run = Run::start("polylogue-sinex-common", "test", &args);
-            let _ = run.nextest(
+            let result = run.nextest(
                 "test",
                 &Nextest {
                     args,
                     ..Nextest::default()
                 },
             );
+            run.fail_with(&result);
             run.finish()
         }
+        Cli::Tools(command) => tools::tools(
+            PROJECT,
+            command,
+            &["compiler-cache", "web-shell"],
+            |check| {
+                tools::generated(
+                    Path::new("dev/verbs.json"),
+                    &format!("[\"{}\"]\n", tools::VERBS.join("\",\"")).into_bytes(),
+                    check,
+                )
+            },
+        ),
+        Cli::Compile { args } => tools::cargo(PROJECT, "compile", &args),
+        Cli::Build { args } => tools::cargo(PROJECT, "build", &args),
+        Cli::Coverage(options) => tools::recorded(PROJECT, "coverage", |run| {
+            devkit::coverage::execute(run, &options, &[])
+        }),
         Cli::Shared(command) => devkit::cli::execute("polylogue-sinex-common", command),
     }
 }
 
-fn check(run: &mut Run) -> devkit::Result {
+fn lint(run: &mut Run) -> devkit::Result {
     run.command(
         "fmt",
         devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
@@ -48,6 +100,11 @@ fn check(run: &mut Run) -> devkit::Result {
     run.step("plain-words", |_| {
         devkit::vocabulary::check(std::path::Path::new("."), "dev/plain-words.txt")
     })?;
+    run.clippy(&["--all-features"], &[])
+}
+
+fn check(run: &mut Run) -> devkit::Result {
+    lint(run)?;
     // Compile runtime and fixture surfaces without the workspace's all-feature
     // unification, then retain the complete clippy and conformance run below.
     for package in ["query-language", "web-shell", "devkit"] {
@@ -114,23 +171,11 @@ fn check(run: &mut Run) -> devkit::Result {
         "web-shell",
         std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
     )?;
-    run.cargo(
-        "clippy",
-        &[
-            "clippy",
-            "--locked",
-            "--workspace",
-            "--all-targets",
-            "--all-features",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
     run.nextest(
         "test",
         &Nextest {
             args: vec!["--workspace".into(), "--all-features".into()],
+            junit: std::env::var_os("DEVKIT_JUNIT").map(Into::into),
             ..Nextest::default()
         },
     )

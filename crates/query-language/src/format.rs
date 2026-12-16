@@ -80,7 +80,7 @@ impl Canonical<'_> {
                     condition,
                     ..
                 } => {
-                    self.arguments(arguments);
+                    self.arguments(arguments)?;
                     self.optional(condition)?;
                 }
             }
@@ -97,18 +97,18 @@ impl Canonical<'_> {
                     TransformKind::Scope { condition, .. } => self.optional(condition)?,
                     TransformKind::Sort { keys } => {
                         for key in keys {
-                            self.expression(&mut key.expression);
+                            self.expression(&mut key.expression)?;
                         }
                     }
                     TransformKind::Group { keys } | TransformKind::Fields { columns: keys } => {
                         for key in keys {
-                            self.expression(&mut key.expression);
+                            self.expression(&mut key.expression)?;
                         }
                     }
                     TransformKind::Aggregate { aggregates } => {
                         for aggregate in aggregates {
                             for argument in &mut aggregate.arguments {
-                                self.expression(argument);
+                                self.expression(argument)?;
                             }
                         }
                     }
@@ -148,10 +148,11 @@ impl Canonical<'_> {
         }
     }
 
-    fn arguments(&self, arguments: &mut [Argument]) {
+    fn arguments(&self, arguments: &mut [Argument]) -> Result<(), Error> {
         for argument in arguments {
-            let _ = set(&mut argument.value);
+            set(&mut argument.value)?;
         }
+        Ok(())
     }
 
     fn extension_arguments(&self, arguments: &mut [ExtensionArgument]) -> Result<(), Error> {
@@ -160,7 +161,7 @@ impl Canonical<'_> {
                 ExtensionArgument::Value(value) => set(value)?,
                 ExtensionArgument::Condition(condition) => self.condition(condition)?,
                 ExtensionArgument::Query(query) => self.query(query)?,
-                ExtensionArgument::Expression(expression) => self.expression(expression),
+                ExtensionArgument::Expression(expression) => self.expression(expression)?,
                 ExtensionArgument::Optional(inner) | ExtensionArgument::List(inner) => {
                     self.extension_arguments(inner)?
                 }
@@ -173,30 +174,33 @@ impl Canonical<'_> {
         Ok(())
     }
 
-    fn expression(&self, expression: &mut Expression) {
-        crate::depth::deeper(|| match expression {
-            // An expression's value is written bare only when it is an
-            // unquoted literal (a number, a duration, an amount).
-            Expression::Value {
-                value: Value::Scalar { text, quoted },
-            } => {
-                if *quoted || !crate::parse::is_literal(text) {
-                    *quoted = true;
+    fn expression(&self, expression: &mut Expression) -> Result<(), Error> {
+        crate::depth::deeper(|| {
+            match expression {
+                // An expression's value is written bare only when it is an
+                // unquoted literal (a number, a duration, an amount).
+                Expression::Value {
+                    value: Value::Scalar { text, quoted },
+                } => {
+                    if *quoted || !crate::parse::is_literal(text) {
+                        *quoted = true;
+                    }
                 }
-            }
-            Expression::Value { value } => {
-                let _ = set(value);
-            }
-            Expression::Function { arguments, .. } => {
-                for argument in arguments {
-                    self.expression(argument);
+                Expression::Value { value } => {
+                    set(value)?;
                 }
+                Expression::Function { arguments, .. } => {
+                    for argument in arguments {
+                        self.expression(argument)?;
+                    }
+                }
+                Expression::Arithmetic { left, right, .. } => {
+                    self.expression(left)?;
+                    self.expression(right)?;
+                }
+                Expression::Field { .. } => {}
             }
-            Expression::Arithmetic { left, right, .. } => {
-                self.expression(left);
-                self.expression(right);
-            }
-            Expression::Field { .. } => {}
+            Ok(())
         })
     }
 
@@ -214,24 +218,24 @@ impl Canonical<'_> {
                 | ConditionKind::Until { value, .. }
                 | ConditionKind::Rank { value, .. } => set(value)?,
                 ConditionKind::Compare { left, right, .. } => {
-                    self.expression(left);
+                    self.expression(left)?;
                     // A compared value is written as a value, quoted.
                     match right {
                         Expression::Value { value } => set(value)?,
-                        other => self.expression(other),
+                        other => self.expression(other)?,
                     }
                 }
                 ConditionKind::Between { left, from, to } => {
-                    self.expression(left);
+                    self.expression(left)?;
                     set(from)?;
                     set(to)?;
                 }
                 ConditionKind::TimeRange { left, value } => {
-                    self.expression(left);
+                    self.expression(left)?;
                     set(value)?;
                 }
                 ConditionKind::In { left, query } => {
-                    self.expression(left);
+                    self.expression(left)?;
                     self.query(query)?;
                 }
                 ConditionKind::Exists { condition, .. }
@@ -240,7 +244,7 @@ impl Canonical<'_> {
                         self.condition(inner)?;
                     }
                 }
-                ConditionKind::Saved { arguments, .. } => self.arguments(arguments),
+                ConditionKind::Saved { arguments, .. } => self.arguments(arguments)?,
                 ConditionKind::Sequence { steps, gaps, .. } => {
                     for step in steps {
                         self.condition(step)?;
@@ -263,7 +267,7 @@ impl Canonical<'_> {
                     self.query(query)?;
                     if let MatchChoice::FirstBy { keys } = pick {
                         for key in keys {
-                            self.expression(&mut key.expression);
+                            self.expression(&mut key.expression)?;
                         }
                     }
                 }

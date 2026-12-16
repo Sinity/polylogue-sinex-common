@@ -359,7 +359,7 @@ pub(crate) fn parse_object(
         None => (before_selector, None),
     };
     let decode =
-        |part: &str| escape::decode(part).map_err(|_| ReferenceError::NotUtf8(text.to_owned()));
+        |part: &str| escape::decode(part).map_err(|_utf8| ReferenceError::NotUtf8(text.to_owned()));
     if id.is_empty() {
         return Err(ReferenceError::EmptyId(text.to_owned()));
     }

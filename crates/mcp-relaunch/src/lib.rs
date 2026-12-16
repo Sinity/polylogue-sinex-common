@@ -212,7 +212,7 @@ impl Input {
         let fd = match unsafe { AsyncFd::register(fd) }.map_err(io::Error::from) {
             Ok(fd) => fd,
             Err(error) => {
-                let _ = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
+                let _restore = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
                 return Err(error);
             }
         };
@@ -230,7 +230,7 @@ impl Input {
 impl Drop for Input {
     /// The description is shared with whoever else holds standard input.
     fn drop(&mut self) {
-        let _ = rustix::fs::fcntl_setfl(self.fd.get_ref(), self.flags);
+        let _restore = rustix::fs::fcntl_setfl(self.fd.get_ref(), self.flags);
     }
 }
 
@@ -436,11 +436,12 @@ fn replace(relaunch: &Relaunch, session: &Mutex<Session>, continuation: &OsStr) 
         return error.into();
     }
     if let Some(flags) = session.stdin_flags {
-        let _ = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
+        let _restore = rustix::fs::fcntl_setfl(std::io::stdin(), flags);
     }
     let error = command.exec();
     if let Some(flags) = session.stdin_flags {
-        let _ = rustix::fs::fcntl_setfl(std::io::stdin(), flags | rustix::fs::OFlags::NONBLOCK);
+        let _restore =
+            rustix::fs::fcntl_setfl(std::io::stdin(), flags | rustix::fs::OFlags::NONBLOCK);
     }
     drop(session);
     error

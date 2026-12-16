@@ -159,7 +159,7 @@ impl Locator {
             Some((value, selector)) => (value, Some(Selector::parse(selector)?)),
             None => (value, None),
         };
-        let value = escape::decode(value).map_err(|_| LocatorError::NotUtf8(kind.name()))?;
+        let value = escape::decode(value).map_err(|_utf8| LocatorError::NotUtf8(kind.name()))?;
         Ok(Located {
             locator: Self::new(kind, &value)?,
             selector,

@@ -62,7 +62,7 @@ impl DaySetting {
     /// start. This is the default both products use when their configuration
     /// names no zone; a host whose zone has no IANA name must name one.
     pub fn system(start: CivilTime) -> Result<Self, Error> {
-        Self::new(TimeZone::system(), start).map_err(|_| {
+        Self::new(TimeZone::system(), start).map_err(|_cause| {
             bad("the host's time zone has no IANA name; name the day zone in the configuration")
         })
     }
