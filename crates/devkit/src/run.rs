@@ -18,6 +18,39 @@ pub const LINTS: &[&str] = &[
 ];
 
 const RESULT_ENV: &str = "DEVKIT_RUN_RESULT";
+const JUNIT_DIR: &str = "DEVKIT_JUNIT_DIR";
+
+// Multiple steps or processes can share the job's report directory. Never
+// replace another invocation's report, even after a PID has been recycled.
+fn save_report(directory: &Path, xml: &str) -> Result {
+    use std::{
+        os::unix::fs::OpenOptionsExt,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    fs::create_dir_all(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    loop {
+        let path = directory.join(format!(
+            "nextest-{}-{}.xml",
+            process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                return file
+                    .write_all(xml.as_bytes())
+                    .map_err(|e| Failed(format!("{}: {e}", path.display())));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+        }
+    }
+}
 
 /// A step that did not succeed. The message ends up in the summary and in
 /// the recorded run.
@@ -388,7 +421,9 @@ impl Run {
     /// unless the arguments ask for `--fail-fast` or `--max-fail`, and
     /// selecting no tests fails unless allowed. Nextest owns the build and
     /// runner options in one invocation. An empty changed-file selection
-    /// succeeds without building.
+    /// succeeds without building. When DEVKIT_JUNIT_DIR is set, each
+    /// invocation leaves its own report in that job directory, including
+    /// test failures. Nested tests do not inherit the destination.
     pub fn nextest(&mut self, name: &str, options: &Nextest) -> Result {
         self.nextest_with_setup(name, options, |_| Ok(Vec::new()))
     }
@@ -486,6 +521,7 @@ impl Run {
         .arg(format!("devkit:{}", config.display()))
         .args(&selected_args)
         .envs(env)
+        .env_remove(JUNIT_DIR)
         .env("XDG_STATE_HOME", &state)
         .current_dir(&self.root);
         let began = Instant::now();
@@ -502,6 +538,9 @@ impl Run {
         let report = self.step(&format!("{name} report"), |run| {
             let xml = fs::read_to_string(&junit)
                 .map_err(|error| format!("no test report at {}: {error}", junit.display()))?;
+            if let Some(directory) = env::var_os(JUNIT_DIR) {
+                save_report(Path::new(&directory), &xml)?;
+            }
             if let Some(copy) = &options.junit {
                 fs::write(copy, &xml).map_err(|error| format!("{}: {error}", copy.display()))?;
             }

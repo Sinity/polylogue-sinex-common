@@ -186,33 +186,37 @@ built to run it (`None` for all), so a caller can pass them to Cargo as
 
 ## Landing
 
-`cargo xtask land <number>` lands one pull request once the required checks
-on its head are green. When the default branch requires a status the head
-does not carry (the `check` status a staging run gives), it tests the pull
-request alone on a staging commit, as the queue does, and merges it when
-green. Otherwise it squash-merges it when the base commit the `check`
-workflow tested (its "tested base" annotation) is still current for the
-packages the pull request changes, and if not it merges the base branch into
-the pull request's branch and waits again. `cargo xtask land --queue` is the landing
-queue: each cycle it puts the ready pull requests, oldest first, as squash
-commits on one staging commit on the default branch's tip, dispatches the
-`check` workflow on it (input `rev`, run titled `Staging <rev>`), and merges
-the batch in order when that run is green on an unmoved default branch; when
-red it splits the batch in half. A pull request red alone has its failed
-jobs run once more, unless their logs show a property-test counterexample
-(proptest's "minimal failing input", Hypothesis's "Falsifying example"):
-then it is sent back at once with the counterexample in the comment, and
-`cargo xtask land <n>` refuses that head too. The staging run's last step, `land.sh --mark
-success|failure` at the revision the product's lock pins, posts the commit
-status `check` with the run's own token on each member's head, naming the
-merged tree and the run (a failure only on a pull request staged alone,
-once the queue's rerun of its failed jobs has failed too), so
-branch protection can require `check` from GitHub Actions. `land.sh --staged`
-is a master push run's lookup of the successful staging run of its exact
-tree, so the push need not run the suite again. The
-required checks come from the default branch's protection on GitHub, so the
-same script serves every repository. The script is `src/land.sh`; it needs
-bash, git, gh and awk, and keeps no state beyond what GitHub holds.
+Run `cargo xtask land NUMBER` to check and land one ready pull request.
+`--verify NUMBER` checks a head (including a draft) and posts its status
+without merging. `--dry-run` builds the proposal without checks or writes
+to GitHub. `--queue` takes up to eight ready same-repository changes,
+oldest first. `--once` stops after one cycle. A Git directory lock keeps
+two controllers from landing in the same checkout.
+
+AgentCTL checks the exact commit in a fresh committed snapshot with its
+locked Nix environment. It signs successful results on the host and verifies
+the signature before returning or reusing one. Devkit requires a normal
+exit and matching project, commit and tree. It posts `local-check` with
+the receipt digest on that head only. A changed commit needs a new receipt
+even if its tree is identical. Private keys, reports and test output stay
+on the host. Nightly CI is independent of the required status.
+
+Git builds deterministic local squash commits on the current base. The
+queue stages the first change, the first half rounded up and the entire
+batch in parallel. An already verified head with the same tree covers
+its single-change proposal. A red combination gets one more parallel
+round. Devkit matches JUnit failures to each head's affected tests,
+checks suspects separately and checks the remainder together. An unknown
+failure expands the selection to all heads. Only an individual failure
+sends a change back. A new head requeues it. The queue never retries a
+failed job automatically. `cargo xtask reproduce JOB` explicitly checks
+the original commit again without publishing or merging.
+
+The queue selects one green group, preferring the largest then earliest.
+It checks the base and heads again, merges the exact heads in order and
+compares every resulting tree to the proposal. It never combines separate
+green results into an untested tree. An interruption or incomplete result
+cannot authorize a merge.
 
 ## History
 

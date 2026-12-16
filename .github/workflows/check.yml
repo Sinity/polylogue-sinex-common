@@ -1,53 +1,36 @@
-name: check
+name: Nightly confirmation
 
+# The host checks the exact commit before merge. This independent run
+# exercises the default branch with the tools pinned in flake.lock.
 on:
-  pull_request:
-  push:
-    branches: [master]
+  schedule:
+    - cron: "13 0 * * *"
 
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 
 jobs:
-  check:
+  confirm:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: "0"
+      NEXTEST_FAILURE_OUTPUT: immediate-final
     steps:
       - uses: actions/checkout@v4
-      # The base commit under the tested merge commit, as an annotation on
-      # this check run, where `cargo xtask land` reads it.
-      - name: Record the tested base
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')
-          echo "::notice title=tested base::$base"
-      - name: Rust toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: taiki-e/install-action@nextest
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - name: TypeScript and esbuild for the web-shell build
-        run: npm install -g typescript@7.0.2 esbuild@0.27.2
-      - name: PostgreSQL and nats-server binaries for devkit service fixtures
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q postgresql
-          echo "$(ls -d /usr/lib/postgresql/*/bin | tail -1)" >> "$GITHUB_PATH"
-          curl -sSfL https://github.com/nats-io/nats-server/releases/download/v2.10.22/nats-server-v2.10.22-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP"
-          sudo mv "$RUNNER_TEMP/nats-server-v2.10.22-linux-amd64/nats-server" /usr/local/bin/
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-      - name: cargo xtask check
-        run: cargo xtask check
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Free disk space for the build
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Check the workspace and service fixtures
         env:
-          DEVKIT_JUNIT: ${{ runner.temp }}/junit.xml
+          DEVKIT_JUNIT_DIR: ${{ runner.temp }}/junit
+        run: nix develop --no-update-lock-file --command cargo xtask check
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: junit-test
-          path: ${{ runner.temp }}/junit.xml
+          path: ${{ runner.temp }}/junit/*.xml
           if-no-files-found: ignore

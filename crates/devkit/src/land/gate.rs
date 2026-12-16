@@ -1,0 +1,148 @@
+//! AgentCTL owns signing and verifies receipts against its host key. Never
+//! accept a GitHub status, a caller-supplied receipt, or a tree alone.
+use super::{cmd, git};
+use serde_json::Value;
+use std::{path::PathBuf, process::Command};
+
+pub(super) const CONTEXT: &str = "local-check";
+#[derive(Clone)]
+pub(super) struct Check {
+    pub job: u64,
+    pub junit: Option<PathBuf>,
+    pub digest: Option<String>,
+}
+
+pub(super) fn check(repo: &str, commit: &str) -> Result<Check, String> {
+    let project = repo
+        .split_once('/')
+        .ok_or("missing repository")?
+        .1
+        .replace('-', "_");
+    invoke(&project, commit, false)
+}
+
+pub(super) fn reproduce(project: &str, job: u64) -> Result<(), String> {
+    let job: Value = serde_json::from_str(&cmd(
+        "agentctl",
+        &["job", "get", &job.to_string(), "--json"],
+    )?)
+    .map_err(|e| e.to_string())?;
+    let project = project.replace('-', "_");
+    let commit = replay_commit(&project, &job)?;
+    let check = invoke(&project, commit, true)?;
+    if check.digest.is_some() {
+        println!("check passed on {commit}, job {}", check.job);
+        Ok(())
+    } else {
+        Err(format!("check failed on {commit}, job {}", check.job))
+    }
+}
+
+fn replay_commit<'a>(project: &str, job: &'a Value) -> Result<&'a str, String> {
+    if job["project"] != project || job["operation"] != "gate_check" {
+        return Err("expected a local gate job for this project".into());
+    }
+    job["gate_commit"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| "missing gate commit".into())
+}
+
+fn invoke(project: &str, commit: &str, fresh: bool) -> Result<Check, String> {
+    let tree = git(&["rev-parse", &format!("{commit}^{{tree}}")])?;
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut command = Command::new("agentctl");
+    command
+        .args(["gate", "check", "--project"])
+        .arg(root)
+        .args(["--commit", commit, "--json"]);
+    if fresh {
+        command.arg("--fresh");
+    }
+    let out = command.output().map_err(|e| e.to_string())?;
+    let report: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
+        format!(
+            "gate returned no valid receipt: {e}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })?;
+    parse(project, commit, &tree, out.status.code(), &report)
+}
+
+fn parse(
+    project: &str,
+    commit: &str,
+    tree: &str,
+    code: Option<i32>,
+    report: &Value,
+) -> Result<Check, String> {
+    if let Some(e) = report["error"].as_str() {
+        return Err(e.into());
+    }
+    if report["project"] != project || report["commit"] != commit || report["tree"] != tree {
+        return Err("gate did not check the requested project, commit and tree".into());
+    }
+    let job = report["job_id"].as_u64().ok_or("missing gate job")?;
+    let junit = report["junit_path"].as_str().map(PathBuf::from);
+    let digest = match (
+        code,
+        report["outcome"].as_str(),
+        report["verified"].as_bool(),
+    ) {
+        (Some(0), Some("success"), Some(true)) => {
+            if !report["signature"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())
+                || !report["lock_sha256"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                return Err("missing host signature or Nix lock identity".into());
+            }
+            let digest = report["digest"]
+                .as_str()
+                .filter(|s| {
+                    s.strip_prefix("sha256:").is_some_and(|hex| {
+                        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                })
+                .ok_or("invalid receipt digest")?;
+            Some(digest.to_owned())
+        }
+        (Some(4), Some("failure"), Some(false)) => None,
+        _ => return Err(format!("job {job} incomplete or unverified")),
+    };
+    Ok(Check { job, junit, digest })
+}
+
+pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), String> {
+    let digest = check.digest.as_ref().ok_or("no verified receipt")?;
+    let description = format!("Host verified {head:.12} · {digest}");
+    let response: Value = serde_json::from_str(&cmd(
+        "gh",
+        &[
+            "api",
+            "--method",
+            "POST",
+            &format!("repos/{repo}/statuses/{head}"),
+            "-f",
+            "state=success",
+            "-f",
+            &format!("context={CONTEXT}"),
+            "-f",
+            &format!("description={description}"),
+        ],
+    )?)
+    .map_err(|e| e.to_string())?;
+    if response["context"] != CONTEXT
+        || response["state"] != "success"
+        || response["description"] != description
+    {
+        return Err("status publication not confirmed".into());
+    }
+    println!("{CONTEXT} {head} job {} {digest}", check.job);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

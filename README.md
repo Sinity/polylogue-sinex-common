@@ -86,13 +86,11 @@ Both products follow this repository's `master` branch; each workspace's
 hashed-blobs = { git = "https://github.com/Sinity/polylogue-sinex-common", branch = "master" }
 ```
 
-A pull request here shows, beside the required `check`, whether each
-product still passes against its head: the `products` workflow checks out
-Polylogue's and Sinex's `master`, links each to the pull request's head as
-`cargo xtask link-common` does, and runs that product's formatting, Clippy and
-tests, both products at once. Its jobs inform and are not required. A job's
-summary also gives the product's own check of the same master commit, so a
-product that was already failing is not mistaken for this change's fault.
+The required `local-check` status identifies a host-signed receipt for the
+pull request commit. The [landing queue](crates/devkit/README.md) checks
+the proposed merge tree as well. The nightly workflow independently
+checks master. The manual `products` workflow links both products to the
+selected common revision for cross-repository verification.
 
 The `Update product locks` workflow runs on pushes to `master`. It skips
 pushes confined to the CI workflows, AgentCTL descriptor, contributor
@@ -115,8 +113,8 @@ by argument, then `POLYLOGUE_SINEX_COMMON`, then `../polylogue-sinex-common`.
 `cargo xtask unlink-common` restores the original workspace locks.
 `devkit::local_link::LocalLink` owns patching, lock backups and error rollback;
 each product supplies its checkout discovery and workspace paths.
-A cross-repository change merges here first, after its `products` jobs show
-what each product needs; the callers are then converted on the update
+A cross-repository change merges here first, after verifying the affected consumers;
+the callers are then converted on the update
 branches the workflow opens.
 
 Tags mark releases only; nothing depends on them.
