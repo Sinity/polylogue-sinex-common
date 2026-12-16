@@ -64,7 +64,7 @@ pub(super) struct Receipt {
 impl Receipt {
     pub fn diagnose(&self, base: &str) -> Result<failure::Failure, String> {
         failure::diagnose(
-            self.check.job,
+            &self.check.job,
             self.check.junit.as_deref(),
             base,
             &self.proposal.heads,

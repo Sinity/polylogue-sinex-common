@@ -1,13 +1,13 @@
 //! AgentCTL owns signing and verifies receipts against its host key. Never
 //! accept a GitHub status, a caller-supplied receipt, or a tree alone.
-use super::{cmd, git};
+use super::{Job, cmd, git};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
 pub(super) const CONTEXT: &str = "local-check";
 #[derive(Clone)]
 pub(super) struct Check {
-    pub job: u64,
+    pub job: Job,
     pub junit: Option<PathBuf>,
     pub digest: Option<String>,
 }
@@ -21,14 +21,21 @@ pub(super) fn check(repo: &str, commit: &str) -> Result<Check, String> {
     invoke(&project, commit, false)
 }
 
-pub(super) fn reproduce(project: &str, job: u64) -> Result<(), String> {
+pub(super) fn reproduce(project: &str, reference: &Job) -> Result<(), String> {
     let job: Value = serde_json::from_str(&cmd(
         "agentctl",
-        &["job", "get", &job.to_string(), "--json"],
+        &[
+            "job",
+            "get",
+            &reference.task.to_string(),
+            "--job-id",
+            &reference.id,
+            "--json",
+        ],
     )?)
     .map_err(|e| e.to_string())?;
     let project = project.replace('-', "_");
-    let commit = replay_commit(&project, &job)?;
+    let commit = replay_commit(&project, reference, &job)?;
     let check = invoke(&project, commit, true)?;
     if check.digest.is_some() {
         println!("check passed on {commit}, job {}", check.job);
@@ -38,8 +45,12 @@ pub(super) fn reproduce(project: &str, job: u64) -> Result<(), String> {
     }
 }
 
-fn replay_commit<'a>(project: &str, job: &'a Value) -> Result<&'a str, String> {
-    if job["project"] != project || job["operation"] != "gate_check" {
+fn replay_commit<'a>(project: &str, reference: &Job, job: &'a Value) -> Result<&'a str, String> {
+    if job["task_id"] != reference.task
+        || job["job_id"] != reference.id
+        || job["project"] != project
+        || job["operation"] != "gate_check"
+    {
         return Err("expected a local gate job for this project".into());
     }
     job["gate_commit"]
@@ -82,7 +93,10 @@ fn parse(
     if report["project"] != project || report["commit"] != commit || report["tree"] != tree {
         return Err("gate did not check the requested project, commit and tree".into());
     }
-    let job = report["job_id"].as_u64().ok_or("missing gate job")?;
+    let job = Job::new(
+        report["task_id"].as_u64().ok_or("missing task number")?,
+        report["job_id"].as_str().ok_or("missing gate job")?,
+    )?;
     let junit = report["junit_path"].as_str().map(PathBuf::from);
     let digest = match (
         code,

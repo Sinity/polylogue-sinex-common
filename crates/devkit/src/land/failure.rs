@@ -1,6 +1,6 @@
 //! Match failed tests to the changes that could affect them. Only a check
 //! of a change alone can establish that it fails on the current base.
-use super::output;
+use super::{Job, output};
 use crate::{
     TestStatus, junit,
     run::RunTemp,
@@ -14,7 +14,7 @@ pub(super) struct Failure {
 }
 
 pub(super) fn diagnose(
-    job_id: u64,
+    job: &Job,
     junit_path: Option<&Path>,
     base: &str,
     heads: &[String],
@@ -38,7 +38,7 @@ pub(super) fn diagnose(
             Err(error) => eprintln!("land: JUnit unavailable: {error}"),
         }
     }
-    match failed_examples(job_id, output) {
+    match failed_examples(job, output) {
         Ok(examples) if !examples.is_empty() => eprintln!("land: counterexamples:\n{examples}"),
         Ok(_) => {}
         Err(error) => eprintln!("land: local log unavailable: {error}"),
@@ -46,7 +46,7 @@ pub(super) fn diagnose(
     // The summary leaves the machine. Diagnostic text, test names and
     // filesystem paths belong only to the local job.
     Ok(Failure {
-        summary: format!("Local check job {job_id} failed."),
+        summary: format!("Local check job {job} failed."),
         suspects,
     })
 }
@@ -156,31 +156,29 @@ fn matches_case(
 // A task number can be reused, and another attempt can start. Bind
 // continuations to the first page and carry partial lines across pages.
 fn failed_examples(
-    job_id: u64,
+    job: &Job,
     mut read: impl FnMut(&mut Command) -> Result<String, String>,
 ) -> Result<String, String> {
     let mut preview = Examples::default();
     let mut partial = String::new();
     let mut offset = 0_u64;
-    let mut selection = None;
+    let mut attempt: Option<String> = None;
     loop {
         let mut command = Command::new("agentctl");
         command.args([
             "job",
             "logs",
-            &job_id.to_string(),
+            &job.task.to_string(),
+            "--job-id",
+            &job.id,
             "--json",
             "--offset",
             &offset.to_string(),
             "--limit",
             "1048576",
         ]);
-        if let Some((id, attempt)) = &selection {
-            command
-                .arg("--job-id")
-                .arg(id)
-                .arg("--attempt")
-                .arg(attempt);
+        if let Some(attempt) = &attempt {
+            command.arg("--attempt").arg(attempt);
         }
         let page: serde_json::Value =
             serde_json::from_str(&read(&mut command)?).map_err(|e| e.to_string())?;
@@ -198,16 +196,12 @@ fn failed_examples(
             preview.line(&partial);
             return Ok(preview.finish());
         }
-        selection = Some((
-            page["job_id"]
-                .as_str()
-                .ok_or("missing job identity")?
-                .to_owned(),
+        attempt = Some(
             page["attempt"]
                 .as_u64()
                 .ok_or("missing job attempt")?
                 .to_string(),
-        ));
+        );
         offset = page["next_offset"]
             .as_u64()
             .filter(|&next| next > offset)

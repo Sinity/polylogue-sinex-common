@@ -7,14 +7,23 @@ use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 const AGENTCTL: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1 $2" == 'job logs' ]]; then
+    [[ "$3 $4 $5" == '42 --job-id sample_project-gate_check-abc' ]]
+    echo '{"available":true,"offset":0,"text":"private diagnostic","next_offset":null}'
+    exit
+fi
 [[ "$1 $2 $3" == 'gate check --project' && "$4" == "$PWD" && "$5" == --commit && "$7" == --json ]]
 commit=$6
 tree=$(git rev-parse "$commit^{tree}")
 lock=$(git show "$commit:flake.lock" | sha256sum | cut -d' ' -f1)
 digest=$(printf '%s' "$commit" | sha256sum | cut -d' ' -f1)
 echo "$commit $tree $digest" >> "$LAB/checks"
+if [[ $CASE == failure ]]; then
+    printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","verified":false,"outcome":"failure"}\n' "$commit" "$tree"
+    exit 4
+fi
 if [[ $CASE == mismatch && $commit != "$HEAD_SHA" ]]; then commit=$HEAD_SHA; fi
-printf '{"project":"sample_project","commit":"%s","tree":"%s","job_id":42,"verified":true,"outcome":"success","digest":"sha256:%s","signature":"synthetic","lock_sha256":"%s"}\n' "$commit" "$tree" "$digest" "$lock"
+printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","verified":true,"outcome":"success","digest":"sha256:%s","signature":"synthetic","lock_sha256":"%s"}\n' "$commit" "$tree" "$digest" "$lock"
 "#;
 
 const GH: &str = r#"#!/usr/bin/env bash
@@ -26,10 +35,18 @@ pull() {
     printf '{"number":17,"state":"open","draft":%s,"mergeable":true,"title":"Edit","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$draft" "$head"
 }
 case "$1 $2" in
+    'pr comment')
+        [[ $3 == 17 && $6 == --body ]]
+        printf '%s\n' "$7" >> "$LAB/writes" ;;
     'repo view') printf 'owner/sample-project\tmaster\n' ;;
     'api --paginate')
         case "$4" in
-            */issues/17/comments\?*) echo '[[]]' ;;
+            */issues/17/comments\?*)
+                if [[ -s $LAB/writes ]]; then
+                    printf '[[{"body":"%s"}]]\n' "$(head -1 "$LAB/writes")"
+                else
+                    echo '[[]]'
+                fi ;;
             */pulls\?*) printf '[[%s]]\n' "$(pull)" ;;
             *) exit 2 ;;
         esac ;;
@@ -159,6 +176,19 @@ fn exercise(case: &str) {
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>());
     let source = checks.next().unwrap();
+    if case == "failure" {
+        assert!(result.status.success(), "{stderr}");
+        assert_eq!(source[0], head);
+        assert!(checks.next().is_none());
+        assert_eq!(base, tip);
+        assert_eq!(
+            writes,
+            format!(
+                "<!-- land-queue sent back {head} -->\nLocal check job 42/sample_project-gate_check-abc failed. Base `{base}`.\n\nReproduce with `cargo xtask reproduce 42/sample_project-gate_check-abc`. Push a new head to requeue.\n"
+            )
+        );
+        return;
+    }
     let staged = checks.next().unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(source[0], head);
     assert_ne!(source[1], staged[1]);
@@ -205,6 +235,10 @@ fn invoke_land() {
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        if env::var("CASE").unwrap() == "failure" {
+            // The next cycle must recognize the comment from the failed cycle.
+            assert!(devkit::land::run(&args).is_err());
+        }
         devkit::land::run(&args).unwrap();
     }
 }
@@ -227,4 +261,9 @@ fn a_receipt_naming_another_commit_blocks_publication_and_merge() {
 #[test]
 fn a_new_head_with_identical_content_needs_new_evidence() {
     exercise("changed");
+}
+
+#[test]
+fn a_failure_posts_the_exact_job_once_and_waits_for_a_new_head() {
+    exercise("failure");
 }

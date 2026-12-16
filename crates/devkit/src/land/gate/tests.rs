@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn a_green_status_requires_an_exact_verified_receipt_and_normal_exit() {
-    let report = json!({"project":"common","commit":"head","tree":"tree","outcome":"success","verified":true,"signature":"synthetic","lock_sha256":"lock","job_id":42,"digest":format!("sha256:{}","a".repeat(64))});
+    let report = json!({"project":"common","commit":"head","tree":"tree","outcome":"success","verified":true,"signature":"synthetic","lock_sha256":"lock","task_id":42,"job_id":"common-gate_check-abc","digest":format!("sha256:{}","a".repeat(64))});
     let read = |code, data: &Value| parse("common", "head", "tree", code, data);
     assert!(read(Some(0), &report).unwrap().digest.is_some());
     for code in [None, Some(1), Some(4)] {
@@ -14,6 +14,9 @@ fn a_green_status_requires_an_exact_verified_receipt_and_normal_exit() {
         ("tree", json!("other")),
         ("project", json!("foreign")),
         ("signature", Value::Null),
+        ("task_id", Value::Null),
+        ("job_id", json!(42)),
+        ("job_id", json!("bad id")),
         ("lock_sha256", Value::Null),
         ("verified", json!(false)),
         ("outcome", json!("incomplete")),
@@ -26,7 +29,7 @@ fn a_green_status_requires_an_exact_verified_receipt_and_normal_exit() {
 }
 #[test]
 fn interrupted_jobs_do_not_incriminate_a_head() {
-    let mut report = json!({"project":"common","commit":"head","tree":"tree","outcome":"incomplete","verified":false,"job_id":42});
+    let mut report = json!({"project":"common","commit":"head","tree":"tree","outcome":"incomplete","verified":false,"task_id":42,"job_id":"common-gate_check-abc"});
     assert!(parse("common", "head", "tree", Some(4), &report).is_err());
     report["outcome"] = json!("failure");
     assert!(
@@ -40,9 +43,12 @@ fn interrupted_jobs_do_not_incriminate_a_head() {
 #[test]
 fn replay_uses_the_gate_object_even_when_checkout_head_differs() {
     let commit = "a".repeat(40);
-    let mut job = json!({"project":"common","operation":"gate_check","gate_commit":commit,"head":"b".repeat(40)});
-    assert_eq!(replay_commit("common", &job).unwrap(), commit);
-    assert!(replay_commit("other", &job).is_err());
+    let reference = Job::new(42, "check-id").unwrap();
+    let mut job = json!({"task_id":42,"job_id":"check-id","project":"common","operation":"gate_check","gate_commit":commit,"head":"b".repeat(40)});
+    assert_eq!(replay_commit("common", &reference, &job).unwrap(), commit);
+    assert!(replay_commit("other", &reference, &job).is_err());
+    let reused = Job::new(42, "different").unwrap();
+    assert!(replay_commit("common", &reused, &job).is_err());
     job["operation"] = json!("focused");
-    assert!(replay_commit("common", &job).is_err());
+    assert!(replay_commit("common", &reference, &job).is_err());
 }

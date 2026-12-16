@@ -209,7 +209,7 @@ round. Devkit matches JUnit failures to each head's affected tests,
 checks suspects separately and checks the remainder together. An unknown
 failure expands the selection to all heads. Only an individual failure
 sends a change back. A new head requeues it. The queue never retries a
-failed job automatically. `cargo xtask reproduce JOB` explicitly checks
+failed job automatically. Copy `JOB` as `TASK_NUMBER/JOB_ID` from the comment so a reused task number cannot select another commit. `cargo xtask reproduce JOB` explicitly checks
 the original commit again without publishing or merging.
 
 The queue selects one green group, preferring the largest then earliest.

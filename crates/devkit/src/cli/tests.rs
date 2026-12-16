@@ -222,12 +222,19 @@ fn status_without_runs_answers_json_and_diagnostic_levels_are_closed() {
 }
 
 #[test]
-fn reproduce_takes_the_job_number_from_the_queue_comment() {
+fn reproduce_takes_the_job_reference_from_the_queue_comment() {
     let help = Cli::try_parse_from(["xtask", "reproduce", "--help"])
         .err()
         .expect("requested help");
     assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     assert!(help.to_string().contains("reproduce <JOB>"));
-    let cli = Cli::try_parse_from(["xtask", "reproduce", "42"]).unwrap();
-    assert!(matches!(cli.command, Command::Reproduce { job: 42 }));
+    let reference = "42/sample-gate_check-12345678";
+    let cli = Cli::try_parse_from(["xtask", "reproduce", reference]).unwrap();
+    let Command::Reproduce { job } = cli.command else {
+        panic!()
+    };
+    assert_eq!(job.to_string(), reference);
+    for invalid in ["42", "42/", "42/other/extra", "42/bad id"] {
+        assert!(Cli::try_parse_from(["xtask", "reproduce", invalid]).is_err());
+    }
 }

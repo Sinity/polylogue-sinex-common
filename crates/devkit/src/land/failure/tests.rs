@@ -190,7 +190,7 @@ fn function_only_edits_match_the_selected_name_within_the_package() {
 #[test]
 fn local_log_continues_on_the_same_attempt_across_a_split_counterexample() {
     let mut requests = Vec::new();
-    let preview = failed_examples(41, |command| {
+    let preview = failed_examples(&Job::new(41, "check-id").unwrap(), |command| {
         assert_eq!(command.get_program(), "agentctl");
         let args: Vec<_> = command
             .get_args()
@@ -210,7 +210,10 @@ fn local_log_continues_on_the_same_attempt_across_a_split_counterexample() {
     })
     .unwrap();
     assert_eq!(preview, "minimal failing input: key = 17\n");
-    assert_eq!(requests[0][..3], ["job", "logs", "41"]);
+    assert_eq!(
+        requests[0][..5],
+        ["job", "logs", "41", "--job-id", "check-id"]
+    );
     for pair in [
         ["--offset", "12"],
         ["--job-id", "check-id"],
@@ -292,6 +295,12 @@ printf '%s\n' '{"available":true,"offset":0,"next_offset":null,"text":"minimal f
         assert_eq!(run.tests.last().unwrap().status.as_str(), status);
     }
     let directory = std::env::var_os("DEVKIT_JUNIT_DIR").unwrap();
-    let failure = diagnose(41, Some(Path::new(&directory)), "base", &[]).unwrap();
-    assert_eq!(failure.summary, "Local check job 41 failed.");
+    let failure = diagnose(
+        &Job::new(41, "check-id").unwrap(),
+        Some(Path::new(&directory)),
+        "base",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(failure.summary, "Local check job 41/check-id failed.");
 }

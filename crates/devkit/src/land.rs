@@ -13,6 +13,47 @@ mod tests;
 use pulls::Pull;
 use staging::{Proposal, Receipt};
 
+/// A task number can be reused. Pair it with its original AgentCTL job ID
+/// in every lookup, including the command in a failure comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    task: u64,
+    id: String,
+}
+
+impl Job {
+    fn new(task: u64, id: &str) -> Result<Self, String> {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err("invalid AgentCTL job ID".into());
+        }
+        Ok(Self {
+            task,
+            id: id.into(),
+        })
+    }
+}
+
+impl std::str::FromStr for Job {
+    type Err = String;
+
+    fn from_str(reference: &str) -> Result<Self, String> {
+        let (task, id) = reference
+            .split_once('/')
+            .ok_or("expected TASK_NUMBER/JOB_ID")?;
+        Self::new(task.parse().map_err(|_| "invalid task number")?, id)
+    }
+}
+
+impl std::fmt::Display for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.task, self.id)
+    }
+}
+
 const AUTHOR: &str = "landing-queue@users.noreply.github.com";
 
 fn output(command: &mut Command) -> Result<String, String> {
@@ -220,13 +261,13 @@ fn batch(
             }
             Ok(check) => {
                 let failure = failure::diagnose(
-                    check.job,
+                    &check.job,
                     check.junit.as_deref(),
                     &base,
                     std::slice::from_ref(&p.head),
                 )?;
                 if !verify {
-                    send_back(repo, &p, &base, check.job, &failure.summary)?
+                    send_back(repo, &p, &base, &check.job, &failure.summary)?
                 }
                 errors.push(format!("#{}: {}", p.number, failure.summary));
             }
@@ -256,7 +297,7 @@ fn protection(repo: &str, branch: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn send_back(repo: &str, p: &Pull, base: &str, job: u64, summary: &str) -> Result<(), String> {
+fn send_back(repo: &str, p: &Pull, base: &str, job: &Job, summary: &str) -> Result<(), String> {
     let text = format!(
         "<!-- land-queue sent back {} -->\n{summary} Base `{base}`.\n\nReproduce with `cargo xtask reproduce {job}`. Push a new head to requeue.",
         p.head
@@ -368,7 +409,7 @@ fn decide(
             .expect("red single");
         let failure = r.diagnose(base)?;
         if !verify {
-            send_back(repo, &members[*i], base, r.check.job, &failure.summary)?
+            send_back(repo, &members[*i], base, &r.check.job, &failure.summary)?
         }
         eprintln!("{}", failure.summary);
     }
@@ -396,6 +437,6 @@ fn decide(
     }
 }
 
-pub(crate) fn reproduce(project: &str, job: u64) -> Result<(), String> {
+pub(crate) fn reproduce(project: &str, job: &Job) -> Result<(), String> {
     gate::reproduce(project, job)
 }

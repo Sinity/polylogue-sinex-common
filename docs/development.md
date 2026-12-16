@@ -85,7 +85,7 @@ sccache server for non-incremental units without SQLx externs. Run
 Generation exports the shared verb table to `dev/verbs.json`.
 For common, select the lab with `--product polylogue` or `--product sinex`.
 
-Use `cargo xtask reproduce JOB` with the local job ID reported by the landing queue.
+Use `cargo xtask reproduce JOB` with the complete `TASK_NUMBER/JOB_ID` from the landing queue comment. This identifies the original job even if another job reuses its number.
 Use `fuzz list` to find targets, `coverage --output DIR` for coverage and
 `vm --output DIR` to run exported checks. See `run --help` and `bench --help`
 for workspace workloads. Where labd is installed, `lab -- /absolute/program`
