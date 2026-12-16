@@ -3,7 +3,7 @@
 //! `timeline-zoom.json`, which the browser tests draw.
 use std::collections::{BTreeMap, BTreeSet};
 use web_shell::timeline::{
-    Agency, Fit, Lane, Render, Series, SeriesRow, Shape, TimelineError, Window,
+    Agency, Days, Fit, Lane, Render, Series, SeriesRow, Shape, TimelineError, Window,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -156,9 +156,13 @@ fn levels() -> Vec<Window> {
     ]
 }
 
+fn warsaw() -> Days {
+    Days::new("Europe/Warsaw", jiff::civil::time(4, 0, 0, 0)).unwrap()
+}
+
 fn fit(window: Window) -> Series {
     Series::fit(
-        "Europe/Warsaw",
+        &warsaw(),
         lanes(),
         rows(),
         Fit {
@@ -279,7 +283,7 @@ fn timeline_fit_refuses_inconsistent_rows() {
     let window = levels()[3];
     let fit = |rows: Vec<SeriesRow>| {
         Series::fit(
-            "UTC",
+            &Days::new("UTC", jiff::civil::Time::midnight()).unwrap(),
             lanes(),
             rows,
             Fit {
@@ -314,7 +318,7 @@ fn timeline_fit_refuses_inconsistent_rows() {
     ));
     assert_eq!(
         Series::fit(
-            "UTC",
+            &Days::new("UTC", jiff::civil::Time::midnight()).unwrap(),
             lanes(),
             vec![],
             Fit {
@@ -329,7 +333,7 @@ fn timeline_fit_refuses_inconsistent_rows() {
     twice.push(twice[0].clone());
     assert_eq!(
         Series::fit(
-            "UTC",
+            &Days::new("UTC", jiff::civil::Time::midnight()).unwrap(),
             twice,
             vec![],
             Fit {
@@ -391,4 +395,51 @@ fn timeline_table_works_without_script() {
     assert_eq!(links, series.rows.len());
     assert!(!markup.contains("<script"));
     assert!(!markup.contains(" style="));
+}
+
+#[test]
+fn timeline_boundaries_follow_the_day_setting() {
+    // Warsaw with a 04:00 day, over October and November 2026: days start at
+    // 04:00 local on both sides of the 25 October change to winter time,
+    // weeks on Mondays, months on the 1st.
+    let warsaw = warsaw();
+    let local = |text: &str| {
+        text.parse::<jiff::civil::DateTime>()
+            .unwrap()
+            .to_zoned(jiff::tz::TimeZone::get("Europe/Warsaw").unwrap())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    };
+    let window = Window {
+        start: OCTOBER_START,
+        end: OCTOBER_START + 61 * DAY,
+    };
+    let boundaries = warsaw.boundaries(window, 2_000);
+    assert_eq!(boundaries.days.len(), 61);
+    assert_eq!(boundaries.days[0], local("2026-10-01T04:00"));
+    assert_eq!(boundaries.days[24], local("2026-10-25T04:00"));
+    assert_eq!(boundaries.days[24] - boundaries.days[23], 25 * HOUR);
+    assert_eq!(boundaries.days[25] - boundaries.days[24], DAY);
+    assert_eq!(boundaries.weeks[0], local("2026-10-05T04:00"), "a Monday");
+    assert!(
+        boundaries
+            .weeks
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= 7 * DAY - HOUR)
+    );
+    // The window opens at 02:00 local on 1 October and closes at 01:00 local
+    // on 1 December, before that day starts.
+    assert_eq!(
+        boundaries.months,
+        [local("2026-10-01T04:00"), local("2026-11-01T04:00")]
+    );
+    assert!(boundaries.years.is_empty());
+    // A unit too dense for the width is omitted.
+    let narrow = warsaw.boundaries(window, 20);
+    assert!(narrow.days.is_empty() && !narrow.weeks.is_empty());
+    assert_eq!(
+        Days::new("Mars/Olympus", jiff::civil::Time::midnight()).unwrap_err(),
+        TimelineError::UnknownTimeZone("Mars/Olympus".into())
+    );
 }

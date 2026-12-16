@@ -99,8 +99,15 @@ spelling requests use for the rule (`{"kind": "uncompared-first"}`,
 `{"kind": "nearest-score", "anchor": "a"}`), so products emit them
 structurally. Every rule first chooses the targets no judgment in
 the judge set names yet, in the rule's own order, so an uncompared target appears in the first
-proposal and each proposal takes `min(k, uncompared)` of them
-(test `next_includes_unseen`). The rules then choose the rest:
+proposal (test `next_includes_unseen`). Once any candidate has been
+compared, one place is kept for a compared target: a proposal takes
+`min(k − 1, uncompared)` uncompared targets, so judging it joins them to the
+targets already judged rather than starting a separate component, and
+judging proposals in turn keeps the candidates in one component (test
+`next_keeps_one_component`). Before any comparison a proposal takes
+`min(k, uncompared)`. Ranks keep their definition above; this only keeps the
+judgments the selector asks for connected. The rules choose the rest from the
+compared targets:
 
 - **Information** (default in products): the pair with the largest expected
   reduction in the variance of its score difference, then greedily the target

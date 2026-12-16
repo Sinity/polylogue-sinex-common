@@ -143,13 +143,103 @@ pub struct Series {
     pub bin: i64,
     /// IANA time zone the axis is labelled in.
     pub time_zone: String,
+    /// Where the product's days, weeks, months and years begin inside the
+    /// window; the axis draws its calendar ticks from these.
+    pub boundaries: Boundaries,
     pub lanes: Vec<Lane>,
     pub rows: Vec<SeriesRow>,
+}
+
+/// The starts, in milliseconds since the epoch, of the days (at the day
+/// start), weeks (Mondays), months (the 1st) and years (1 January) that fall
+/// inside a window. A unit too dense to be drawn (more starts than pixels)
+/// is left empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(deny_unknown_fields)]
+pub struct Boundaries {
+    #[cfg_attr(feature = "typescript", ts(type = "Array<number>"))]
+    pub days: Vec<i64>,
+    #[cfg_attr(feature = "typescript", ts(type = "Array<number>"))]
+    pub weeks: Vec<i64>,
+    #[cfg_attr(feature = "typescript", ts(type = "Array<number>"))]
+    pub months: Vec<i64>,
+    #[cfg_attr(feature = "typescript", ts(type = "Array<number>"))]
+    pub years: Vec<i64>,
+}
+
+/// The product's day setting: the time zone and the local time a day starts.
+#[derive(Clone, Debug)]
+pub struct Days {
+    name: String,
+    zone: jiff::tz::TimeZone,
+    start: jiff::civil::Time,
+}
+impl Days {
+    pub fn new(time_zone: &str, day_start: jiff::civil::Time) -> Result<Self, TimelineError> {
+        let zone = jiff::tz::TimeZone::get(time_zone)
+            .map_err(|_| TimelineError::UnknownTimeZone(time_zone.to_owned()))?;
+        Ok(Self {
+            name: time_zone.to_owned(),
+            zone,
+            start: day_start,
+        })
+    }
+
+    fn instant(&self, date: jiff::civil::Date) -> Option<i64> {
+        let zoned = date
+            .to_datetime(self.start)
+            .to_zoned(self.zone.clone())
+            .ok()?;
+        Some(zoned.timestamp().as_millisecond())
+    }
+
+    /// The boundaries inside `window` drawn `width` pixels wide.
+    pub fn boundaries(&self, window: Window, width: u32) -> Boundaries {
+        let mut boundaries = Boundaries::default();
+        let Ok(first) = jiff::Timestamp::from_millisecond(window.start) else {
+            return boundaries;
+        };
+        // The day before the window's local date, since its day may start
+        // after the window does.
+        let Ok(mut date) = first.to_zoned(self.zone.clone()).date().yesterday() else {
+            return boundaries;
+        };
+        let span = window.span();
+        let fits = |nominal: i64| i128::from(span) <= i128::from(nominal) * i128::from(width);
+        let day = 86_400_000;
+        let (days, weeks, months, years) =
+            (fits(day), fits(7 * day), fits(28 * day), fits(365 * day));
+        while let Some(at) = self.instant(date) {
+            if at >= window.end {
+                break;
+            }
+            if at >= window.start {
+                if days {
+                    boundaries.days.push(at);
+                }
+                if weeks && date.weekday() == jiff::civil::Weekday::Monday {
+                    boundaries.weeks.push(at);
+                }
+                if months && date.day() == 1 {
+                    boundaries.months.push(at);
+                }
+                if years && date.day() == 1 && date.month() == 1 {
+                    boundaries.years.push(at);
+                }
+            }
+            let Ok(next) = date.tomorrow() else { break };
+            date = next;
+        }
+        boundaries
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineError {
     EmptyWindow,
+    /// The day setting names a time zone the zone database lacks.
+    UnknownTimeZone(String),
     NoWidth,
     DuplicateLane(String),
     UndeclaredLane(String),
@@ -166,6 +256,7 @@ impl std::fmt::Display for TimelineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyWindow => write!(f, "the window must end after it starts"),
+            Self::UnknownTimeZone(zone) => write!(f, "{zone} is not a known time zone"),
             Self::NoWidth => write!(f, "the width and minimum pixels must be positive"),
             Self::DuplicateLane(lane) => write!(f, "lane {lane} is declared twice"),
             Self::UndeclaredLane(lane) => write!(f, "rows name lane {lane}, which is not declared"),
@@ -215,7 +306,7 @@ impl Series {
     /// count row for that bin; a narrow row alone in its bin is kept as is. The
     /// counts of the result add up to the rows that touch the window.
     pub fn fit(
-        time_zone: impl Into<String>,
+        days: &Days,
         lanes: Vec<Lane>,
         rows: impl IntoIterator<Item = SeriesRow>,
         fit: Fit,
@@ -312,7 +403,8 @@ impl Series {
             width: fit.width,
             minimum_pixels: fit.minimum_pixels,
             bin,
-            time_zone: time_zone.into(),
+            time_zone: days.name.clone(),
+            boundaries: days.boundaries(fit.window, fit.width),
             lanes,
             rows: kept.into_iter().map(|(_, row)| row).collect(),
         })
@@ -371,7 +463,7 @@ impl Timeline<'_> {
         html! {
             shell-timeline id=(self.id) tabindex="0" aria-label=(self.label)
                 data-series=(self.series_route) data-start=(window.start) data-end=(window.end)
-                data-minimum=(self.series.minimum_pixels) data-time-zone=(self.series.time_zone)
+                data-minimum=(self.series.minimum_pixels)
                 data-rows=[self.rows_target] data-rows-route=[self.rows_route] {
                 nav class="timeline-window" aria-label="Timeline window" {
                     a href=(window_link(earlier)) { "← earlier" }

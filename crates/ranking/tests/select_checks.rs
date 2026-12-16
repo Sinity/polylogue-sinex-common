@@ -37,7 +37,8 @@ fn next_includes_unseen() {
         let mut judgments: Vec<Judgment> = Vec::new();
         let mut proposals = 0;
         let size = 3;
-        let bound = items.len().div_ceil(size);
+        // The first proposal takes `size` new items, each later one `size - 1`.
+        let bound = 1 + (items.len() - size).div_ceil(size - 1);
         loop {
             let current = fitted(&items, &judgments);
             let uncompared: Vec<&str> = items
@@ -199,4 +200,45 @@ fn next_refuses_bad_sets() {
             available: 1
         })
     );
+}
+
+#[test]
+fn next_keeps_one_component() {
+    let items = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    for rule in ALL_RULES {
+        for size in [2, 3, 4] {
+            let mut judgments: Vec<Judgment> = Vec::new();
+            loop {
+                let current = fitted(&items, &judgments);
+                let uncompared = current
+                    .items
+                    .iter()
+                    .filter(|item| item.support == 0)
+                    .count();
+                let compared = items.len() - uncompared;
+                if uncompared == 0 {
+                    break;
+                }
+                let proposal = next_set(&current, &names(&items), size, rule).unwrap();
+                let fresh = proposal
+                    .choices
+                    .iter()
+                    .filter(|choice| current.item(&choice.item).unwrap().support == 0)
+                    .count();
+                let places = if compared == 0 { size } else { size - 1 };
+                assert_eq!(fresh, places.min(uncompared), "{rule:?} k={size}");
+                let mut ordered: Vec<String> = proposal
+                    .choices
+                    .iter()
+                    .map(|choice| choice.item.clone())
+                    .collect();
+                ordered.sort();
+                judgments.push(Judgment::ordering("operator", ordered));
+            }
+            let last = fitted(&items, &judgments);
+            let components: std::collections::BTreeSet<usize> =
+                last.items.iter().map(|item| item.component).collect();
+            assert_eq!(components.len(), 1, "{rule:?} k={size}: {components:?}");
+        }
+    }
 }

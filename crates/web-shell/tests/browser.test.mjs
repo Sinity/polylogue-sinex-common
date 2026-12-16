@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.env.CORE_MODULE));
-const { FragmentController, copyTarget, boardPointers, resolveKey, bindFeed, protectedTarget, pruneWindow, keydown, presentSnapshot, openDialog, refreshKey, editorKeydown, submitAction, clickedAction } = await import(pathToFileURL(process.env.SHELL_MODULE));
+const { FragmentController, copyTarget, boardPointers, resolveKey, bindFeed, protectedTarget, pruneWindow, keydown, presentSnapshot, openDialog, refreshKey, editorKeydown, submitAction, clickedAction, withFields, restoreShortcuts, rememberShortcuts } = await import(pathToFileURL(process.env.SHELL_MODULE));
 
 test("stale-reply-never-overwrites even when transport ignores cancellation", async () => {
   const requests = new core.LatestRequest();
@@ -457,4 +457,28 @@ test("Ctrl-Enter and the button submit an editor's form the same way", async () 
   assert.equal(submit.defaultPrevented, true); assert.equal(doc.status.textContent, "Send: read-only session");
   const loose = new Element("loose", "button"); loose.dataset.action = button.dataset.action; loose.closest = () => loose;
   assert.equal(clickedAction(loose).label, "Send", "an action outside a form still runs on click");
+});
+test("an editor's fields travel as the action's arguments", () => {
+  const request = JSON.stringify({ operation: "note", arguments: { target: "row-1", text: "" }, request_id: "r1" });
+  const sent = JSON.parse(withFields(request, [["text", "typed words"], ["tags", "a"], ["tags", "b"]]));
+  assert.deepEqual(sent.arguments, { target: "row-1", text: "typed words", tags: ["a", "b"] });
+  assert.equal(sent.request_id, "r1");
+  assert.equal(withFields(request, []), request, "a form without fields sends the action's own request");
+  const listed = JSON.stringify({ operation: "tag", arguments: { names: [] } });
+  assert.deepEqual(JSON.parse(withFields(listed, [["names", "one"]])).arguments, { names: ["one"] }, "a list argument stays a list with one value");
+});
+test("the shortcut opt-out outlives the page and survives missing storage", () => {
+  dom();
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  const checkbox = { checked: false };
+  rememberShortcuts(checkbox, storage);
+  const next = { checked: true };
+  restoreShortcuts(next, storage);
+  assert.equal(next.checked, false); assert.equal(document.body.dataset.shortcuts, "false");
+  const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+  const fresh = { checked: true };
+  restoreShortcuts(fresh, throwing); rememberShortcuts(fresh, throwing);
+  assert.equal(fresh.checked, true);
+  restoreShortcuts(fresh, null); assert.equal(document.body.dataset.shortcuts, "true");
 });

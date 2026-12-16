@@ -298,17 +298,41 @@ function pan(window2, fraction) {
 function countWindow(row) {
   return row.shape.render === "count" ? { start: row.start, end: row.shape.end } : null;
 }
-var STEPS = [1e3, 5e3, 15e3, 6e4, 3e5, 9e5, 36e5, 108e5, 216e5, 432e5, 864e5, 6048e5, 2592e6, 7776e6, 31536e6];
-function ticks(window2, width, timeZone, spacing = 60) {
+function checkedSeries(value) {
+  const series = value;
+  const boundaries = series?.boundaries;
+  const units = boundaries && [boundaries.days, boundaries.weeks, boundaries.months, boundaries.years];
+  if (typeof series?.time_zone !== "string" || !series.time_zone || !units?.every(Array.isArray)) throw new Error("Timeline series lacks its time zone and day boundaries");
+  return series;
+}
+var STEPS = [1e3, 5e3, 15e3, 6e4, 3e5, 9e5, 36e5, 108e5, 216e5, 432e5];
+var DAY = 864e5;
+function ticks(window2, width, series, spacing = 60) {
+  const timeZone = series.time_zone;
   const span = window2.end - window2.start;
-  const size = STEPS.find((candidate) => candidate / span * width >= spacing) ?? STEPS.at(-1) ?? span;
-  const options = size >= 864e5 ? { timeZone, year: size >= 2592e6 ? "numeric" : void 0, month: "short", day: size >= 2592e6 ? void 0 : "numeric" } : { timeZone, hour: "2-digit", minute: "2-digit", second: size < 6e4 ? "2-digit" : void 0, hourCycle: "h23" };
-  const format = new Intl.DateTimeFormat("en", options);
+  const pixels = (size2) => size2 / span * width;
+  const size = STEPS.find((candidate) => pixels(candidate) >= spacing);
   const result = [];
-  for (let time = Math.ceil(window2.start / size) * size; time < window2.end; time += size) {
-    result.push({ x: xOf(time, window2, width), label: format.format(time) });
+  const add = (times, options) => {
+    const format = new Intl.DateTimeFormat("en", { timeZone, ...options });
+    for (const time of times) if (time >= window2.start && time < window2.end) result.push({ time, x: xOf(time, window2, width), label: format.format(time) });
+    return result;
+  };
+  if (size !== void 0) {
+    const times = [];
+    for (let time = Math.ceil(window2.start / size) * size; time < window2.end; time += size) times.push(time);
+    return add(times, { hour: "2-digit", minute: "2-digit", second: size < 6e4 ? "2-digit" : void 0, hourCycle: "h23" });
   }
-  return result;
+  const { days, weeks, months, years } = series.boundaries;
+  if (pixels(DAY) >= spacing) return add(days, { month: "short", day: "numeric" });
+  if (pixels(7 * DAY) >= spacing) return add(weeks, { month: "short", day: "numeric" });
+  const month = new Intl.DateTimeFormat("en", { timeZone, month: "numeric" });
+  for (const every2 of [1, 3, 6]) {
+    if (pixels(28 * every2 * DAY) >= spacing) return add(months.filter((time) => (Number(month.format(time)) - 1) % every2 === 0), { year: "numeric", month: "short" });
+  }
+  const year = new Intl.DateTimeFormat("en", { timeZone, year: "numeric" });
+  const every = [1, 2, 5, 10, 20, 50, 100].find((candidate) => pixels(365 * candidate * DAY) >= spacing) ?? 100;
+  return add(years.filter((time) => Number(year.format(time)) % every === 0), { year: "numeric" });
 }
 
 // typescript/shell.ts
@@ -729,12 +753,22 @@ function paletteFilter() {
     wrapper.hidden = score === null;
   }
 }
-async function submit(action, signal) {
-  const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: action.request });
+function withFields(request, fields) {
+  const value = JSON.parse(request);
+  const given = /* @__PURE__ */ new Map();
+  for (const [name, text] of fields) given.set(name, [...given.get(name) ?? [], text]);
+  if (!given.size) return request;
+  const base = typeof value.arguments === "object" && value.arguments !== null && !Array.isArray(value.arguments) ? value.arguments : {};
+  const merged = { ...base };
+  for (const [name, texts] of given) merged[name] = texts.length === 1 && !Array.isArray(base[name]) ? texts[0] : texts;
+  return JSON.stringify({ ...value, arguments: merged });
+}
+async function submit(action, signal, fields = []) {
+  const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: withFields(action.request, fields) });
   if (!response.ok) throw new Error(`${action.label} failed (${response.status}). Editor text is retained.`);
   return await response.text();
 }
-async function runAction(action) {
+async function runAction(action, fields = []) {
   const reason = "reason" in action.availability ? action.availability.reason : action.availability.state;
   if (!["enabled", "partial"].includes(action.availability.state)) {
     status(`${action.label}: ${reason}`);
@@ -744,7 +778,7 @@ async function runAction(action) {
     location.assign(url(action.href ?? action.route).href);
     return;
   }
-  await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal), (html) => {
+  await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal, fields), (html) => {
     status(`${action.label} completed`);
     if (html.trimStart().startsWith("<")) {
       const selected = heldRow ?? focusedRow();
@@ -1124,7 +1158,7 @@ function boardPointers(element) {
 }
 var LABEL_WIDTH = 150;
 var AXIS_HEIGHT = 20;
-function drawTimeline(canvas, drawn, window2, timeZone, focused, selection, colours) {
+function drawTimeline(canvas, drawn, window2, series, focused, selection, colours) {
   const context = canvas.getContext("2d");
   if (!context) return;
   const scale = devicePixelRatio || 1;
@@ -1139,7 +1173,7 @@ function drawTimeline(canvas, drawn, window2, timeZone, focused, selection, colo
   context.textBaseline = "middle";
   const plot = width - LABEL_WIDTH;
   context.fillStyle = colours.muted ?? "#666";
-  for (const tick of ticks(window2, plot, timeZone)) {
+  for (const tick of ticks(window2, plot, series)) {
     context.fillText(tick.label, LABEL_WIDTH + tick.x + 2, AXIS_HEIGHT / 2);
     context.fillRect(LABEL_WIDTH + tick.x, AXIS_HEIGHT - 4, 1, drawn.height + 4);
   }
@@ -1287,7 +1321,7 @@ function timelineElement() {
         if (!response.ok) throw new Error(`Timeline unavailable (${response.status})`);
         return await response.json();
       }, (series) => {
-        this.series = series;
+        this.series = checkedSeries(series);
         this.setAttribute("data-drawn", "");
         this.draw();
       }).catch(report);
@@ -1301,7 +1335,7 @@ function timelineElement() {
         this.canvas,
         this.drawn,
         this.window,
-        this.dataset.timeZone ?? "UTC",
+        this.series,
         this.focused,
         this.selection,
         { ink: colour("--ink"), muted: colour("--muted-ink"), line: colour("--line"), accent: colour("--accent"), font: colour("--font-data") }
@@ -1318,11 +1352,11 @@ function timelineElement() {
     }
     describe(shape) {
       if (!this.description) return;
-      if (!shape) {
+      if (!shape || !this.series) {
         this.description.textContent = "";
         return;
       }
-      const row = shape.series, format = new Intl.DateTimeFormat("en", { timeZone: this.dataset.timeZone ?? "UTC", dateStyle: "medium", timeStyle: "short" });
+      const row = shape.series, format = new Intl.DateTimeFormat("en", { timeZone: this.series.time_zone, dateStyle: "medium", timeStyle: "short" });
       const what = row.shape.render === "count" ? `${row.shape.count} rows \xB7 Enter zooms in` : row.shape.label ?? row.shape.reference;
       this.description.textContent = `${this.drawn?.rows[shape.row]?.label ?? row.lane} \xB7 ${what} \xB7 ${format.format(row.start)}`;
     }
@@ -1594,7 +1628,12 @@ function submitAction(event) {
   const action = event.submitter?.dataset.action;
   if (!action) return;
   event.preventDefault();
-  void runAction(JSON.parse(action)).catch(report);
+  const form = event.target;
+  const fields = [];
+  if (form?.tagName === "FORM") {
+    for (const [name, value] of new FormData(form, event.submitter)) if (typeof value === "string") fields.push([name, value]);
+  }
+  void runAction(JSON.parse(action), fields).catch(report);
 }
 function clickedAction(element) {
   const action = element?.closest("[data-action]");
@@ -1602,6 +1641,31 @@ function clickedAction(element) {
   const control = action;
   if (control.form && control.type === "submit") return null;
   return JSON.parse(action.dataset.action);
+}
+var SHORTCUTS_KEY = "web-shell:shortcuts";
+function safeStorage() {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+function restoreShortcuts(checkbox, storage) {
+  let stored = null;
+  try {
+    stored = storage?.getItem(SHORTCUTS_KEY) ?? null;
+  } catch {
+    stored = null;
+  }
+  if (stored === "true" || stored === "false") checkbox.checked = stored === "true";
+  document.body.dataset.shortcuts = String(checkbox.checked);
+}
+function rememberShortcuts(checkbox, storage) {
+  document.body.dataset.shortcuts = String(checkbox.checked);
+  try {
+    storage?.setItem(SHORTCUTS_KEY, String(checkbox.checked));
+  } catch {
+  }
 }
 function boot() {
   document.addEventListener("focusin", (event) => {
@@ -1651,9 +1715,11 @@ function boot() {
       }));
     }).catch(report);
   });
-  one("[data-shortcuts]")?.addEventListener("change", (event) => {
-    document.body.dataset.shortcuts = String(event.target.checked);
-  });
+  const shortcuts = one("[data-shortcuts]");
+  if (shortcuts) {
+    restoreShortcuts(shortcuts, safeStorage());
+    shortcuts.addEventListener("change", () => rememberShortcuts(shortcuts, safeStorage()));
+  }
   const narrow = matchMedia("(max-width: 899px)");
   const rails = () => all(".rail").forEach((rail) => {
     rail.open = !narrow.matches;
@@ -1695,6 +1761,9 @@ export {
   protectedTarget,
   pruneWindow,
   refreshKey,
+  rememberShortcuts,
   resolveKey,
-  submitAction
+  restoreShortcuts,
+  submitAction,
+  withFields
 };

@@ -84,18 +84,50 @@ export function countWindow(row: SeriesRow): Window | null {
   return row.shape.render === "count" ? { start: row.start, end: row.shape.end } : null;
 }
 
-const STEPS = [1e3, 5e3, 15e3, 6e4, 3e5, 9e5, 36e5, 108e5, 216e5, 432e5, 864e5, 6048e5, 2592e6, 7776e6, 31536e6];
-/** Axis ticks at least `spacing` pixels apart, labelled in the series' time zone. */
-export function ticks(window: Window, width: number, timeZone: string, spacing = 60): Array<{ x: number; label: string }> {
+/** An axis tick: its instant, where it is drawn and its label. */
+export interface Tick { time: number; x: number; label: string }
+
+/** A fetched series, refused unless it carries the product's time zone and
+ * day boundaries: the axis is drawn only in the product's own days, never in
+ * a default zone. */
+export function checkedSeries(value: unknown): Series {
+  const series = value as Partial<Series> | null;
+  const boundaries = series?.boundaries as Partial<Series["boundaries"]> | undefined;
+  const units = boundaries && [boundaries.days, boundaries.weeks, boundaries.months, boundaries.years];
+  if (typeof series?.time_zone !== "string" || !series.time_zone || !units?.every(Array.isArray)) throw new Error("Timeline series lacks its time zone and day boundaries");
+  return series as Series;
+}
+
+/** Sub-day steps, counted from the epoch; calendar units come from the server. */
+const STEPS = [1e3, 5e3, 15e3, 6e4, 3e5, 9e5, 36e5, 108e5, 216e5, 432e5];
+const DAY = 864e5;
+/** Axis ticks at least `spacing` pixels apart, labelled in the series' time
+ * zone. Day, week, month and year ticks are the series' own boundaries, which
+ * follow the product's day setting; they are never counted from the epoch. */
+export function ticks(window: Window, width: number, series: Pick<Series, "time_zone" | "boundaries">, spacing = 60): Tick[] {
+  const timeZone = series.time_zone;
   const span = window.end - window.start;
-  const size = STEPS.find(candidate => candidate / span * width >= spacing) ?? STEPS.at(-1) ?? span;
-  const options: Intl.DateTimeFormatOptions = size >= 864e5
-    ? { timeZone, year: size >= 2592e6 ? "numeric" : undefined, month: "short", day: size >= 2592e6 ? undefined : "numeric" }
-    : { timeZone, hour: "2-digit", minute: "2-digit", second: size < 6e4 ? "2-digit" : undefined, hourCycle: "h23" };
-  const format = new Intl.DateTimeFormat("en", options);
-  const result: Array<{ x: number; label: string }> = [];
-  for (let time = Math.ceil(window.start / size) * size; time < window.end; time += size) {
-    result.push({ x: xOf(time, window, width), label: format.format(time) });
+  const pixels = (size: number) => size / span * width;
+  const size = STEPS.find(candidate => pixels(candidate) >= spacing);
+  const result: Tick[] = [];
+  const add = (times: number[], options: Intl.DateTimeFormatOptions) => {
+    const format = new Intl.DateTimeFormat("en", { timeZone, ...options });
+    for (const time of times) if (time >= window.start && time < window.end) result.push({ time, x: xOf(time, window, width), label: format.format(time) });
+    return result;
+  };
+  if (size !== undefined) {
+    const times: number[] = [];
+    for (let time = Math.ceil(window.start / size) * size; time < window.end; time += size) times.push(time);
+    return add(times, { hour: "2-digit", minute: "2-digit", second: size < 6e4 ? "2-digit" : undefined, hourCycle: "h23" });
   }
-  return result;
+  const { days, weeks, months, years } = series.boundaries;
+  if (pixels(DAY) >= spacing) return add(days, { month: "short", day: "numeric" });
+  if (pixels(7 * DAY) >= spacing) return add(weeks, { month: "short", day: "numeric" });
+  const month = new Intl.DateTimeFormat("en", { timeZone, month: "numeric" });
+  for (const every of [1, 3, 6]) {
+    if (pixels(28 * every * DAY) >= spacing) return add(months.filter(time => (Number(month.format(time)) - 1) % every === 0), { year: "numeric", month: "short" });
+  }
+  const year = new Intl.DateTimeFormat("en", { timeZone, year: "numeric" });
+  const every = [1, 2, 5, 10, 20, 50, 100].find(candidate => pixels(365 * candidate * DAY) >= spacing) ?? 100;
+  return add(years.filter(time => Number(year.format(time)) % every === 0), { year: "numeric" });
 }

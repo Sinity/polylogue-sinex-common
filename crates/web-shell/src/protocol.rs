@@ -217,6 +217,7 @@ pub fn typescript() -> String {
         crate::timeline::Shape::decl(),
         crate::timeline::SeriesRow::decl(),
         crate::timeline::Window::decl(),
+        crate::timeline::Boundaries::decl(),
         crate::timeline::Series::decl(),
     ];
     format!(

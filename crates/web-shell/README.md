@@ -254,7 +254,7 @@ Each element wraps server-rendered markup that works on its own.
 | `<shell-card>` | forms | a key layer ([Cards](#cards)) |
 | `<shell-seen>` | a "mark as seen" form | the seen-mark write, sent once when shown ([Seen marks](#seen-marks)) |
 | `<shell-preview data-route>` | a link | a preview popover of the same view's preview part, fetched on hover or focus |
-| `<shell-editor>` | a form | `Esc` closes it keeping its text; `Ctrl-Enter` submits it |
+| `<shell-editor>` | a form | `Esc` closes it keeping its text; `Ctrl-Enter` submits it through its default button; its named fields are sent as the action's arguments |
 
 ## Timeline
 
@@ -280,8 +280,18 @@ previews and tables under a selection stay server-rendered.
   bin boundary. The product serves its series from its own read model
   (Polylogue from its session buckets and item index, Sinex from its tiles)
   and fits them here.
+- **Days.** `Series::fit` takes the product's day setting, `Days` (an IANA
+  time zone and the local time a day starts), and the series carries the
+  zone and the window's `Boundaries`: the instants its days (at the day
+  start), weeks (Mondays), months (the 1st) and years begin, each unit left
+  empty when it has more starts than pixels. Day, week, month and year
+  ticks are drawn only at these boundaries, so the axis agrees with the
+  counts drawn over it across daylight-saving changes; ticks shorter than a
+  day are counted from the epoch. A series without its zone or boundaries
+  is refused rather than drawn in a default zone.
 - **Drawing.** The element fetches `data-series?start=&end=&width=` and draws
-  lane labels, a time axis in `data-time-zone`, and the shapes on a canvas.
+  lane labels, a time axis labelled in the series' time zone, and the shapes
+  on a canvas.
   Agency is never colour alone: operator spans are filled, agent spans
   outlined, unknown ones hatched. While a pan or zoom waits for its series,
   the previous series is drawn at the new scale, and the newer request

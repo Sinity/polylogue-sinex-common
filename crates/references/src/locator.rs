@@ -10,7 +10,7 @@
 
 use crate::escape;
 use crate::pattern::UrlPattern;
-use crate::selector::{Selector, SelectorError};
+use crate::selector::{Seconds, Selector, SelectorError, TimeRange};
 use std::fmt;
 use std::sync::LazyLock;
 use url::Url;
@@ -18,7 +18,7 @@ use url::Url;
 /// The canonicalizer's version. Pinned by the shared case table
 /// ([`crate::shared_cases::shared_locator_cases`]): changing an output without
 /// raising this number fails that table's test.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The kinds of locator. Their names are reserved: no product declares an
 /// object kind with one of them.
@@ -173,7 +173,10 @@ impl Locator {
     pub fn new(kind: LocatorKind, value: &str) -> Result<Self, LocatorError> {
         if kind == LocatorKind::Url {
             let located = Self::from_url(value)?;
-            if located.selector.is_some() {
+            // A selector read from the query (YouTube's `?t=`) is not a
+            // fragment the caller wrote; the bare locator leaves it, as the
+            // query it came from is not part of the locator either.
+            if located.selector.is_some() && value.contains('#') {
                 return Err(LocatorError::UrlFragment(value.to_owned()));
             }
             return Ok(located.locator);
@@ -199,14 +202,32 @@ impl Locator {
             text: text.to_owned(),
             reason: error.to_string(),
         })?;
-        let selector = url
+        let fragment = url
             .fragment()
             .filter(|fragment| !fragment.is_empty())
-            .map(|fragment| {
-                Selector::parse(fragment).unwrap_or_else(|_| Selector {
-                    id: Some(escape::decode(fragment).unwrap_or_else(|_| fragment.to_owned())),
-                    ..Selector::default()
-                })
+            .map(str::to_owned);
+        let selector = fragment.as_deref().map(|fragment| {
+            Selector::parse(fragment).unwrap_or_else(|_| Selector {
+                id: Some(escape::decode(fragment).unwrap_or_else(|_| fragment.to_owned())),
+                ..Selector::default()
+            })
+        });
+        // YouTube's own start time, `?t=` or a `#t=` in its `1m30s` form,
+        // read before the query is canonicalized; used only when the URL
+        // names a video.
+        let youtube_start = fragment
+            .as_deref()
+            .filter(|_| {
+                selector
+                    .as_ref()
+                    .is_some_and(|selector| selector.id.is_some())
+            })
+            .and_then(|fragment| fragment.strip_prefix("t="))
+            .map(|time| (time.to_owned(), true))
+            .or_else(|| {
+                url.query_pairs()
+                    .find(|(name, _)| name == "t")
+                    .map(|(_, time)| (time.into_owned(), false))
             });
         url.set_fragment(None);
         if matches!(url.scheme(), "http" | "https") {
@@ -222,6 +243,29 @@ impl Locator {
                 .filter_map(|pattern| pattern.apply(&url))
                 .find_map(|text| Self::parse(&text).ok())
             {
+                let selector = match youtube_start
+                    .filter(|_| locator.locator.kind == LocatorKind::Youtube)
+                    .and_then(|(time, in_fragment)| Some((youtube_time(&time)?, in_fragment)))
+                {
+                    // The fragment was only this time: it is the selector.
+                    Some((start, true)) => Some(Selector {
+                        time: Some(start),
+                        ..Selector::default()
+                    }),
+                    // `?t=` gives the time a fragment without one lacks.
+                    Some((start, false)) => match selector {
+                        Some(selector) if selector.time.is_some() => Some(selector),
+                        Some(selector) => Some(Selector {
+                            time: Some(start),
+                            ..selector
+                        }),
+                        None => Some(Selector {
+                            time: Some(start),
+                            ..Selector::default()
+                        }),
+                    },
+                    None => selector,
+                };
                 return Ok(Located {
                     locator: locator.locator,
                     selector,
@@ -360,6 +404,42 @@ fn web_fragment(selector: &Selector) -> String {
         }
         _ => selector.to_string(),
     }
+}
+
+/// YouTube's start time: whole seconds (`90`, `90s`) or hours, minutes and
+/// seconds (`1h2m3s`, `1m30s`), as a time range to the end of the video.
+fn youtube_time(text: &str) -> Option<TimeRange> {
+    let mut seconds: u64 = 0;
+    let mut digits = String::new();
+    let mut last_unit = None;
+    for character in text.chars() {
+        if character.is_ascii_digit() {
+            digits.push(character);
+            continue;
+        }
+        let (rank, scale) = match character {
+            'h' => (0, 3_600),
+            'm' => (1, 60),
+            's' => (2, 1),
+            _ => return None,
+        };
+        if digits.is_empty() || last_unit.is_some_and(|last| last >= rank) {
+            return None;
+        }
+        let value: u64 = digits.parse().ok()?;
+        seconds = seconds.checked_add(value.checked_mul(scale)?)?;
+        digits.clear();
+        last_unit = Some(rank);
+    }
+    if !digits.is_empty() {
+        if last_unit.is_some() {
+            return None;
+        }
+        seconds = digits.parse().ok()?;
+    } else if last_unit.is_none() {
+        return None;
+    }
+    TimeRange::new(Seconds::new(seconds, "").ok()?, None).ok()
 }
 
 fn encode_path(text: &str) -> String {

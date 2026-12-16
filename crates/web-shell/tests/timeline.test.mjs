@@ -91,11 +91,60 @@ test("keyboard order visits every shape once, row by row from left to right", ()
 
 test("axis ticks are spaced apart and labelled in the series' time zone", () => {
   for (const series of levels) {
-    const marks = timeline.ticks(series.window, series.width, series.time_zone);
-    assert.ok(marks.length >= 2, JSON.stringify(series.window));
+    const marks = timeline.ticks(series.window, series.width, series);
+    assert.ok(marks.length >= 1, JSON.stringify(series.window));
     for (let index = 1; index < marks.length; index++) assert.ok(marks[index].x - marks[index - 1].x >= 60 - 1e-9);
   }
   const hour = levels[3];
   // 14:00 UTC is 16:00 in Warsaw in October.
-  assert.ok(timeline.ticks(hour.window, hour.width, "Europe/Warsaw").some(mark => mark.label === "16:00"));
+  assert.ok(timeline.ticks(hour.window, hour.width, hour).some(mark => mark.label === "16:00"));
+});
+// The fixture is fitted in Europe/Warsaw with days starting at 04:00; the
+// October window crosses the 25 October change to winter time.
+const local = (series, time, options) => new Intl.DateTimeFormat("en", { timeZone: series.time_zone, ...options }).format(time);
+const clock = (series, time) => local(series, time, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const [year, month] = levels;
+
+test("day_ticks_at_day_start", () => {
+  const marks = timeline.ticks(month.window, 2000, month);
+  assert.equal(marks.length, 31, "1 to 31 October; 1 November starts after the window");
+  for (const mark of marks) assert.equal(clock(month, mark.time), "04:00", mark.label);
+  const days = marks.map(mark => Number(local(month, mark.time, { day: "numeric" })));
+  assert.deepEqual(days, Array.from({ length: 31 }, (_, index) => index + 1));
+  // The day of the clock change is 25 hours long.
+  assert.equal(marks[24].time - marks[23].time, 25 * 36e5);
+});
+
+test("week_ticks_on_monday", () => {
+  const marks = timeline.ticks(month.window, month.width, month);
+  assert.equal(marks.length, 4, "the Mondays 5, 12, 19 and 26 October");
+  for (const mark of marks) {
+    assert.equal(local(month, mark.time, { weekday: "long" }), "Monday", mark.label);
+    assert.equal(clock(month, mark.time), "04:00", mark.label);
+  }
+});
+
+test("month_ticks_on_first", () => {
+  const marks = timeline.ticks(year.window, 1000, year);
+  assert.equal(marks.length, 12);
+  marks.forEach((mark, index) => {
+    assert.equal(local(year, mark.time, { day: "numeric", month: "numeric" }), `${index + 1}/1`, mark.label);
+    assert.equal(clock(year, mark.time), "04:00", mark.label);
+  });
+  // Quarters at the fixture's own width, still on the 1st.
+  const quarters = timeline.ticks(year.window, year.width, year).map(mark => local(year, mark.time, { month: "numeric", day: "numeric" }));
+  assert.deepEqual(quarters, ["1/1", "4/1", "7/1", "10/1"]);
+});
+
+test("a series without its time zone or day boundaries is refused, never drawn in a default zone", () => {
+  assert.equal(timeline.checkedSeries(month), month);
+  const { time_zone, ...zoneless } = month;
+  const { boundaries, ...unbounded } = month;
+  for (const series of [zoneless, { ...month, time_zone: "" }, unbounded, { ...month, boundaries: { days: [] } }, null]) {
+    assert.throws(() => timeline.checkedSeries(series), /time zone and day boundaries/);
+  }
+  assert.ok(time_zone && boundaries);
+  // Without boundaries there are no calendar ticks to invent.
+  const empty = { ...month, boundaries: { days: [], weeks: [], months: [], years: [] } };
+  assert.deepEqual(timeline.ticks(empty.window, empty.width, empty), []);
 });

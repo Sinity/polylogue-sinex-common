@@ -1,6 +1,6 @@
 # The shared locator cases: input TAB canonical locator, or `refused`.
 # Raise the version with any changed output (crate::locator::VERSION).
-version 2
+version 3
 
 # URLs: scheme and host case, default port, dot segments, sorted query, fragment as selector
 HTTPS://Example.COM:443/a/./b/../c?b=2&a=1#intro	url:https://example.com/a/c?a=1&b=2#id=intro
@@ -21,7 +21,13 @@ not a url	refused
 # YouTube
 https://www.youtube.com/watch?v=dQw4w9WgXcQ	youtube:dQw4w9WgXcQ
 https://youtu.be/dQw4w9WgXcQ?si=abc	youtube:dQw4w9WgXcQ
-https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=42	youtube:dQw4w9WgXcQ
+https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=42	youtube:dQw4w9WgXcQ#t=42
+https://youtu.be/dQw4w9WgXcQ?t=1m30s	youtube:dQw4w9WgXcQ#t=90
+https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s&si=x	youtube:dQw4w9WgXcQ#t=3723
+https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=1m30s	youtube:dQw4w9WgXcQ#t=90
+https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5#t=30	youtube:dQw4w9WgXcQ#t=30
+https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=soon	youtube:dQw4w9WgXcQ
+https://example.com/video?t=42	url:https://example.com/video?t=42
 https://www.youtube.com/embed/dQw4w9WgXcQ	youtube:dQw4w9WgXcQ
 https://www.youtube.com/shorts/dQw4w9WgXcQ	youtube:dQw4w9WgXcQ
 https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ	youtube:dQw4w9WgXcQ

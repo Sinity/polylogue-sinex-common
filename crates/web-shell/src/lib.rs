@@ -21,5 +21,5 @@ pub use frame::{Counterpart, Frame, Navigation, Product, View};
 pub use maud::{Markup, html};
 pub use protocol::{CopyForm, CopyTarget, FragmentUpdate, encode_url_component};
 pub use seen::Seen;
-pub use timeline::{Series, SeriesRow, Timeline};
+pub use timeline::{Boundaries, Days, Series, SeriesRow, Timeline};
 pub use values::value_cell;

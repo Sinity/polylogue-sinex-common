@@ -3,8 +3,11 @@
 //! A proposal lists its chosen items as `Choice`s: an item and why it was
 //! chosen. Every rule first chooses the items that no judgment in the fit's judge set names
 //! yet, in the rule's own order, so an uncompared item appears in the
-//! first proposal and every proposal takes `min(k, uncompared)` of them. The
-//! rule then chooses the rest:
+//! first proposal. Once any candidate has been compared, one place is kept
+//! for a compared item, so a proposal takes `min(k − 1, uncompared)` of them
+//! and judging it joins the new items to the judged ones instead of starting
+//! a separate component; before any comparison it takes `min(k, uncompared)`.
+//! The rule then chooses the rest from the compared items:
 //!
 //! - `Information`: the pair with the largest expected reduction in the
 //!   variance of its score difference, then greedily the item whose summed
@@ -118,15 +121,26 @@ fn uncompared<'a>(pool: &[&'a FitItem]) -> Vec<&'a FitItem> {
         .collect()
 }
 
+/// How many uncompared items a proposal of `size` takes: all but one place
+/// once a compared item exists, so the proposal links to the judged items.
+fn uncompared_places(pool: &[&FitItem], size: usize) -> usize {
+    if pool.iter().any(|item| item.support > 0) {
+        size - 1
+    } else {
+        size
+    }
+}
+
 fn information(pool: &[&FitItem], size: usize) -> Vec<Choice> {
     let mut chosen: Vec<(usize, ChoiceReason)> = Vec::with_capacity(size);
-    let mut taken = vec![false; pool.len()];
+    let places = uncompared_places(pool, size);
+    // Uncompared items are only ever chosen in this first pass.
+    let mut taken: Vec<bool> = pool.iter().map(|item| item.support == 0).collect();
     for (index, item) in pool.iter().enumerate() {
-        if chosen.len() == size {
+        if chosen.len() == places {
             break;
         }
         if item.support == 0 {
-            taken[index] = true;
             chosen.push((index, ChoiceReason::Uncompared));
         }
     }
@@ -190,7 +204,11 @@ fn random(pool: &[&FitItem], size: usize, seed: u64) -> Vec<Choice> {
         order.swap(index, rng.below(index + 1));
     }
     let mut choices: Vec<Choice> = Vec::with_capacity(size);
-    for item in order.iter().filter(|item| item.support == 0).take(size) {
+    for item in order
+        .iter()
+        .filter(|item| item.support == 0)
+        .take(uncompared_places(pool, size))
+    {
         choices.push(Choice {
             item: item.item.clone(),
             why: ChoiceReason::Uncompared,
@@ -212,7 +230,7 @@ fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Choice> {
     let unseen = uncompared(pool);
     let mut choices: Vec<Choice> = unseen
         .iter()
-        .take(size)
+        .take(uncompared_places(pool, size))
         .map(|item| Choice {
             item: item.item.clone(),
             why: ChoiceReason::Uncompared,
@@ -243,7 +261,7 @@ fn uncompared_first(pool: &[&FitItem], size: usize) -> Vec<Choice> {
     let mut neighbours: Vec<&FitItem> = pool
         .iter()
         .copied()
-        .filter(|item| !choices.iter().any(|choice| choice.item == item.item))
+        .filter(|item| item.support > 0 && !choices.iter().any(|choice| choice.item == item.item))
         .collect();
     neighbours.sort_by(|left, right| {
         let distance = |item: &FitItem| (item.score - anchor.score).abs();

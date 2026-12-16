@@ -1,7 +1,7 @@
 import { LatestRequest, shouldHold, nearEnd, matchScore, pointerRange, sameOrigin, copyText, windowTrim } from "./core";
 import { FeedHub, browserTimer } from "./feed";
 import type { HubMessage, PortLike, StreamEvent, StreamLike, TabMessage } from "./feed";
-import { ROW_HEIGHT, countWindow, layout, pan, shapeAt, step, ticks, timeOf, zoom } from "./timeline";
+import { ROW_HEIGHT, checkedSeries, countWindow, layout, pan, shapeAt, step, ticks, timeOf, zoom } from "./timeline";
 import type { DrawnShape, Layout } from "./timeline";
 import { SHARED_KEYS, RELOAD_EVENT, FRAGMENT_EVENT } from "./types";
 import type { Action, Completion, CopyTarget, FragmentUpdate, Refresh, KeyAction, Series, Window } from "./types";
@@ -336,17 +336,31 @@ function paletteFilter(): void {
   }
 }
 /** POST the operation request; the answer is a rendered fragment or nothing. */
-async function submit(action: Action, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: action.request });
+/** The action's request with a form's named fields as its arguments; a field
+ * replaces the argument of its name as text, and a name given twice, or one
+ * the request already holds as a list, is a list. */
+export function withFields(request: string, fields: Iterable<[string, string]>): string {
+  const value = JSON.parse(request) as { arguments?: unknown };
+  const given = new Map<string, string[]>();
+  for (const [name, text] of fields) given.set(name, [...(given.get(name) ?? []), text]);
+  if (!given.size) return request;
+  const base = typeof value.arguments === "object" && value.arguments !== null && !Array.isArray(value.arguments) ? value.arguments as Record<string, unknown> : {};
+  const merged: Record<string, unknown> = { ...base };
+  // A list argument stays a list even when the form gives it one value.
+  for (const [name, texts] of given) merged[name] = texts.length === 1 && !Array.isArray(base[name]) ? texts[0] : texts;
+  return JSON.stringify({ ...value, arguments: merged });
+}
+async function submit(action: Action, signal?: AbortSignal, fields: Iterable<[string, string]> = []): Promise<string> {
+  const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: withFields(action.request, fields) });
   if (!response.ok) throw new Error(`${action.label} failed (${response.status}). Editor text is retained.`);
   return await response.text();
 }
-async function runAction(action: Action): Promise<void> {
+async function runAction(action: Action, fields: Array<[string, string]> = []): Promise<void> {
   const reason = "reason" in action.availability ? action.availability.reason : action.availability.state;
   if (!["enabled", "partial"].includes(action.availability.state)) { status(`${action.label}: ${reason}`); return; }
   // A read navigates to the link the server built from the operation table.
   if (!action.write) { location.assign(url(action.href ?? action.route).href); return; }
-  await requests.run(`operation:${action.operation}`, signal => submit(action, signal), html => {
+  await requests.run(`operation:${action.operation}`, signal => submit(action, signal, fields), html => {
     status(`${action.label} completed`);
     // The operation may return a server-rendered fragment; an opaque typed JSON answer
     // is never assembled into a browser view.
@@ -613,7 +627,7 @@ const AXIS_HEIGHT = 20;
 /** Lane labels, the time axis, then every shape; the focused shape and the
  * selection are drawn last. Meaning never rests on colour alone: agency is
  * drawn as fill (operator), outline (agent) or hatching (unknown). */
-function drawTimeline(canvas: HTMLCanvasElement, drawn: Layout, window: Window, timeZone: string, focused: number | null, selection: Window | null, colours: Record<string, string>): void {
+function drawTimeline(canvas: HTMLCanvasElement, drawn: Layout, window: Window, series: Series, focused: number | null, selection: Window | null, colours: Record<string, string>): void {
   const context = canvas.getContext("2d");
   if (!context) return;
   const scale = devicePixelRatio || 1;
@@ -627,7 +641,7 @@ function drawTimeline(canvas: HTMLCanvasElement, drawn: Layout, window: Window, 
   context.textBaseline = "middle";
   const plot = width - LABEL_WIDTH;
   context.fillStyle = colours.muted ?? "#666";
-  for (const tick of ticks(window, plot, timeZone)) {
+  for (const tick of ticks(window, plot, series)) {
     context.fillText(tick.label, LABEL_WIDTH + tick.x + 2, AXIS_HEIGHT / 2);
     context.fillRect(LABEL_WIDTH + tick.x, AXIS_HEIGHT - 4, 1, drawn.height + 4);
   }
@@ -728,15 +742,15 @@ function timelineElement(): CustomElementConstructor {
       void requests.run(`timeline:${this.id}`, async signal => {
         const response = await fetch(address, { signal, credentials: "same-origin", headers: { Accept: "application/json" } });
         if (!response.ok) throw new Error(`Timeline unavailable (${response.status})`);
-        return await response.json() as Series;
-      }, series => { this.series = series; this.setAttribute("data-drawn", ""); this.draw(); }).catch(report);
+        return await response.json() as unknown;
+      }, series => { this.series = checkedSeries(series); this.setAttribute("data-drawn", ""); this.draw(); }).catch(report);
     }
     private draw(): void {
       if (!this.canvas || !this.series) return;
       this.drawn = layout(this.series, this.window, this.plotWidth());
       const style = getComputedStyle(this);
       const colour = (name: string) => style.getPropertyValue(name).trim();
-      drawTimeline(this.canvas, this.drawn, this.window, this.dataset.timeZone ?? "UTC", this.focused, this.selection,
+      drawTimeline(this.canvas, this.drawn, this.window, this.series, this.focused, this.selection,
         { ink: colour("--ink"), muted: colour("--muted-ink"), line: colour("--line"), accent: colour("--accent"), font: colour("--font-data") });
     }
     /** Draw the current series over the new window at once; fetch its own series shortly after. */
@@ -749,8 +763,8 @@ function timelineElement(): CustomElementConstructor {
     }
     private describe(shape: DrawnShape | null): void {
       if (!this.description) return;
-      if (!shape) { this.description.textContent = ""; return; }
-      const row = shape.series, format = new Intl.DateTimeFormat("en", { timeZone: this.dataset.timeZone ?? "UTC", dateStyle: "medium", timeStyle: "short" });
+      if (!shape || !this.series) { this.description.textContent = ""; return; }
+      const row = shape.series, format = new Intl.DateTimeFormat("en", { timeZone: this.series.time_zone, dateStyle: "medium", timeStyle: "short" });
       const what = row.shape.render === "count" ? `${row.shape.count} rows · Enter zooms in` : row.shape.label ?? row.shape.reference;
       this.description.textContent = `${this.drawn?.rows[shape.row]?.label ?? row.lane} · ${what} · ${format.format(row.start)}`;
     }
@@ -932,10 +946,17 @@ export function editorKeydown(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "ta
 }
 /** A form submitted by a button carrying an action runs that action, however
  * the submission started: a click, Enter or Ctrl-Enter. */
-export function submitAction(event: { submitter: HTMLElement | null; preventDefault(): void }): void {
+export function submitAction(event: { submitter: HTMLElement | null; target: EventTarget | null; preventDefault(): void }): void {
   const action = event.submitter?.dataset.action;
   if (!action) return;
-  event.preventDefault(); void runAction(JSON.parse(action) as Action).catch(report);
+  event.preventDefault();
+  // The form's text fields (an editor's contents) travel as the action's arguments.
+  const form = event.target as HTMLFormElement | null;
+  const fields: Array<[string, string]> = [];
+  if (form?.tagName === "FORM") {
+    for (const [name, value] of new FormData(form, event.submitter)) if (typeof value === "string") fields.push([name, value]);
+  }
+  void runAction(JSON.parse(action) as Action, fields).catch(report);
 }
 /** The action a click runs directly; a form's submit button runs through its
  * form's submission instead. */
@@ -945,6 +966,22 @@ export function clickedAction(element: HTMLElement | null): Action | null {
   const control = action as HTMLButtonElement;
   if (control.form && control.type === "submit") return null;
   return JSON.parse(action.dataset.action) as Action;
+}
+
+const SHORTCUTS_KEY = "web-shell:shortcuts";
+type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
+function safeStorage(): PreferenceStorage | null { try { return localStorage; } catch { return null; } }
+/** The viewer's choice about single-character shortcuts, kept in this
+ * browser across pages; without storage the page's own setting applies. */
+export function restoreShortcuts(checkbox: HTMLInputElement, storage: PreferenceStorage | null): void {
+  let stored: string | null = null;
+  try { stored = storage?.getItem(SHORTCUTS_KEY) ?? null; } catch { stored = null; }
+  if (stored === "true" || stored === "false") checkbox.checked = stored === "true";
+  document.body.dataset.shortcuts = String(checkbox.checked);
+}
+export function rememberShortcuts(checkbox: HTMLInputElement, storage: PreferenceStorage | null): void {
+  document.body.dataset.shortcuts = String(checkbox.checked);
+  try { storage?.setItem(SHORTCUTS_KEY, String(checkbox.checked)); } catch { /* The choice still holds for this page. */ }
 }
 
 function boot(): void {
@@ -978,10 +1015,11 @@ function boot(): void {
       list?.replaceChildren(...completions.map(completion => { const option = document.createElement("option"); option.value = completion.value; option.label = completion.label; return option; }));
     }).catch(report);
   });
-  one<HTMLInputElement>("[data-shortcuts]")?.addEventListener("change", event => {
-    // Preferences are view settings; no durable product state is held by the browser.
-    document.body.dataset.shortcuts = String((event.target as HTMLInputElement).checked);
-  });
+  const shortcuts = one<HTMLInputElement>("[data-shortcuts]");
+  if (shortcuts) {
+    restoreShortcuts(shortcuts, safeStorage());
+    shortcuts.addEventListener("change", () => rememberShortcuts(shortcuts, safeStorage()));
+  }
   const narrow = matchMedia("(max-width: 899px)");
   const rails = () => all<HTMLDetailsElement>(".rail").forEach(rail => { rail.open = !narrow.matches; });
   rails(); narrow.addEventListener("change", rails);
