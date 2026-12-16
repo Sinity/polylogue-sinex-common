@@ -65,7 +65,3 @@ jobs:
         run: |
           nix develop --no-update-lock-file --command cargo xtask link-common "$GITHUB_WORKSPACE/common"
           nix develop --no-update-lock-file --command cargo xtask check
-      - name: Run the Sinex tests
-        if: matrix.product == 'sinex'
-        working-directory: product
-        run: nix develop --no-update-lock-file --command cargo xtask test

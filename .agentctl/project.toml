@@ -136,3 +136,10 @@ description = "Run a selected development workload"
 exec = ["cargo", "xtask", "run"]
 arguments = "required"
 result = "exit"
+
+[operations.land]
+description = "Verify or land a pull request from this checkout"
+exec = ["cargo", "xtask", "land"]
+arguments = "required"
+cache = "none"
+result = "exit"

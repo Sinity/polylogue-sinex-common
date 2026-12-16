@@ -1,5 +1,5 @@
 //! Development commands with the same meaning in each workspace.
-use crate::{Run, TestStatus};
+use crate::Run;
 use std::{
     fs,
     path::Path,
