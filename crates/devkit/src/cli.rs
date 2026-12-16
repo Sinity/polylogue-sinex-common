@@ -35,9 +35,9 @@ pub enum Command {
         #[arg(long, default_value = "origin/master")]
         base: String,
     },
-    /// Merge a pull request once its required checks are green on a base
-    /// still current for what it changes (`land <number>`), or run the
-    /// landing queue (`land --queue`); without arguments it prints its usage.
+    /// Recheck a local gate job at its original commit without merging.
+    Reproduce { run: u64 },
+    /// Check and land a pull request, verify it without merging, or run the queue.
     Land {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<String>,
@@ -152,7 +152,7 @@ impl Command {
                 | History::Durations { json, .. }
                 | History::DiagnosticGroups { json, .. } => *json,
             },
-            Command::Changed { .. } | Command::Land { .. } => false,
+            Command::Changed { .. } | Command::Land { .. } | Command::Reproduce { .. } => false,
         }
     }
 }
@@ -291,6 +291,9 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
     let root = checkout_root();
     let json = command.json();
     let result = match command {
+        Command::Reproduce { run } => std::env::set_current_dir(&root)
+            .map_err(|e| e.to_string())
+            .and_then(|()| crate::land::reproduce(project, run)),
         Command::Land { arguments } => std::env::set_current_dir(&root)
             .map_err(|e| e.to_string())
             .and_then(|()| crate::land::run(&arguments)),

@@ -36,9 +36,13 @@ host OOM. Plain `cargo xtask` in `nix develop` is for cloud sessions. Verify
 real product behavior at the exact revision for shared interface changes.
 
 Change common and both callers as one batch. Branch from `origin/master`,
-stage explicit paths, preserve other edits, commit why. Master requires
-hosted `check`. `cargo xtask land <n>` owns the normal tested landing; don't
-bypass protection. Leave unfinished work as a draft PR. Rebase for actual
+stage explicit paths, preserve other edits, commit why.
+Master requires `local-check` on the exact pull request head. Only a
+host-verified signed receipt for a clean committed snapshot in the
+locked Nix environment authorizes that status. The queue also checks
+the combined tree before merging. Nightly confirmation is advisory.
+Use `cargo xtask land <n>` and preserve protection. Leave unfinished
+work as a draft PR. Rebase for actual
 conflicts. PRs describe behavior, reasons, verification and any product
 changes needed. Fix a broken default branch.
 

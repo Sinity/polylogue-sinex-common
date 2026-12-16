@@ -1,18 +1,12 @@
 //! A cone suggests which groups to stage next. It is never proof that a
 //! particular head failed, or permission to merge an untested remainder.
-use super::{cmd, output};
+use super::output;
 use crate::{
     TestStatus, junit,
     run::RunTemp,
     select::{Selection, Tests, Workspace},
 };
-use std::{
-    collections::BTreeSet,
-    fs,
-    io::{self, BufRead, BufReader},
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 pub(super) struct Failure {
     pub summary: String,
@@ -20,117 +14,68 @@ pub(super) struct Failure {
 }
 
 pub(super) fn diagnose(
-    repo: &str,
-    run: u64,
-    attempt: u64,
+    job_id: u64,
+    junit_path: Option<&Path>,
     base: &str,
     heads: &[String],
 ) -> Result<Failure, String> {
-    let number = run.to_string();
-    let view = || {
-        let mut command = Command::new("gh");
-        command.args([
-            "run",
-            "view",
-            &number,
-            "-R",
-            repo,
-            "--attempt",
-            &attempt.to_string(),
-        ]);
-        command
-    };
-    let jobs = output(view().args([
-        "--json",
-        "jobs",
-        "--jq",
-        r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name] | join(", ")"#,
-    ]))?;
-    let mut summary = format!("Failed jobs: {}", jobs.trim());
     let mut suspects = Vec::new();
-    match reports(repo, &number, attempt) {
-        Ok(tests) if !tests.is_empty() => {
-            for (suite, name) in &tests {
-                summary.push_str(&format!("\n- {suite} {name}"));
-            }
-            if heads.len() > 1 {
-                match attribute(Path::new("."), base, heads, &tests) {
-                    Ok(indices) => suspects = indices,
-                    Err(error) => eprintln!("land: no attribution: {error}"),
+    if let Some(path) = junit_path {
+        let mut tests = Cases::new();
+        match read_reports(path, &mut tests) {
+            Ok(()) if !tests.is_empty() => {
+                for (suite, name) in &tests {
+                    eprintln!("land: failed test: {suite} {name}");
+                }
+                if heads.len() > 1 {
+                    match attribute(Path::new("."), base, heads, &tests) {
+                        Ok(indices) => suspects = indices,
+                        Err(error) => eprintln!("land: no attribution: {error}"),
+                    }
                 }
             }
-        }
-        Ok(_) => summary.push_str("\nNo failed tests recorded."),
-        Err(error) => {
-            eprintln!("land: JUnit unavailable: {error}");
-            summary.push_str("\nJUnit unavailable.");
+            Ok(()) => eprintln!("land: no failed tests recorded"),
+            Err(error) => eprintln!("land: JUnit unavailable: {error}"),
         }
     }
-    match failed_examples(view()) {
-        Ok(examples) if !examples.is_empty() => {
-            summary.push_str("\n\nCounterexamples:\n\n");
-            for line in examples.lines() {
-                summary.push_str(&format!("    {line}\n"));
-            }
-        }
+    match failed_examples(job_id, output) {
+        Ok(examples) if !examples.is_empty() => eprintln!("land: counterexamples:\n{examples}"),
         Ok(_) => {}
-        Err(error) => eprintln!("land: failed-job log unavailable: {error}"),
+        Err(error) => eprintln!("land: local log unavailable: {error}"),
     }
-    // Leave space in the GitHub comment for the head marker, evidence
-    // link and reproduction command, even for very large generated cases.
-    if summary.len() > 60_000 {
-        summary.truncate(summary.floor_char_boundary(60_000));
-        summary.push_str("\n… See the linked run for the rest.");
-    }
-    Ok(Failure { summary, suspects })
+    // The summary leaves the machine. Diagnostic text, test names and
+    // filesystem paths belong only to the local job.
+    Ok(Failure {
+        summary: format!("Local check job {job_id} failed."),
+        suspects,
+    })
 }
 
 type Cases = BTreeSet<(String, String)>;
 
-fn reports(repo: &str, run: &str, attempt: u64) -> Result<Cases, String> {
-    // Artifact names are shared across attempts. A partial rerun may leave
-    // a mix of old and new shards, even after a successful download.
-    if attempt != 1 {
-        return Err("cannot bind reports to a rerun".into());
-    }
-    let temp = RunTemp::new()?;
-    output(
-        Command::new("gh")
-            .args(["run", "download", run, "-R", repo, "-p", "junit-*", "-D"])
-            .arg(temp.path()),
-    )?;
-    if cmd(
-        "gh",
-        &[
-            "api",
-            &format!("repos/{repo}/actions/runs/{run}"),
-            "--jq",
-            ".run_attempt",
-        ],
-    )? != "1"
-    {
-        return Err("run changed while reading reports".into());
-    }
-    let mut tests = Cases::new();
-    read_reports(temp.path(), &mut tests)?;
-    Ok(tests)
-}
-
-fn read_reports(dir: &Path, tests: &mut Cases) -> Result<(), String> {
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let kind = entry.file_type().map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if kind.is_dir() {
-            read_reports(&path, tests)?;
-        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "xml") {
-            let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
-            for test in junit::outcomes(&xml)? {
-                if test.status == TestStatus::Failed {
-                    tests.insert((test.binary, test.name));
-                }
+fn read_reports(path: &Path, tests: &mut Cases) -> Result<(), String> {
+    let kind = fs::symlink_metadata(path)
+        .map_err(|e| e.to_string())?
+        .file_type();
+    if kind.is_dir() {
+        for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+                || path.extension().is_some_and(|ext| ext == "xml")
+            {
+                read_reports(&path, tests)?;
             }
         }
+    } else if kind.is_file() {
+        let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for test in junit::outcomes(&xml)? {
+            if test.status == TestStatus::Failed {
+                tests.insert((test.binary, test.name));
+            }
+        }
+    } else {
+        return Err("expected a JUnit file or directory".into());
     }
     Ok(())
 }
@@ -208,30 +153,87 @@ fn matches_case(
             .is_some_and(|names| names.iter().any(|n| name.contains(n)))
 }
 
-// Keep the original log linked from the comment. Bound the quoted preview
-// and report omitted lines, since generated property inputs can be huge.
-fn failed_examples(mut view: Command) -> io::Result<String> {
-    let mut child = view.arg("--log-failed").stdout(Stdio::piped()).spawn()?;
-    let examples = counterexamples(BufReader::new(child.stdout.take().expect("piped stdout")));
-    let status = child.wait()?;
-    if !status.success() {
-        return Err(io::Error::other(format!("gh run view: {status}")));
+// A task number can be reused, and another attempt can start. Bind
+// continuations to the first page and carry partial lines across pages.
+fn failed_examples(
+    job_id: u64,
+    mut read: impl FnMut(&mut Command) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut preview = Examples::default();
+    let mut partial = String::new();
+    let mut offset = 0_u64;
+    let mut selection = None;
+    loop {
+        let mut command = Command::new("agentctl");
+        command.args([
+            "job",
+            "logs",
+            &job_id.to_string(),
+            "--json",
+            "--offset",
+            &offset.to_string(),
+            "--limit",
+            "1048576",
+        ]);
+        if let Some((id, attempt)) = &selection {
+            command
+                .arg("--job-id")
+                .arg(id)
+                .arg("--attempt")
+                .arg(attempt);
+        }
+        let page: serde_json::Value =
+            serde_json::from_str(&read(&mut command)?).map_err(|e| e.to_string())?;
+        if page["available"] != true || page["offset"] != offset {
+            return Err("log page unavailable".into());
+        }
+        partial.push_str(page["text"].as_str().ok_or("missing log text")?);
+        if let Some(last) = partial.rfind('\n') {
+            for line in partial[..=last].lines() {
+                preview.line(line);
+            }
+            partial.drain(..=last);
+        }
+        if page["next_offset"].is_null() || preview.blocks.len() == 3 {
+            preview.line(&partial);
+            return Ok(preview.finish());
+        }
+        selection = Some((
+            page["job_id"]
+                .as_str()
+                .ok_or("missing job identity")?
+                .to_owned(),
+            page["attempt"]
+                .as_u64()
+                .ok_or("missing job attempt")?
+                .to_string(),
+        ));
+        offset = page["next_offset"]
+            .as_u64()
+            .filter(|&next| next > offset)
+            .ok_or("invalid log continuation")?;
     }
-    examples
 }
 
-fn counterexamples(log: impl BufRead) -> io::Result<String> {
-    let mut blocks = Vec::new();
-    let mut current = String::new();
-    let mut indent = 0;
-    let mut count = 0;
-    for line in log.lines().chain([Ok(String::new())]) {
-        let line = line?;
-        if blocks.len() == 3 {
-            // Drain stdout so gh can finish and report its exit status.
-            continue;
+// Bound the local preview. The whole input remains in the job log.
+#[derive(Default)]
+struct Examples {
+    blocks: Vec<String>,
+    current: String,
+    indent: usize,
+    count: usize,
+}
+
+impl Examples {
+    fn finish(mut self) -> String {
+        self.line("");
+        self.blocks.join("\n")
+    }
+    fn line(&mut self, line: &str) {
+        if self.blocks.len() == 3 {
+            return;
         }
-        let text = line.splitn(3, '\t').nth(2).unwrap_or(&line);
+        let text = line.splitn(3, '\t').nth(2).unwrap_or(line);
         let text = text
             .split_once("Z ")
             .filter(|(date, _)| {
@@ -249,29 +251,29 @@ fn counterexamples(log: impl BufRead) -> io::Result<String> {
         let trimmed = clean.trim_start();
         let start =
             trimmed.contains("minimal failing input") || trimmed.contains("Falsifying example");
-        if count > 0 && (start || trimmed.is_empty() || trimmed.starts_with("successes:")) {
-            if count > 40 {
-                current.push_str(&format!("... {} more lines\n", count - 40));
+        if self.count > 0 && (start || trimmed.is_empty() || trimmed.starts_with("successes:")) {
+            if self.count > 40 {
+                self.current
+                    .push_str(&format!("... {} more lines\n", self.count - 40));
             }
-            if !blocks.contains(&current) {
-                blocks.push(std::mem::take(&mut current));
+            if !self.blocks.contains(&self.current) {
+                self.blocks.push(std::mem::take(&mut self.current));
             }
-            current.clear();
-            count = 0;
+            self.current.clear();
+            self.count = 0;
         }
         let spaces = clean.len() - clean.trim_start_matches(' ').len();
         if start {
-            indent = spaces;
+            self.indent = spaces;
         }
-        if start || count > 0 {
-            count += 1;
-            if count <= 40 {
-                current.push_str(&clean[indent.min(spaces)..]);
-                current.push('\n');
+        if start || self.count > 0 {
+            self.count += 1;
+            if self.count <= 40 {
+                self.current.push_str(&clean[self.indent.min(spaces)..]);
+                self.current.push('\n');
             }
         }
     }
-    Ok(blocks.join("\n"))
 }
 
 #[cfg(test)]

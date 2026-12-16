@@ -186,39 +186,37 @@ built to run it (`None` for all), so a caller can pass them to Cargo as
 
 ## Landing
 
-`cargo xtask land <number>` lands one pull request once the required checks
-on its head are green. For a repository requiring both `quick` and
-`check`, the queue stages it alone first. In a repository with direct checks
-it compares the annotated tested base with the current base for affected
-packages, updating the branch if necessary.
+Run `cargo xtask land NUMBER` to check and land one ready pull request.
+`--verify NUMBER` checks a head (including a draft) and posts its status
+without merging. `--dry-run` builds the proposal without checks or writes
+to GitHub. `--queue` takes up to eight ready same-repository changes,
+oldest first. `--once` stops after one cycle. A Git directory lock keeps
+two controllers from landing in the same checkout.
 
-`cargo xtask land --queue` takes up to eight ready same-repository heads,
-oldest first. It uses Git squash trees without touching the working tree.
-It dispatches the first member, the first half (rounded up) and the whole
-batch in parallel, once per distinct group. A second controller in the
-same Git directory cannot take the queue lock. On restart the queue looks
-up the proposal by tree and checks the source heads, intermediate trees,
-base tree and exact workflow attempt before resuming or reusing evidence.
-`--once` runs a single cycle. `--dry-run` stops before pushing or merging.
+AgentCTL checks the exact commit in a fresh committed snapshot with its
+locked Nix environment. It signs successful results on the host and verifies
+the signature before returning or reusing one. Devkit requires a normal
+exit and matching project, commit and tree. It posts `local-check` with
+the receipt digest on that head only. A changed commit needs a new receipt
+even if its tree is identical. Private keys, reports and test output stay
+on the host. Nightly CI is independent of the required status.
 
-A failed combined check gets one parallel round. The queue matches failed
-JUnit cases against each head's affected tests, checks each suspect alone
-and tests the rest together. Missing or ambiguous evidence can expand
-the selection to every head. A group already staged is never run twice
-within the round. A red combination alone cannot incriminate a member.
-A solo failure gets a comment with its run, failed jobs, available tests,
-property counterexamples and `cargo xtask reproduce RUN`. A new head
-requeues it. There is no automatic failed-job retry.
+Git builds deterministic local squash commits on the current base. The
+queue stages the first change, the first half rounded up and the entire
+batch in parallel. An already verified head with the same tree covers
+its single-change proposal. A red combination gets one more parallel
+round. Devkit matches JUnit failures to each head's affected tests,
+checks suspects separately and checks the remainder together. An unknown
+failure expands the selection to all heads. Only an individual failure
+sends a change back. A new head requeues it. The queue never retries a
+failed job automatically. `cargo xtask reproduce JOB` explicitly checks
+the original commit again without publishing or merging.
 
-Only one green group lands, preferring the largest and then earliest.
-Each squash requires an unchanged head and base, and the queue compares
-each resulting tree with the tested one. It never combines independent
-passes into a new untested tree. In hosted checks the pinned common
-revision runs `cargo xtask land --mark success` to post the required
-`check` status on member heads. On push, `cargo xtask land --staged`
-prints the successful attempt for that exact tree and final member.
-A missing match leaves full verification enabled. Git and the GitHub CLI
-supply all durable state.
+The queue selects one green group, preferring the largest then earliest.
+It checks the base and heads again, merges the exact heads in order and
+compares every resulting tree to the proposal. It never combines separate
+green results into an untested tree. An interruption or incomplete result
+cannot authorize a merge.
 
 ## History
 

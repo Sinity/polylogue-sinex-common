@@ -40,8 +40,8 @@ whitespace and staged Rust formatting before a commit, with the loaded shell's
 tools when available or by entering the declared shell once for the staged
 set. Formatting supplies an unused local target to skip compiler cache
 selection and seeding; an explicit target setting is preserved. There is no push hook:
-Clippy and tests remain in the native full check, which GitHub Actions runs for
-every pull request. Timezone tests use the shell's declared tzdata,
+Clippy and tests run in the local gate and in the advisory nightly workflow.
+Timezone tests use the shell's declared tzdata,
 and notification tests start their own configured private D-Bus service.
 
 `nix fmt` uses nixfmt. The shell also provides cargo-llvm-cov, cargo-fuzz,
@@ -51,15 +51,11 @@ Rust toolchain.
 A host may queue these commands through its own job runner. AgentCTL routes
 focused tests and compilation through its `compile` queue. The host decides
 how many operations can run at once and supplies each job's scratch directory.
-The downstream Polylogue and Sinex jobs skip pull requests that only change
-this page or the AgentCTL descriptor. The required check still runs.
 
-The advisory `products` workflow resolves each product's `master` to a commit
-before starting the jobs. Each product runs lint and a single complete test
-suite in parallel. Each job verifies the product commit and common pull
-request head before linking. Its summary records both SHAs, the command and
-its outcome. Rerunning failed jobs reuses the resolved commits. Rerunning the entire workflow
-resolves both product heads again and runs the whole matrix against them.
+The landing queue requires a host-signed receipt at the submitted commit
+and checks the proposed merge tree. See [landing](../crates/devkit/README.md)
+for verification and reproduction. The optional `products` workflow resolves
+both product tips before linking to the selected common revision.
 
 For a change spanning common and a product, use the explicit
 [local linking command](../README.md#depending-on-this-repository).

@@ -1,14 +1,14 @@
-//! Protected squash landing. Git holds proposals and GitHub holds the checks.
+//! Protected squash landing from host-verified, committed snapshots.
 //! Only a green combined tree may be merged, in its original order.
 use serde_json::Value;
 use std::{fs::File, process::Command, thread, time::Duration};
 
 mod failure;
+mod gate;
 mod pulls;
 mod staging;
 #[cfg(test)]
 mod tests;
-mod workflow;
 
 use pulls::Pull;
 use staging::{Proposal, Receipt};
@@ -49,30 +49,24 @@ fn tip(branch: &str) -> Result<String, String> {
     .ok_or_else(|| format!("missing branch {branch}"))
 }
 
-/// Run in the repository root, or in a hosted check with GITHUB_* set.
+/// Run in the repository root. Verification can qualify a draft but never merge it.
 pub fn run(args: &[String]) -> Result<(), String> {
-    if matches!(
-        args.first().map(String::as_str),
-        Some("--mark" | "--staged")
-    ) {
-        return workflow::run(args);
-    }
     let usage =
-        "usage: cargo xtask land [--dry-run] [--now] <number> | --queue [--once] [--dry-run]";
-    let (mut number, mut queue, mut once, mut dry, mut now) = (None, false, false, false, false);
+        "usage: cargo xtask land [--dry-run | --verify] NUMBER | --queue [--once] [--dry-run]";
+    let (mut number, mut queue, mut once, mut dry, mut verify) = (None, false, false, false, false);
     for arg in args {
         match arg.as_str() {
             "--queue" => queue = true,
             "--once" => once = true,
             "--dry-run" => dry = true,
-            "--now" => now = true,
+            "--verify" => verify = true,
             _ if number.is_none() => {
                 number = Some(arg.parse::<u64>().ok().filter(|n| *n > 0).ok_or(usage)?)
             }
             _ => return Err(usage.into()),
         }
     }
-    if queue == number.is_some() || (queue && now) || (!queue && once) {
+    if queue == number.is_some() || (verify && (queue || dry)) || (!queue && once) {
         return Err(usage.into());
     }
     let info = cmd(
@@ -87,10 +81,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ],
     )?;
     let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
-    if let Some(n) = number {
-        return pulls::single(repo, branch, n, now, dry);
-    }
-    let _lock = if dry {
+    let _lock = if dry || verify {
         None
     } else {
         let dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -99,19 +90,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("landing queue lock for {dir}: {e}"))?;
         Some(file)
     };
+    let numbers = number.into_iter().collect::<Vec<_>>();
     loop {
-        let result = pulls::ready(repo, branch, &[]).and_then(|mut members| {
-            members.truncate(8);
+        let result = pulls::ready(repo, branch, &numbers, verify).and_then(|members| {
+            if members.is_empty() && number.is_some() {
+                return Err("pull request not ready or already sent back".into());
+            }
+
             if members.is_empty() {
                 return Ok(());
             }
-            batch(repo, branch, members, dry)
+            batch(repo, branch, members, dry, verify)
         });
         match &result {
             Ok(()) => println!("land: cycle complete"),
             Err(e) => eprintln!("land: cycle failed: {e}"),
         }
-        if once || dry {
+        if once || dry || number.is_some() {
             return result;
         }
         thread::sleep(Duration::from_secs(60))
@@ -167,7 +162,13 @@ fn disposition<'a>(
     (rejected, best)
 }
 
-fn batch(repo: &str, branch: &str, members: Vec<Pull>, dry: bool) -> Result<(), String> {
+fn batch(
+    repo: &str,
+    branch: &str,
+    members: Vec<Pull>,
+    dry: bool,
+    verify: bool,
+) -> Result<(), String> {
     let base = tip(branch)?;
     let mut fetch = vec!["fetch", "-q", "--no-tags", "origin", &base];
     fetch.extend(members.iter().map(|p| p.head.as_str()));
@@ -193,20 +194,93 @@ fn batch(repo: &str, branch: &str, members: Vec<Pull>, dry: bool) -> Result<(), 
     if dry {
         return Ok(());
     }
-    let mut checked = vec![];
-    let result = decide(repo, branch, &base, &accepted, &mut checked);
-    for receipt in checked {
-        if let Err(e) = receipt.cleanup() {
-            eprintln!("land: staging cleanup: {e}")
+    if !verify {
+        protection(repo, branch)?;
+    }
+    // The required status belongs to the actual PR commit. Never transfer
+    // a green combined result to a head that has not passed on its own.
+    let results = thread::scope(|scope| {
+        let checks: Vec<_> = accepted
+            .iter()
+            .map(|p| scope.spawn(move || gate::check(repo, &p.head)))
+            .collect();
+        checks
+            .into_iter()
+            .map(|c| c.join().expect("head check"))
+            .collect::<Vec<_>>()
+    });
+    let mut members = vec![];
+    let mut proofs = vec![];
+    let mut errors = vec![];
+    for (p, result) in accepted.into_iter().zip(results) {
+        match result {
+            Ok(check) if check.digest.is_some() => {
+                members.push(p);
+                proofs.push(check)
+            }
+            Ok(check) => {
+                let failure = failure::diagnose(
+                    check.job,
+                    check.junit.as_deref(),
+                    &base,
+                    std::slice::from_ref(&p.head),
+                )?;
+                if !verify {
+                    send_back(repo, &p, &base, check.job, &failure.summary)?
+                }
+                errors.push(format!("#{}: {}", p.number, failure.summary));
+            }
+            Err(e) => errors.push(format!("#{}: {e}", p.number)),
         }
     }
-    result
+    if !members.is_empty() {
+        decide(repo, branch, &base, &members, &proofs, verify)?
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+fn protection(repo: &str, branch: &str) -> Result<(), String> {
+    let rules = api(&format!(
+        "repos/{repo}/branches/{branch}/protection/required_status_checks"
+    ))?;
+    if !rules["contexts"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|s| s == gate::CONTEXT))
+    {
+        return Err(format!("{} is not required on {branch}", gate::CONTEXT));
+    }
+    Ok(())
+}
+
+fn send_back(repo: &str, p: &Pull, base: &str, job: u64, summary: &str) -> Result<(), String> {
+    let text = format!(
+        "<!-- land-queue sent back {} -->\n{summary} Base `{base}`.\n\nReproduce with `cargo xtask reproduce {job}`. Push a new head to requeue.",
+        p.head
+    );
+    cmd(
+        "gh",
+        &[
+            "pr",
+            "comment",
+            &p.number.to_string(),
+            "-R",
+            repo,
+            "--body",
+            &text,
+        ],
+    )?;
+    Ok(())
 }
 
 fn round(
     repo: &str,
     base: &str,
     members: &[Pull],
+    proofs: &[gate::Check],
     groups: Vec<Vec<usize>>,
     checked: &mut Vec<Receipt>,
 ) -> Result<(), String> {
@@ -222,7 +296,7 @@ fn round(
     let results = thread::scope(|s| {
         let jobs: Vec<_> = pending
             .into_iter()
-            .map(|p| s.spawn(move || p.check(repo)))
+            .map(|p| s.spawn(move || p.check(repo, proofs)))
             .collect();
         jobs.into_iter()
             .map(|job| job.join().expect("staging worker"))
@@ -247,28 +321,31 @@ fn decide(
     branch: &str,
     base: &str,
     members: &[Pull],
-    checked: &mut Vec<Receipt>,
+    proofs: &[gate::Check],
+    verify: bool,
 ) -> Result<(), String> {
     let n = members.len();
-    round(repo, base, members, prefixes(n), checked)?;
+    let mut checked = vec![];
+    round(repo, base, members, proofs, prefixes(n), &mut checked)?;
     let full = checked.last().ok_or("no staging result")?;
     if full.proposal.group.len() != n {
         return Err("combined proposal unavailable".into());
     }
-    let red = !full.green;
+    let red = full.check.digest.is_none();
     if red && n > 1 {
-        let diagnosis = full.diagnose(repo)?;
-        println!("run {}: {}", full.id, diagnosis.summary);
+        let diagnosis = full.diagnose(base)?;
+        println!("{}", diagnosis.summary);
         round(
             repo,
             base,
             members,
+            proofs,
             isolation(n, &diagnosis.suspects),
-            checked,
+            &mut checked,
         )?;
     }
     let numbers: Vec<_> = members.iter().map(|p| p.number).collect();
-    let current = pulls::ready(repo, branch, &numbers)?;
+    let current = pulls::ready(repo, branch, &numbers, verify)?;
     if tip(branch)? != base
         || !members.iter().all(|p| {
             current
@@ -282,46 +359,43 @@ fn decide(
         n,
         checked
             .iter()
-            .map(|r| (r.proposal.group.as_slice(), r.green)),
+            .map(|r| (r.proposal.group.as_slice(), r.check.digest.is_some())),
     );
-    for r in checked
-        .iter()
-        .filter(|r| r.proposal.group.len() == 1 && rejected.contains(&r.proposal.group[0]))
-    {
-        let i = r.proposal.group[0];
-        let p = &members[i];
-        let diagnosis = r.diagnose(repo)?;
-        let text = format!(
-            "<!-- land-queue sent back {} -->\nThe full check failed on this head alone against `{base}`.\n\nhttps://github.com/{repo}/actions/runs/{}/attempts/{}\n\n{}\n\nReproduce with `cargo xtask reproduce {}`. Push a new head to requeue.",
-            p.head, r.id, r.attempt, diagnosis.summary, r.id
-        );
-        cmd(
-            "gh",
-            &[
-                "pr",
-                "comment",
-                &p.number.to_string(),
-                "-R",
-                repo,
-                "--body",
-                &text,
-            ],
-        )?;
+    for i in &rejected {
+        let r = checked
+            .iter()
+            .find(|r| r.proposal.group == [*i])
+            .expect("red single");
+        let failure = r.diagnose(base)?;
+        if !verify {
+            send_back(repo, &members[*i], base, r.check.job, &failure.summary)?
+        }
+        eprintln!("{}", failure.summary);
     }
     if let Some(group) = best {
-        checked
-            .iter()
-            .find(|r| r.proposal.group == group)
-            .expect("selected receipt")
-            .proposal
-            .merge(repo, branch, base, members)?;
+        for &i in group {
+            gate::publish(repo, &members[i].head, &proofs[i])?
+        }
+        if !verify {
+            protection(repo, branch)?;
+            checked
+                .iter()
+                .find(|r| r.proposal.group == group)
+                .expect("selected receipt")
+                .proposal
+                .merge(repo, branch, base, members)?;
+        }
     }
     if red {
         Err(format!(
-            "combined check failed; {} sent back",
+            "combined check failed; {} isolated failures",
             rejected.len()
         ))
     } else {
         Ok(())
     }
+}
+
+pub(crate) fn reproduce(project: &str, job: u64) -> Result<(), String> {
+    gate::reproduce(project, job)
 }

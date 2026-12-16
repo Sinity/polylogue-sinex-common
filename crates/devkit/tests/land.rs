@@ -1,284 +1,230 @@
-//! The landing queue's workflow modes, `--staged` and `--mark`, run against
-//! a stand-in for `gh` that answers each API path from a JSON file and
-//! records what would be posted.
+//! Exercise the landing command against a real, disposable Git remote.
+//! Only the two external services are replaced. The publisher performs its
+//! own squash in a separate checkout, independent of the proposal builder.
 #![cfg(feature = "cli")]
 
-use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
-const REPO: &str = "owner/archives";
-const QUEUE: &str = "landing-queue@users.noreply.github.com";
-
-fn sha(c: char) -> String {
-    std::iter::repeat_n(c, 40).collect()
-}
-
-/// A stand-in `gh api`: GET answers from `<dir>/<path>.json`,
-/// POST appends the path and fields to `<dir>/posts`.
-const FAKE_GH: &str = r#"#!/usr/bin/env bash
-set -eu
-[ "$1" = api ] || exit 2
-shift
-method=GET path= fields=()
-while [ $# -gt 0 ]; do
-    case $1 in
-        --method) method=$2; shift 2 ;;
-        -f|-F|-H) fields+=("$2"); shift 2 ;;
-        *) path=$1; shift ;;
-    esac
-done
-if [ "$method" = POST ]; then
-    printf '%s %s\n' "$path" "${fields[*]}" >> "$FAKE_GH/posts"
-    exit 0
-fi
-file="$FAKE_GH/${path%%\?*}.json"
-[ -f "$file" ] || { echo "no answer for $path" >&2; exit 1; }
-cat "$file"
+const AGENTCTL: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1 $2 $3" == 'gate check --project' && "$4" == "$PWD" && "$5" == --commit && "$7" == --json ]]
+commit=$6
+tree=$(git rev-parse "$commit^{tree}")
+lock=$(git show "$commit:flake.lock" | sha256sum | cut -d' ' -f1)
+digest=$(printf '%s' "$commit" | sha256sum | cut -d' ' -f1)
+echo "$commit $tree $digest" >> "$LAB/checks"
+if [[ $CASE == mismatch && $commit != "$HEAD_SHA" ]]; then commit=$HEAD_SHA; fi
+printf '{"project":"sample_project","commit":"%s","tree":"%s","job_id":42,"verified":true,"outcome":"success","digest":"sha256:%s","signature":"synthetic","lock_sha256":"%s"}\n' "$commit" "$tree" "$digest" "$lock"
 "#;
 
-// Give each workflow its own PATH and GitHub environment, even under
-// parallel libtest. The markers delimit the command's stdout from libtest.
-#[test]
-fn workflow_process() {
-    let Ok(args) = std::env::var("LAND_TEST_ARGS") else {
-        return;
+const GH: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+pull() {
+    local head=$HEAD_SHA draft=false
+    if [[ $CASE == changed && -s $LAB/checks ]]; then head=$NEW_HEAD; fi
+    if [[ $CASE == draft ]]; then draft=true; fi
+    printf '{"number":17,"state":"open","draft":%s,"mergeable":true,"title":"Edit","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$draft" "$head"
+}
+case "$1 $2" in
+    'repo view') printf 'owner/sample-project\tmaster\n' ;;
+    'api --paginate')
+        case "$4" in
+            */issues/17/comments\?*) echo '[[]]' ;;
+            */pulls\?*) printf '[[%s]]\n' "$(pull)" ;;
+            *) exit 2 ;;
+        esac ;;
+    'api repos/owner/sample-project/pulls/17') pull ;;
+    'api repos/owner/sample-project/branches/master/protection/required_status_checks')
+        echo '{"contexts":["local-check"]}' ;;
+    'api --method')
+        echo "$*" >> "$LAB/writes"
+        if [[ $3 == POST ]]; then
+            [[ $4 == "repos/owner/sample-project/statuses/$HEAD_SHA" && $6 == state=success && $8 == context=local-check ]]
+            description=${10}
+            printf '{"context":"local-check","state":"success","description":"%s"}\n' "${description#description=}"
+        else
+            [[ $3 == PUT && $4 == repos/owner/sample-project/pulls/17/merge && $6 == merge_method=squash && $8 == "sha=$HEAD_SHA" ]]
+            cd "$LAB/publisher"
+            git merge --squash "$HEAD_SHA" >&2
+            git commit -qm 'Merged change'
+            git push -q origin master
+            printf '{"merged":true,"sha":"%s"}\n' "$(git rev-parse HEAD)"
+        fi ;;
+    'api repos/owner/sample-project/git/commits/'*)
+        printf '{"tree":{"sha":"%s"}}\n' "$(git -C "$LAB/publisher" rev-parse "${2##*/}^{tree}")" ;;
+    *) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+"#;
+
+fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_clear()
+        .env("PATH", env::var_os("PATH").unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.org")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.org");
+    if let Some(path) = env::var_os("LD_LIBRARY_PATH") {
+        cmd.env("LD_LIBRARY_PATH", path);
+    }
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let result = isolated("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+fn exercise(case: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let lab = dir.path().canonicalize().unwrap();
+    for (name, source) in [("gh", GH), ("agentctl", AGENTCTL)] {
+        let file = lab.join(name);
+        fs::write(&file, source).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = env::join_paths(
+        std::iter::once(lab.clone()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let publisher_path = lab.join("publisher");
+    let publisher = publisher_path.as_path();
+    let origin_path = lab.join("origin.git");
+    let origin = origin_path.as_path();
+    let controller = lab.join("controller");
+    git(
+        &lab,
+        &["init", "--bare", "-q", "-b", "master", "origin.git"],
+    );
+    git(&lab, &["clone", "-q", "origin.git", "publisher"]);
+
+    fs::write(publisher.join("flake.lock"), "{}\n").unwrap();
+    git(publisher, &["add", "flake.lock"]);
+    git(publisher, &["commit", "-qm", "Initial"]);
+    git(publisher, &["checkout", "-qb", "change"]);
+    fs::write(publisher.join("change"), "proposed").unwrap();
+    git(publisher, &["add", "change"]);
+    git(publisher, &["commit", "-qm", "Proposed"]);
+    let head = git(publisher, &["rev-parse", "HEAD"]);
+    git(
+        publisher,
+        &["commit", "--allow-empty", "-qm", "Same tree, new head"],
+    );
+    let replacement = git(publisher, &["rev-parse", "HEAD"]);
+    git(publisher, &["checkout", "-q", "master"]);
+    fs::write(publisher.join("base"), "independent").unwrap();
+    git(publisher, &["add", "base"]);
+    git(publisher, &["commit", "-qm", "Advance master"]);
+    git(publisher, &["push", "-q", "origin", "master", "change"]);
+    let base = git(publisher, &["rev-parse", "master"]);
+    git(&lab, &["clone", "-q", "origin.git", "controller"]);
+    fs::write(controller.join("change"), "uncommitted").unwrap();
+    let args = if case == "draft" {
+        ["--verify", "17"]
+    } else {
+        ["--queue", "--once"]
     };
-    let args: Vec<String> = serde_json::from_str(&args).unwrap();
-    println!("BEGIN WORKFLOW");
-    devkit::land::run(&args).unwrap();
-    println!("END WORKFLOW");
-}
-
-struct Github {
-    dir: tempfile::TempDir,
-}
-
-impl Github {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let gh = dir.path().join("bin/gh");
-        fs::create_dir_all(gh.parent().unwrap()).unwrap();
-        fs::write(&gh, FAKE_GH).unwrap();
-        Command::new("chmod").arg("+x").arg(&gh).status().unwrap();
-        Github { dir }
-    }
-
-    fn answer(&self, path: &str, value: Value) {
-        let file = self.dir.path().join(format!("api/{path}.json"));
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, value.to_string()).unwrap();
-    }
-
-    /// Runs the command with `arguments` as the workflow run `sha` would;
-    /// its standard output and the posts it made.
-    fn run(&self, sha: &str, arguments: &[&str]) -> (String, Vec<String>) {
-        self.run_attempt(sha, "2", arguments)
-    }
-
-    /// As [`Self::run`], as attempt `attempt` of the workflow run.
-    fn run_attempt(&self, sha: &str, attempt: &str, arguments: &[&str]) -> (String, Vec<String>) {
-        let output = self.invoke(sha, attempt, arguments);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let posts = fs::read_to_string(self.dir.path().join("api/posts")).unwrap_or_default();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let (_, body) = stdout.split_once("BEGIN WORKFLOW\n").unwrap();
-        let (result, _) = body.split_once("END WORKFLOW").unwrap();
-        (
-            result.to_owned(),
-            posts.lines().map(str::to_owned).collect(),
-        )
-    }
-
-    fn invoke(&self, sha: &str, attempt: &str, arguments: &[&str]) -> std::process::Output {
-        let bin: PathBuf = self.dir.path().join("bin");
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "workflow_process", "--nocapture"])
-            .env("LAND_TEST_ARGS", json!(arguments).to_string())
-            .env("PATH", path)
-            .env("FAKE_GH", self.dir.path().join("api"))
-            .env("GITHUB_SHA", sha)
-            .env("GITHUB_REPOSITORY", REPO)
-            .env("GITHUB_REF_NAME", "master")
-            .env("GITHUB_SERVER_URL", "https://github.com")
-            .env("GITHUB_RUN_ID", "36")
-            .env("GITHUB_RUN_ATTEMPT", attempt)
-            .output()
-            .unwrap()
-    }
-}
-
-fn staging_run(staged: &str) -> Value {
-    json!({
-        "id": 36, "run_attempt": 2,
-        "path": ".github/workflows/check.yml", "event": "workflow_dispatch",
-        "status": "completed", "conclusion": "success",
-        "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
-        "head_branch": "land-queue-example", "head_sha": staged,
-        "display_title": format!("Staging {staged}"),
-    })
-}
-
-fn with(mut run: Value, key: &str, value: &str) -> Value {
-    run[key] = json!(value);
-    run
-}
-
-/// Master's push `a…` merged #28; the staging commit `b…` holds tree `c…`
-/// with #28 as its last member, and run 36 attempt 2 passed on it.
-fn checked_master() -> Github {
-    let (master, staged, tree) = (sha('a'), sha('b'), sha('c'));
-    let github = Github::new();
-    github.answer(
-        &format!("repos/{REPO}/git/commits/{master}"),
-        json!({"tree": {"sha": tree}}),
-    );
-    github.answer(
-        &format!("repos/{REPO}/commits/{master}/pulls"),
-        json!([{"number": 28, "merged_at": "2026-01-02T03:04:05Z",
-                "merge_commit_sha": master, "base": {"ref": "master"}}]),
-    );
-    github.answer(
-        &format!("repos/{REPO}/actions/workflows/check.yml/runs"),
-        json!({"workflow_runs": [staging_run(&staged)]}),
-    );
-    github.answer(
-        &format!("repos/{REPO}/git/commits/{staged}"),
-        json!({"tree": {"sha": tree}, "message": format!("#28\n\nSource head: {}\n\nDispatch: 1-2", sha('d'))}),
-    );
-    github.answer(
-        &format!("repos/{REPO}/actions/runs/36/attempts/2"),
-        staging_run(&staged),
-    );
-    github
-}
-
-#[test]
-fn a_master_push_finds_the_staging_run_of_its_exact_tree() {
-    let github = checked_master();
-    assert_eq!(github.run(&sha('a'), &["--staged"]).0, "36/attempts/2\n");
-}
-
-#[test]
-fn a_master_push_reuses_no_run_of_another_tree_member_or_outcome() {
-    let (master, staged) = (sha('a'), sha('b'));
-    let refused: [(&str, Value); 5] = [
-        (
-            "git/commits/bbbb",
-            json!({"tree": {"sha": sha('e')}, "message": "#28\n\nSource head: x"}),
-        ),
-        (
-            "git/commits/bbbb",
-            json!({"tree": {"sha": sha('c')}, "message": "#29\n\nSource head: x"}),
-        ),
-        (
-            "actions/workflows/check.yml/runs",
-            json!({"workflow_runs": [with(staging_run(&staged), "conclusion", "failure")]}),
-        ),
-        (
-            "actions/runs/36/attempts/2",
-            with(staging_run(&staged), "head_branch", "feature"),
-        ),
-        ("commits/aaaa/pulls", json!([])),
-    ];
-    for (path, value) in refused {
-        let github = checked_master();
-        let path = path.replace("bbbb", &staged).replace("aaaa", &master);
-        github.answer(&format!("repos/{REPO}/{path}"), value);
-        assert_eq!(github.run(&master, &["--staged"]).0, "", "{path}");
-    }
-}
-
-/// The staging commit `2…` holds #29 (head `e…`) on `1…`, which holds #28
-/// (head `d…`) on master's `0…`.
-fn staged_batch() -> Github {
-    let github = Github::new();
-    let commit = |parent: char, author: &str, message: String| {
-        json!({"tree": {"sha": sha('f')}, "author": {"email": author},
-               "parents": [{"sha": sha(parent)}], "message": message})
-    };
-    for (commit_sha, parent, author, message) in [
-        (
-            '2',
-            '1',
-            QUEUE,
-            format!("#29\n\nSource head: {}\n\nDispatch: 1-2", sha('e')),
-        ),
-        ('1', '0', QUEUE, format!("#28\n\nSource head: {}", sha('d'))),
-        ('0', '9', "someone@example.org", "Earlier change".to_owned()),
-    ] {
-        github.answer(
-            &format!("repos/{REPO}/git/commits/{}", sha(commit_sha)),
-            commit(parent, author, message),
-        );
-    }
-    github
-}
-
-#[test]
-fn a_green_staging_run_marks_every_member_head_with_the_tree_it_checked() {
-    let github = staged_batch();
-    let (_, posts) = github.run(&sha('2'), &["--mark", "success"]);
-    let status = "state=success context=check description=full check passed on merged tree ffffffffffff (staging 2222222222) target_url=https://github.com/owner/archives/actions/runs/36/attempts/2";
+    let result = isolated(env::current_exe().unwrap())
+        .args(["--exact", "invoke_land", "--nocapture"])
+        .current_dir(&controller)
+        .env("HOME", &lab)
+        .env("LAB", &lab)
+        .env("CASE", case)
+        .env("PATH", path)
+        .env("HEAD_SHA", &head)
+        .env("NEW_HEAD", replacement)
+        .env("DEVKIT_TEST_LAND_ARGS", args.join(" "))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let writes = fs::read_to_string(lab.join("writes")).unwrap_or_default();
+    let tip = git(origin, &["rev-parse", "master"]);
     assert_eq!(
-        posts,
-        [
-            format!("repos/{REPO}/statuses/{} {status}", sha('e')),
-            format!("repos/{REPO}/statuses/{} {status}", sha('d')),
-        ]
+        fs::read_to_string(controller.join("change")).unwrap(),
+        "uncommitted"
     );
+    let checks = fs::read_to_string(lab.join("checks")).unwrap_or_else(|_| panic!("{stderr}"));
+    let mut checks = checks
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>());
+    let source = checks.next().unwrap();
+    let staged = checks.next().unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(source[0], head);
+    assert_ne!(source[1], staged[1]);
+    assert!(checks.next().is_none());
+    if case == "mismatch" || case == "changed" {
+        assert!(!result.status.success());
+        let reason = if case == "mismatch" {
+            "gate did not check"
+        } else {
+            "heads changed"
+        };
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(writes.is_empty(), "{writes}");
+        assert_eq!(tip, base);
+        return;
+    }
+    assert!(result.status.success(), "{stderr}");
+    let mut events = writes.lines();
+    let status = events.next().unwrap();
+    assert!(status.contains(&format!("statuses/{head}")));
+    assert!(status.contains(&format!("sha256:{}", source[2])));
+    if case == "draft" {
+        assert_eq!(tip, base);
+    } else {
+        assert!(
+            events
+                .next()
+                .unwrap()
+                .contains("PUT repos/owner/sample-project/pulls/17/merge")
+        );
+
+        assert_eq!(git(origin, &["rev-parse", "master^"]), base);
+        assert_eq!(git(origin, &["rev-parse", "master^{tree}"]), staged[1]);
+        assert_eq!(git(origin, &["show", "master:change"]), "proposed");
+        assert_eq!(git(origin, &["show", "master:base"]), "independent");
+    }
+    assert!(events.next().is_none(), "{writes}");
 }
 
 #[test]
-fn a_failed_prefix_never_marks_members_red_even_on_a_later_attempt() {
-    let github = staged_batch();
-    for head in [sha('1'), sha('2')] {
-        for attempt in ["1", "2"] {
-            assert!(
-                github
-                    .run_attempt(&head, attempt, &["--mark", "failure"])
-                    .1
-                    .is_empty()
-            );
-        }
+fn invoke_land() {
+    if let Ok(args) = env::var("DEVKIT_TEST_LAND_ARGS") {
+        let args = args
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        devkit::land::run(&args).unwrap();
     }
 }
 
 #[test]
-fn malformed_earlier_member_prevents_even_a_partial_success() {
-    let github = staged_batch();
-    github.answer(
-        &format!("repos/{REPO}/git/commits/{}", sha('1')),
-        json!({"author":{"email": QUEUE}, "parents":[{"sha":sha('0')}],
-            "message":format!("#28\n\nSource head: {}\nSource head: {}",sha('d'),sha('b'))}),
-    );
-    let result = github.invoke(&sha('2'), "1", &["--mark", "success"]);
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("ambiguous staging member"));
-    assert!(!github.dir.path().join("api/posts").exists());
+fn verify_qualifies_a_draft_without_merging() {
+    exercise("draft");
 }
 
 #[test]
-fn a_listing_cannot_vouch_for_another_attempt_or_branch() {
-    for (field, value) in [
-        ("id", json!(35)),
-        ("run_attempt", json!(1)),
-        ("head_branch", json!("land-queue-different")),
-        ("head_repository", json!({"full_name":"another/archives"})),
-        ("status", json!("in_progress")),
-        ("conclusion", json!("failure")),
-        ("event", json!("push")),
-        ("path", json!(".github/workflows/another.yml")),
-        ("display_title", json!("Full check")),
-    ] {
-        let github = checked_master();
-        let mut attempt = staging_run(&sha('b'));
-        attempt[field] = value;
-        github.answer(&format!("repos/{REPO}/actions/runs/36/attempts/2"), attempt);
-        assert_eq!(github.run(&sha('a'), &["--staged"]).0, "", "{field}");
-    }
+fn queue_merges_the_tested_tree_with_an_independent_base_change() {
+    exercise("queue");
+}
+
+#[test]
+fn a_receipt_naming_another_commit_blocks_publication_and_merge() {
+    exercise("mismatch");
+}
+
+#[test]
+fn a_new_head_with_identical_content_needs_new_evidence() {
+    exercise("changed");
 }

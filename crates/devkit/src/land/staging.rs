@@ -1,11 +1,10 @@
-//! Deterministic squash proposals. A dispatched branch is leased to one SHA.
-//! A restarted controller discovers pending work from the workflow itself.
-use super::{AUTHOR, Pull, api, cmd, failure, git, output, tip, workflow};
+//! Deterministic local proposals. Only the protected PR merge updates the remote.
+use super::{AUTHOR, Pull, api, cmd, failure, gate, git, output, tip};
 use serde_json::Value;
 use std::{
     process::Command,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn commit(parent: &str, tree: &str, message: &str) -> Result<String, String> {
@@ -60,31 +59,16 @@ pub(super) struct Proposal {
 }
 pub(super) struct Receipt {
     pub proposal: Proposal,
-    pub green: bool,
-    pub id: u64,
-    pub attempt: u64,
-    lease: Option<(String, String)>,
+    pub check: gate::Check,
 }
 impl Receipt {
-    pub fn cleanup(self) -> Result<(), String> {
-        if let Some((branch, sha)) = self.lease {
-            git(&[
-                "push",
-                "-q",
-                &format!("--force-with-lease=refs/heads/{branch}:{sha}"),
-                "origin",
-                "--delete",
-                &branch,
-            ])?;
-        }
-        Ok(())
-    }
-    pub fn diagnose(&self, repo: &str) -> Result<failure::Failure, String> {
-        let base = git(&[
-            "rev-parse",
-            &format!("{}~{}", self.proposal.sha, self.proposal.group.len()),
-        ])?;
-        failure::diagnose(repo, self.id, self.attempt, &base, &self.proposal.heads)
+    pub fn diagnose(&self, base: &str) -> Result<failure::Failure, String> {
+        failure::diagnose(
+            self.check.job,
+            self.check.junit.as_deref(),
+            base,
+            &self.proposal.heads,
+        )
     }
 }
 
@@ -168,156 +152,20 @@ impl Proposal {
         Ok(())
     }
 
-    // A receipt has to cover the same source heads (for protected statuses)
-    // and intermediate trees (for transition checks), even after a base move.
-    fn covers(&self, repo: &str, head: &str) -> Result<bool, String> {
-        let mut sha = head.to_owned();
-        for (tree, source) in self.trees.iter().zip(&self.heads).rev() {
-            let c = api(&format!("repos/{repo}/git/commits/{sha}"))?;
-            if c["tree"]["sha"] != *tree
-                || c["author"]["email"] != AUTHOR
-                || !c["message"]
-                    .as_str()
-                    .is_some_and(|m| m.lines().any(|l| l == format!("Source head: {source}")))
-            {
-                return Ok(false);
-            }
-            sha = c["parents"][0]["sha"]
-                .as_str()
-                .ok_or("missing parent")?
-                .to_owned();
-        }
-        let base = git(&[
-            "rev-parse",
-            &format!("{}~{}^{{tree}}", self.sha, self.group.len()),
-        ])?;
-        Ok(api(&format!("repos/{repo}/git/commits/{sha}"))?["tree"]["sha"] == base)
-    }
-
-    pub fn check(self, repo: &str) -> Result<Receipt, String> {
+    pub fn check(self, repo: &str, proofs: &[gate::Check]) -> Result<Receipt, String> {
+        // An exact head receipt can also prove the proposal when its tree
+        // is unchanged. It cannot authorize another head's status.
         let tree = self.trees.last().ok_or("empty proposal")?;
-        let prefix = format!("land-queue-v2-{tree}-");
-        let runs = api(&format!(
-            "repos/{repo}/actions/workflows/check.yml/runs?event=workflow_dispatch&per_page=100"
-        ))?;
-        for run in runs["workflow_runs"]
-            .as_array()
-            .ok_or("missing staging history")?
+        let check = if self.heads.len() == 1
+            && git(&["rev-parse", &format!("{}^{{tree}}", self.heads[0])])? == *tree
         {
-            let (Some(branch), Some(head)) =
-                (run["head_branch"].as_str(), run["head_sha"].as_str())
-            else {
-                continue;
-            };
-            if !branch.starts_with(&prefix)
-                || !workflow::matches_run(repo, branch, head, run)
-                || run["conclusion"] == "cancelled"
-            {
-                continue;
-            }
-            if !self.covers(repo, head)? {
-                continue;
-            }
-            let live = git(&["ls-remote", "origin", &format!("refs/heads/{branch}")])?;
-            let owned = live.split_whitespace().next() == Some(head);
-            if !owned && !matches!(run["conclusion"].as_str(), Some("success" | "failure")) {
-                continue;
-            }
-            println!("reusing {} for tree {tree}", run["id"]);
-            return self.wait(repo, branch, head, run, owned);
-        }
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos();
-        let branch = format!("{prefix}{}-{nonce}", std::process::id());
-        let message = git(&["show", "-s", "--format=%B", &self.sha])?;
-        let sha = commit(
-            &git(&["rev-parse", &format!("{}^", self.sha)])?,
-            tree,
-            &format!("{message}\n\nDispatch: {nonce}"),
-        )?;
-        git(&[
-            "push",
-            "-q",
-            &format!("--force-with-lease=refs/heads/{branch}:"),
-            "origin",
-            &format!("{sha}:refs/heads/{branch}"),
-        ])?;
-        cmd(
-            "gh",
-            &[
-                "workflow",
-                "run",
-                "check.yml",
-                "-R",
-                repo,
-                "--ref",
-                &branch,
-                "-f",
-                &format!("rev={sha}"),
-            ],
-        )?;
-        let start = Instant::now();
-        loop {
-            let runs = api(&format!(
-                "repos/{repo}/actions/workflows/check.yml/runs?branch={branch}&event=workflow_dispatch&head_sha={sha}"
-            ))?;
-            if let Some(run) = runs["workflow_runs"]
-                .as_array()
-                .ok_or("missing runs")?
-                .iter()
-                .find(|r| workflow::matches_run(repo, &branch, &sha, r))
-            {
-                return self.wait(repo, &branch, &sha, run, true);
-            }
-            if start.elapsed() > Duration::from_secs(300) {
-                return Err(format!("dispatch unavailable: {branch}"));
-            }
-            thread::sleep(Duration::from_secs(15));
-        }
-    }
-
-    fn wait(
-        self,
-        repo: &str,
-        branch: &str,
-        head: &str,
-        run: &Value,
-        owned: bool,
-    ) -> Result<Receipt, String> {
-        let id = run["id"].as_u64().ok_or("missing run id")?;
-        let attempt = run["run_attempt"].as_u64().ok_or("missing attempt")?;
-        println!("https://github.com/{repo}/actions/runs/{id}/attempts/{attempt} on {head}");
-        let start = Instant::now();
-        loop {
-            let result = api(&format!(
-                "repos/{repo}/actions/runs/{id}/attempts/{attempt}"
-            ))?;
-            if !workflow::matches_run(repo, branch, head, &result)
-                || result["id"] != id
-                || result["run_attempt"] != attempt
-            {
-                return Err(format!("wrong identity for run {id}"));
-            }
-            if result["status"] == "completed" {
-                let receipt = Receipt {
-                    proposal: self,
-                    green: result["conclusion"] == "success",
-                    id,
-                    attempt,
-                    lease: owned.then(|| (branch.into(), head.into())),
-                };
-                if !receipt.green && result["conclusion"] != "failure" {
-                    receipt.cleanup()?;
-                    return Err(format!("run {id} incomplete: {}", result["conclusion"]));
-                }
-                return Ok(receipt);
-            }
-            if start.elapsed() > Duration::from_secs(4 * 3600) {
-                return Err(format!("run {id} timed out"));
-            }
-            thread::sleep(Duration::from_secs(45));
-        }
+            proofs[self.group[0]].clone()
+        } else {
+            gate::check(repo, &self.sha)?
+        };
+        Ok(Receipt {
+            proposal: self,
+            check,
+        })
     }
 }
