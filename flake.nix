@@ -84,10 +84,16 @@
           cargoArgs
           // {
             inherit cargoArtifacts;
-            # Native checks also cover services, which the sealed builder cannot supply.
+            # The native gate also tests real services and setgid inheritance.
+            # The sealed Nix builder rejects chmod with S_ISGID (EPERM).
+            postPatch = ''
+              substituteInPlace crates/devkit/tests/land.rs \
+                --replace-fail '#!/usr/bin/env bash' '#!${pkgs.runtimeShell}'
+            '';
             cargoNextestExtraArgs = ''
               -E 'not (
-                package(devkit) and (test(/^pg::/) or test(/^nats::/))
+                (package(devkit) and (test(/^pg::/) or test(/^nats::/))) or
+                (package(hashed-blobs) and test(=segments::group_readback_under_restrictive_umask))
               )'
             '';
             nativeBuildInputs = cargoArgs.nativeBuildInputs ++ [
