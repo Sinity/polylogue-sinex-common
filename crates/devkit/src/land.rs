@@ -11,7 +11,7 @@ mod staging;
 mod tests;
 
 use pulls::Pull;
-use staging::{Proposal, Receipt};
+use staging::{CheckedProposal, Proposal};
 
 /// A task number can be reused. Pair it with its original AgentCTL job ID
 /// in every lookup, including the command in a failure comment.
@@ -44,7 +44,11 @@ impl std::str::FromStr for Job {
         let (task, id) = reference
             .split_once('/')
             .ok_or("expected TASK_NUMBER/JOB_ID")?;
-        Self::new(task.parse().map_err(|_| "invalid task number")?, id)
+        Self::new(
+            task.parse()
+                .map_err(|error| format!("invalid task number: {error}"))?,
+            id,
+        )
     }
 }
 
@@ -122,7 +126,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ],
     )?;
     let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
-    let _lock = if dry || verify {
+    let queue_lock = if dry || verify {
         None
     } else {
         let dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -148,6 +152,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Err(e) => eprintln!("land: cycle failed: {e}"),
         }
         if once || dry || number.is_some() {
+            drop(queue_lock);
             return result;
         }
         thread::sleep(Duration::from_secs(60))
@@ -323,7 +328,7 @@ fn round(
     members: &[Pull],
     proofs: &[gate::Check],
     groups: Vec<Vec<usize>>,
-    checked: &mut Vec<Receipt>,
+    checked: &mut Vec<CheckedProposal>,
 ) -> Result<(), String> {
     let mut pending = vec![];
     for group in groups {
@@ -422,7 +427,7 @@ fn decide(
             checked
                 .iter()
                 .find(|r| r.proposal.group == group)
-                .expect("selected receipt")
+                .expect("selected proposal")
                 .proposal
                 .merge(repo, branch, base, members)?;
         }

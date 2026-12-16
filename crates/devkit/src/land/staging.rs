@@ -57,11 +57,11 @@ pub(super) struct Proposal {
     trees: Vec<String>,
     heads: Vec<String>,
 }
-pub(super) struct Receipt {
+pub(super) struct CheckedProposal {
     pub proposal: Proposal,
     pub check: gate::Check,
 }
-impl Receipt {
+impl CheckedProposal {
     pub fn diagnose(&self, base: &str) -> Result<failure::Failure, String> {
         failure::diagnose(
             &self.check.job,
@@ -152,8 +152,8 @@ impl Proposal {
         Ok(())
     }
 
-    pub fn check(self, repo: &str, proofs: &[gate::Check]) -> Result<Receipt, String> {
-        // An exact head receipt can also prove the proposal when its tree
+    pub fn check(self, repo: &str, proofs: &[gate::Check]) -> Result<CheckedProposal, String> {
+        // A verified head check can also prove the proposal when its tree
         // is unchanged. It cannot authorize another head's status.
         let tree = self.trees.last().ok_or("empty proposal")?;
         let check = if self.heads.len() == 1
@@ -163,7 +163,7 @@ impl Proposal {
         } else {
             gate::check(repo, &self.sha)?
         };
-        Ok(Receipt {
+        Ok(CheckedProposal {
             proposal: self,
             check,
         })

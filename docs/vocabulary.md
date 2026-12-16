@@ -260,7 +260,6 @@ replacement; `cargo xtask check` refuses them in tracked files.
 |---|---|
 | run | one `xtask` invocation, recorded in the history store |
 | job | one operation submitted to AgentCTL. The queue pairs its task number and stable job ID as `TASK_NUMBER/JOB_ID` for `cargo xtask reproduce JOB` |
-| check receipt | the host-signed result of a successful check of a specific project, Git commit, tree and Nix lock file |
 | suspect | a change that could affect a failed test and needs a separate check before the queue can reject it |
 | run stage | one timed step of a run |
 | tree | the Git tree object of a run's HEAD; with the hash of uncommitted changes it says what a run tested |

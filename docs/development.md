@@ -39,9 +39,9 @@ Rust toolchain.
 
 A host may queue these commands through its own job runner.
 
-The landing queue requires a host-signed receipt at the submitted commit
+The landing queue requires a host-signed passing result at the submitted commit
 and checks the proposed merge tree. See [landing](../crates/devkit/README.md)
-for verification and reproduction. The optional `products` workflow resolves
+for verification and reproduction. The nightly `products` workflow resolves
 both product tips before linking to the selected common revision.
 
 For a change spanning common and a product, use the explicit

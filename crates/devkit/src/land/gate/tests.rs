@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn a_green_status_requires_an_exact_verified_receipt_and_normal_exit() {
+fn a_green_status_requires_an_exact_verified_result_and_normal_exit() {
     let report = json!({"project":"common","commit":"head","tree":"tree","outcome":"success","verified":true,"signature":"synthetic","lock_sha256":"lock","task_id":42,"job_id":"common-gate_check-abc","digest":format!("sha256:{}","a".repeat(64))});
     let read = |code, data: &Value| parse("common", "head", "tree", code, data);
     assert!(read(Some(0), &report).unwrap().digest.is_some());

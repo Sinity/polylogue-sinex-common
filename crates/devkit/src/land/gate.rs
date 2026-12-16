@@ -1,5 +1,5 @@
-//! AgentCTL owns signing and verifies receipts against its host key. Never
-//! accept a GitHub status, a caller-supplied receipt, or a tree alone.
+//! AgentCTL owns signing and verifies signed results against its host key. Never
+//! accept a GitHub status, a caller-supplied result, or a tree alone.
 use super::{Job, cmd, git};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
@@ -73,7 +73,7 @@ fn invoke(project: &str, commit: &str, fresh: bool) -> Result<Check, String> {
     let out = command.output().map_err(|e| e.to_string())?;
     let report: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
         format!(
-            "gate returned no valid receipt: {e}: {}",
+            "gate returned no valid result: {e}: {}",
             String::from_utf8_lossy(&out.stderr)
         )
     })?;
@@ -120,7 +120,7 @@ fn parse(
                         hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
                     })
                 })
-                .ok_or("invalid receipt digest")?;
+                .ok_or("invalid result digest")?;
             Some(digest.to_owned())
         }
         (Some(4), Some("failure"), Some(false)) => None,
@@ -130,7 +130,7 @@ fn parse(
 }
 
 pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), String> {
-    let digest = check.digest.as_ref().ok_or("no verified receipt")?;
+    let digest = check.digest.as_ref().ok_or("no verified result")?;
     let description = format!("Host verified {head:.12} · {digest}");
     let response: Value = serde_json::from_str(&cmd(
         "gh",

@@ -113,9 +113,14 @@ jobs:
           moved="workspace lock files to Sinity/polylogue-sinex-common@$COMMON_COMMIT"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "$title"
+          # An earlier review covered the old head. Keep changed locks out
+          # of the queue until their callers have been checked and reviewed.
+          existing=$(gh pr list --state open --base master --head "$ADOPTION_BRANCH" --json number,isDraft --jq '.[0] // empty')
+          if [ -n "$existing" ] && jq -e '.isDraft == false' <<<"$existing" >/dev/null; then
+            gh pr ready "$(jq -r .number <<<"$existing")" --undo
+          fi
           # A concurrent caller commit rejects this push instead of being replaced.
           git push origin "HEAD:refs/heads/$ADOPTION_BRANCH"
-          existing=$(gh pr list --state open --base master --head "$ADOPTION_BRANCH" --json number --jq '.[0].number // empty')
           if [ -z "$existing" ]; then
             body="$RUNNER_TEMP/common-lock-update.md"
             cat >"$body" <<EOF
@@ -123,6 +128,6 @@ jobs:
 
           Opened by the \`Update product locks\` workflow in polylogue-sinex-common. Convert any callers on this branch, then run the checks before merging. Later updates preserve those caller commits.
           EOF
-            gh pr create --base master --head "$ADOPTION_BRANCH" \
+            gh pr create --draft --base master --head "$ADOPTION_BRANCH" \
               --title "$title" --body-file "$body"
           fi

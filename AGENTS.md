@@ -34,16 +34,19 @@ through the relevant clients and retire disposable run data.
 Change common and both callers as one batch. Branch from `origin/master`,
 stage explicit paths, preserve other edits, commit why.
 Master requires `local-check` on the exact pull request head. Only a
-host-verified signed receipt for a clean committed snapshot in the
+host-signed passing result for a clean committed snapshot in the
 locked Nix environment authorizes that status. The queue also checks
 the combined tree before merging. Nightly confirmation is advisory.
-Use `cargo xtask land <n>` and preserve protection. Leave unfinished
-work as a draft PR. Rebase for actual
-conflicts. PRs describe behavior, reasons, verification and any product
+Use `cargo xtask land <n>` and preserve protection. Open PRs as drafts.
+Comment `ready for review` when the change is ready. After `Changes requested`,
+fix the findings, push and repeat the comment. Mark ready only after the
+reviewer ends a reply with `Fine to mark ready`. Rebase for actual conflicts.
+PRs describe behavior, reasons, verification and any product
 changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
-local linking. Link each affected product locally and unlink before committing its lock. Common's product matrix qualifies the
+local linking. Link each affected product locally and unlink before
+committing its lock. Common’s product matrix qualifies the
 combined changes. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
 

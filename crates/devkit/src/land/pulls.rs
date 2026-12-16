@@ -1,5 +1,5 @@
 //! Admission is independent of the status this queue produces. A previously
-//! posted GitHub status never stands in for a verified host receipt.
+//! posted GitHub status never stands in for a verified host result.
 use super::{api, cmd};
 use serde_json::Value;
 #[cfg(test)]

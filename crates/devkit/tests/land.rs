@@ -254,7 +254,7 @@ fn queue_merges_the_tested_tree_with_an_independent_base_change() {
 }
 
 #[test]
-fn a_receipt_naming_another_commit_blocks_publication_and_merge() {
+fn a_result_naming_another_commit_blocks_publication_and_merge() {
     exercise("mismatch");
 }
 

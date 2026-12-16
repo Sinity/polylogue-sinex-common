@@ -86,20 +86,20 @@ Both products follow this repository's `master` branch; each workspace's
 hashed-blobs = { git = "https://github.com/Sinity/polylogue-sinex-common", branch = "master" }
 ```
 
-The required `local-check` status identifies a host-signed receipt for the
+The required `local-check` status identifies a host-signed passing result for the
 pull request commit. The [landing queue](crates/devkit/README.md) checks
 the proposed merge tree as well. The nightly workflow independently
-checks master. The manual `products` workflow links both products to the
-selected common revision for cross-repository verification.
+checks master. The nightly `products` workflow links both product tips to
+common master for cross-repository verification.
 
 The `Update product locks` workflow runs on pushes to `master`. It skips
 pushes confined to the CI workflows, AgentCTL descriptor, contributor
 instructions, this page and the development guide. A manual run always
-selects the current tip. The workflow opens or updates a pull request on
+selects the current tip. The workflow opens or updates a draft pull request on
 each product's `update-polylogue-sinex-common` branch to move every workspace
-lock to the new commit (including Sinex's `fuzz/Cargo.lock`). Each product's
-own checks decide when to merge. Convert affected
-callers on the update branch; later updates start from the branch's current
+lock to the new commit (including Sinex's `fuzz/Cargo.lock`). Request review after
+converting affected callers on the update branch. Later updates return a
+ready PR to draft before the push. They start from the branch's current
 tip and keep its caller commits and pull request description, and a
 concurrent push rejects the update until the next run starts from the new
 tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with

@@ -197,7 +197,7 @@ AgentCTL checks the exact commit in a fresh committed snapshot with its
 locked Nix environment. It signs successful results on the host and verifies
 the signature before returning or reusing one. Devkit requires a normal
 exit and matching project, commit and tree. It posts `local-check` with
-the receipt digest on that head only. A changed commit needs a new receipt
+the signed result’s digest on that head only. A changed commit needs a new check
 even if its tree is identical. Private keys, reports and test output stay
 on the host. Nightly CI is independent of the required status.
 
@@ -209,8 +209,10 @@ round. Devkit matches JUnit failures to each head's affected tests,
 checks suspects separately and checks the remainder together. An unknown
 failure expands the selection to all heads. Only an individual failure
 sends a change back. A new head requeues it. The queue never retries a
-failed job automatically. Copy `JOB` as `TASK_NUMBER/JOB_ID` from the comment so a reused task number cannot select another commit. `cargo xtask reproduce JOB` explicitly checks
-the original commit again without publishing or merging.
+failed job automatically. Copy the complete `cargo xtask reproduce JOB`
+command from the comment to check the original commit again without
+publishing or merging. `JOB` pairs the task number with a stable job ID
+(`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
 The queue selects one green group, preferring the largest then earliest.
 It checks the base and heads again, merges the exact heads in order and
