@@ -3,6 +3,8 @@
 //! Product adapters own query execution, occurrence keys, persistence and
 //! their outlets; `signal-delivery` owns platform I/O.
 mod calendar;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 mod decide;
 pub mod evaluator;
 mod follow;

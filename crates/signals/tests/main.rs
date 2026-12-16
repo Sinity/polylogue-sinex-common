@@ -7,4 +7,3 @@ mod decide;
 mod diff;
 mod evaluator;
 mod follow;
-mod host;

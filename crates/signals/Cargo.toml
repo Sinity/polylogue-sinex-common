@@ -8,6 +8,9 @@ repository.workspace = true
 publish.workspace = true
 autotests = false
 
+[features]
+conformance = []
+
 [dependencies]
 query-language = { path = "../query-language" }
 jiff = "0.2"

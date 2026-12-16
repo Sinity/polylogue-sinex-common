@@ -134,9 +134,11 @@ pub fn signal_origin<'a>(
     })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RouteCommand {
     pub program: std::path::PathBuf,
+    #[serde(default)]
     pub arguments: Vec<String>,
 }
 

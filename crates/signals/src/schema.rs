@@ -219,23 +219,6 @@ impl std::fmt::Display for InvalidRule {
     }
 }
 impl std::error::Error for InvalidRule {}
-/// No delivery starts or resumes an agent. The product names the programs that
-/// launch agents; a configured action command whose program is one of them is
-/// refused at startup.
-pub fn refuse_agent_launchers<'a>(
-    commands: impl IntoIterator<Item = (&'a str, &'a std::path::Path)>,
-    launchers: &[&str],
-) -> Result<(), InvalidRule> {
-    for (name, program) in commands {
-        let file = program.file_name().and_then(|file| file.to_str());
-        if file.is_some_and(|file| launchers.contains(&file)) {
-            return Err(InvalidRule(format!(
-                "action command `{name}` starts an agent; no signal delivery may"
-            )));
-        }
-    }
-    Ok(())
-}
 impl Rule {
     pub fn validate(&self, configuration: &Configuration) -> Result<(), InvalidRule> {
         let refuse = |reason: &str| Err(InvalidRule(reason.into()));

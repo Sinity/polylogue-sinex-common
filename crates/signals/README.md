@@ -59,8 +59,8 @@ operator acknowledge or defer a delivery is that product's interface (Sinex:
   `inhibits` other rules; an authored revision of a shipped rule loses both.
 - No delivery starts or resumes an agent session (default; open operator
   question): every agent run traces to an explicit address or launch. The
-  product names its agent launchers, and `refuse_agent_launchers` refuses a
-  configured action command that is one of them, at startup.
+  product names its agent launchers, and `signal-delivery` refuses any
+  configured command that launches one at startup.
 
 ## Evaluation
 

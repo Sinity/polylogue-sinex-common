@@ -1,8 +1,10 @@
 //! Host policy tests: inhibition, away handling, on-screen suppression,
 //! snooze, producers, forwarded staleness and deferral, with expected
 //! output chosen by hand.
-use signals::notifications::Outlets;
-use signals::*;
+use crate::notifications::Outlets;
+use crate::*;
+
+type MakeHost = fn(HostSettings, InterruptBudget) -> HostPolicy;
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * HOUR;
@@ -67,8 +69,8 @@ fn observe(e: &mut Evaluator, rule: &ActiveRule, time: i64, rows: Vec<Row>) {
     })
     .unwrap();
 }
-fn quiet_host() -> HostPolicy {
-    HostPolicy::new(
+fn quiet_host(make: MakeHost) -> HostPolicy {
+    make(
         HostSettings {
             product: "sinex".into(),
             quiet_hours: Some(QuietHours {
@@ -87,8 +89,7 @@ const SHOW: Decision = Decision::Show { send_away: false };
 
 /// §1.1, 07:31–08:03: Atuin's capture stalls in quiet hours, the daemon
 /// stalls after it, and the morning has one notification.
-#[test]
-fn morning_outage_is_one_notification_and_sig_inhibit_folds() {
+pub fn morning_outage_is_one_notification_and_sig_inhibit_folds(make: MakeHost) {
     let mut daemon = rule("sinex", "daemon stalled", Author::Shipped, true);
     daemon.shipped.inhibits = vec!["capture stalled".into()];
     let capture = rule("sinex", "capture stalled", Author::Shipped, true);
@@ -107,7 +108,7 @@ fn morning_outage_is_one_notification_and_sig_inhibit_folds() {
         at(7, 52),
         vec![row("host", at(7, 52), None)],
     );
-    let mut host = quiet_host();
+    let mut host = quiet_host(make);
     let morning = e.advance(at(8, 3), &Utc, &mut host).unwrap();
     assert_eq!(morning.deliveries.len(), 2);
     let shown: Vec<_> = morning
@@ -160,8 +161,7 @@ fn morning_outage_is_one_notification_and_sig_inhibit_folds() {
     }));
 }
 
-#[test]
-fn sig_inhibit_shipped_only() {
+pub fn sig_inhibit_shipped_only(make: MakeHost) {
     let mut authored = rule("sinex", "daemon stalled", Author::Operator, true);
     authored.shipped.inhibits = vec!["capture stalled".into()];
     assert!(Evaluator::new(0, vec![authored.clone()], &Utc).is_err());
@@ -181,7 +181,11 @@ fn sig_inhibit_shipped_only() {
     observe(&mut e, &daemon, at(9, 1), vec![row("host", at(9, 1), None)]);
     observe(&mut e, &mine, at(9, 2), vec![row("atuin", at(9, 2), None)]);
     let got = e
-        .advance(at(9, 3), &Utc, &mut HostPolicy::default())
+        .advance(
+            at(9, 3),
+            &Utc,
+            &mut make(HostSettings::default(), InterruptBudget::default()),
+        )
         .unwrap();
     assert_eq!(got.deliveries[0].decision, SHOW);
     assert!(matches!(
@@ -192,8 +196,7 @@ fn sig_inhibit_shipped_only() {
     ));
 }
 
-#[test]
-fn sig_away_summary_once() {
+pub fn sig_away_summary_once(make: MakeHost) {
     let held = rule("polylogue", "held", Author::Operator, false);
     let acknowledged = rule("polylogue", "acknowledged", Author::Operator, false);
     let cleared = rule("polylogue", "cleared", Author::Operator, true);
@@ -216,7 +219,7 @@ fn sig_away_summary_once() {
         vec![row("c", at(12, 40), None)],
     );
     observe(&mut e, &cleared, at(12, 55), vec![]);
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.observe(
         at(12, 15),
         AttentionInput::Presence {
@@ -280,7 +283,7 @@ fn sig_away_summary_once() {
         at(12, 20),
         vec![row("a", at(12, 20), None), row("b", at(12, 20), None)],
     );
-    let mut host = HostPolicy::new(
+    let mut host = make(
         HostSettings {
             away_command: true,
             ..HostSettings::default()
@@ -315,8 +318,7 @@ fn sig_away_summary_once() {
     );
 }
 
-#[test]
-fn sig_on_screen_is_passive_not_seen() {
+pub fn sig_on_screen_is_passive_not_seen(make: MakeHost) {
     let watched = rule("polylogue", "waiting", Author::Operator, false);
     let mut e = Evaluator::new(at(10, 0), vec![watched.clone()], &Utc).unwrap();
     observe(&mut e, &watched, at(10, 0), vec![]);
@@ -326,7 +328,7 @@ fn sig_on_screen_is_passive_not_seen() {
         at(10, 30),
         vec![row("a", at(10, 30), None)],
     );
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.observe(
         at(10, 10),
         AttentionInput::Focus {
@@ -345,15 +347,14 @@ fn sig_on_screen_is_passive_not_seen() {
     );
 }
 
-#[test]
-fn sig_snooze_rechecks_and_sig_outcomes_append_only() {
+pub fn sig_snooze_rechecks_and_sig_outcomes_append_only(make: MakeHost) {
     for live in [true, false] {
         let watched = rule("polylogue", "waiting", Author::Operator, live);
         let mut e = Evaluator::new(at(10, 0), vec![watched.clone()], &Utc).unwrap();
         observe(&mut e, &watched, at(10, 0), vec![]);
         observe(&mut e, &watched, at(10, 5), vec![row("a", at(10, 5), None)]);
         observe(&mut e, &watched, at(10, 30), vec![]);
-        let mut host = HostPolicy::default();
+        let mut host = make(HostSettings::default(), InterruptBudget::default());
         let shown = e.advance(at(10, 5), &Utc, &mut host).unwrap().deliveries;
         let delivery = shown[0].clone();
         assert_eq!(delivery.decision, SHOW);
@@ -383,9 +384,8 @@ fn sig_snooze_rechecks_and_sig_outcomes_append_only() {
     }
 }
 
-#[test]
-fn sig_external_notice_budgeted_and_cleared_by_key() {
-    let mut host = HostPolicy::new(
+pub fn sig_external_notice_budgeted_and_cleared_by_key(make: MakeHost) {
+    let mut host = make(
         HostSettings::default(),
         InterruptBudget {
             per_hour: 2,
@@ -440,8 +440,7 @@ fn sig_external_notice_budgeted_and_cleared_by_key() {
     assert_eq!(last.outcomes[0].outcome, Outcome::Cleared);
 }
 
-#[test]
-fn sig_forwarded_stale_holds() {
+pub fn sig_forwarded_stale_holds(make: MakeHost) {
     let mut forwarded = rule("polylogue", "waiting", Author::Operator, true);
     forwarded.rule.interrupt = true;
     let mut source = Evaluator::new(at(10, 0), vec![forwarded.clone()], &Utc).unwrap();
@@ -453,7 +452,7 @@ fn sig_forwarded_stale_holds() {
         vec![row("a", at(10, 5), None)],
     );
     let reports = source.reports(at(10, 5), &Utc).unwrap();
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.absorb(reports);
     assert_eq!(host.advance(at(10, 5), &Utc).deliveries.len(), 1);
 
@@ -518,14 +517,13 @@ fn forwarded_current(fired_at: i64) -> Fired {
     fired
 }
 
-#[test]
-fn sig_forwarded_progress_at_firing_releases_at_later_dispatch() {
+pub fn sig_forwarded_progress_at_firing_releases_at_later_dispatch(make: MakeHost) {
     // Real clocks: the producer reports progress at the firing instant T and
     // the host dispatches at its own later time T + δ.
     let fired_at = at(10, 5);
     for delta in [1, MINUTE, 10 * MINUTE] {
         let fired = forwarded_current(fired_at);
-        let mut host = HostPolicy::default();
+        let mut host = make(HostSettings::default(), InterruptBudget::default());
         // The host's clock has reached T when the report arrives.
         assert!(host.advance(fired_at, &Utc).is_empty());
         host.absorb([Report::Progress {
@@ -547,11 +545,10 @@ fn sig_forwarded_progress_at_firing_releases_at_later_dispatch() {
     }
 }
 
-#[test]
-fn sig_forwarded_progress_behind_firing_holds() {
+pub fn sig_forwarded_progress_behind_firing_holds(make: MakeHost) {
     let fired_at = at(10, 5);
     let fired = forwarded_current(fired_at);
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.absorb([Report::Progress {
         product: "polylogue".into(),
         at: fired_at - 1,
@@ -575,8 +572,7 @@ fn sig_forwarded_progress_behind_firing_holds() {
     assert_eq!(shown[0].id(), fired.id);
 }
 
-#[test]
-fn sig_deferral_bounded() {
+pub fn sig_deferral_bounded(make: MakeHost) {
     let mut agent = rule(
         "polylogue",
         "build green",
@@ -593,7 +589,7 @@ fn sig_deferral_bounded() {
         at(9, 40),
         vec![row("a", at(9, 10), None), row("b", at(9, 40), None)],
     );
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.observe(at(9, 2), AttentionInput::DeepWork { active: true })
         .unwrap();
     host.observe(at(9, 45), AttentionInput::Breakpoint).unwrap();
@@ -607,17 +603,8 @@ fn sig_deferral_bounded() {
     assert!(got.iter().all(|d| d.decision == SHOW));
 }
 
-#[test]
-fn sig_trigger_never_starts_agent() {
-    let launcher = std::path::Path::new("/run/current-system/sw/bin/claude");
-    let logger = std::path::Path::new("/run/current-system/sw/bin/logger");
-    assert!(refuse_agent_launchers([("summarise", launcher)], &["claude", "codex"]).is_err());
-    assert!(refuse_agent_launchers([("record", logger)], &["claude", "codex"]).is_ok());
-}
-
-#[test]
-fn sig_own_notifications_excluded() {
-    use signals::notifications::{delivery_hint, signal_origin};
+pub fn sig_own_notifications_excluded(make: MakeHost) {
+    use crate::notifications::{delivery_hint, signal_origin};
     let hint = delivery_hint("Sinex");
     assert_eq!(hint, "x-sinex-delivery");
     assert_eq!(
@@ -632,17 +619,20 @@ fn sig_own_notifications_excluded() {
     own.origin = Origin::SignalDelivery;
     observe(&mut e, &watched, at(9, 1), vec![own]);
     assert!(
-        e.advance(at(10, 0), &Utc, &mut HostPolicy::default())
-            .unwrap()
-            .deliveries
-            .is_empty()
+        e.advance(
+            at(10, 0),
+            &Utc,
+            &mut make(HostSettings::default(), InterruptBudget::default())
+        )
+        .unwrap()
+        .deliveries
+        .is_empty()
     );
 }
 
 /// Archived checkpoints store the budget's charges under their first field
 /// name; reading one back must keep working.
-#[test]
-fn stored_budget_keeps_its_field_name() {
+pub fn stored_budget_keeps_its_field_name() {
     let stored = serde_json::json!({"per_hour": 4, "handoffs": [7]}); // plain-words: allow (stored field name)
     let budget: InterruptBudget = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(budget.charged, vec![7]);
@@ -651,11 +641,10 @@ fn stored_budget_keeps_its_field_name() {
 
 /// Archived checkpoints store whether an open notice was dispatched under its
 /// first field name; writing and reading one must keep that name.
-#[test]
-fn stored_open_notice_keeps_its_dispatched_field_name() {
+pub fn stored_open_notice_keeps_its_dispatched_field_name(make: MakeHost) {
     let fired_at = at(10, 5);
     let fired = forwarded_current(fired_at);
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.absorb([Report::Progress {
         product: "polylogue".into(),
         at: fired_at,
@@ -692,11 +681,10 @@ fn shown_at(output: &AdvanceOutput) -> Vec<(String, i64)> {
         .collect()
 }
 
-#[test]
-fn an_overdue_forwarded_firing_is_due_now_and_does_not_hide_later_work() {
+pub fn an_overdue_forwarded_firing_is_due_now_and_does_not_hide_later_work(make: MakeHost) {
     let fired_at = at(10, 5);
     let fired = forwarded_current(fired_at);
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.observe(at(10, 40), AttentionInput::Breakpoint)
         .unwrap();
     assert!(host.advance(at(10, 20), &Utc).is_empty());
@@ -716,21 +704,20 @@ fn an_overdue_forwarded_firing_is_due_now_and_does_not_hide_later_work() {
     assert_eq!(host.next_due(), Some(at(10, 40)));
 }
 
-#[test]
-fn one_advance_applies_a_breakpoint_queued_inside_it() {
+pub fn one_advance_applies_a_breakpoint_queued_inside_it(make: MakeHost) {
     let deep_work = |host: &mut HostPolicy| {
         host.observe(at(9, 0), AttentionInput::DeepWork { active: true })
             .unwrap();
         host.observe(at(9, 10), AttentionInput::Breakpoint).unwrap();
     };
-    let mut whole = HostPolicy::default();
+    let mut whole = make(HostSettings::default(), InterruptBudget::default());
     deep_work(&mut whole);
     whole.submit(producer_notice("a"), at(9, 5));
     let once = whole.advance(at(9, 50), &Utc);
     assert_eq!(shown_at(&once), [("a".to_string(), at(9, 10))]);
     assert!(once.deliveries[0].why().starts_with("held 5m (deep work)"));
 
-    let mut parts = HostPolicy::default();
+    let mut parts = make(HostSettings::default(), InterruptBudget::default());
     deep_work(&mut parts);
     parts.submit(producer_notice("a"), at(9, 5));
     let mut stepped = AdvanceOutput::default();
@@ -740,9 +727,8 @@ fn one_advance_applies_a_breakpoint_queued_inside_it() {
     assert_eq!(stepped, once);
 }
 
-#[test]
-fn ending_quiet_or_deep_work_releases_held_notices_when_it_ends() {
-    let mut host = HostPolicy::default();
+pub fn ending_quiet_or_deep_work_releases_held_notices_when_it_ends(make: MakeHost) {
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.observe(
         at(9, 0),
         AttentionInput::QuietUntil {
@@ -773,9 +759,8 @@ fn ending_quiet_or_deep_work_releases_held_notices_when_it_ends() {
     assert_eq!(shown_at(&ended), [("deep".to_string(), at(13, 12))]);
 }
 
-#[test]
-fn changing_settings_decides_held_notices_again() {
-    let mut host = quiet_host();
+pub fn changing_settings_decides_held_notices_again(make: MakeHost) {
+    let mut host = quiet_host(make);
     host.submit(producer_notice("late"), at(23, 0));
     assert!(host.advance(at(23, 10), &Utc).deliveries.is_empty());
     assert_eq!(host.next_due(), Some(at(24 + 8, 0)));
@@ -787,9 +772,8 @@ fn changing_settings_decides_held_notices_again() {
     assert_eq!(shown_at(&released), [("late".to_string(), at(23, 10))]);
 }
 
-#[test]
-fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends() {
-    use signals::notifications::{DesktopEvent, NotificationReceipt, Outlet};
+pub fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends(make: MakeHost) {
+    use crate::notifications::{DesktopEvent, NotificationReceipt, Outlet};
     let receipt = |delivery: &str, event| NotificationReceipt {
         delivery_id: delivery.into(),
         outlet: Outlet::Desktop,
@@ -798,7 +782,7 @@ fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends() {
         event: Some(event),
         via: Some("desktop".into()),
     };
-    let mut host = HostPolicy::default();
+    let mut host = make(HostSettings::default(), InterruptBudget::default());
     host.submit(producer_notice("a"), at(9, 0));
     host.submit(producer_notice("b"), at(9, 0));
     let shown = host.advance(at(9, 0), &Utc).deliveries;
@@ -840,3 +824,28 @@ fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends() {
     );
     assert_eq!(host.pending_count(), 0);
 }
+
+/// Exercise every host decision with the consuming product’s policy constructor.
+pub fn check_host(make: MakeHost) {
+    morning_outage_is_one_notification_and_sig_inhibit_folds(make);
+    sig_inhibit_shipped_only(make);
+    sig_away_summary_once(make);
+    sig_on_screen_is_passive_not_seen(make);
+    sig_snooze_rechecks_and_sig_outcomes_append_only(make);
+    sig_external_notice_budgeted_and_cleared_by_key(make);
+    sig_forwarded_stale_holds(make);
+    sig_forwarded_progress_at_firing_releases_at_later_dispatch(make);
+    sig_forwarded_progress_behind_firing_holds(make);
+    sig_deferral_bounded(make);
+    sig_own_notifications_excluded(make);
+    stored_budget_keeps_its_field_name();
+    stored_open_notice_keeps_its_dispatched_field_name(make);
+    an_overdue_forwarded_firing_is_due_now_and_does_not_hide_later_work(make);
+    one_advance_applies_a_breakpoint_queued_inside_it(make);
+    ending_quiet_or_deep_work_releases_held_notices_when_it_ends(make);
+    changing_settings_decides_held_notices_again(make);
+    desktop_snooze_holds_a_shown_notice_until_the_snooze_ends(make);
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,7 @@
 //! notification state. One task takes committed notices from a channel, calls
 //! `Notify` or the away command with a deadline, and returns outcomes; holds
 //! and rechecks belong to the host policy in `signals`.
+pub mod outlets;
 use futures_util::StreamExt;
 use signals::AttemptResult;
 use signals::notifications::*;
@@ -344,26 +345,14 @@ impl Deliverer {
         let Some(command) = &self.config.open_command else {
             return;
         };
-        let mut process = Command::new(&command.program);
-        process
-            .args(&command.arguments)
-            .arg(reference)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        if let Some(token) = activation_token {
-            process.env("XDG_ACTIVATION_TOKEN", token);
-        }
-        let Ok(mut child) = process.spawn() else {
-            return;
-        };
+        let command = command.clone();
+        let reference = reference.to_owned();
+        let token = activation_token.map(str::to_owned);
         let deadline = self.deadline();
         tokio::spawn(async move {
-            if timeout_at(deadline, child.wait()).await.is_err()
-                && let Err(error) = child.kill().await
-            {
-                eprintln!("cannot stop timed-out notification opener: {error}");
+            let outcome = outlets::run(&command, &reference, token.as_deref(), deadline).await;
+            if outcome != AttemptResult::Delivered {
+                eprintln!("notification opener: {outcome:?}");
             }
         });
     }
