@@ -46,8 +46,8 @@ changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
 local linking. Link each affected product locally and unlink before
-committing its lock. Common’s product matrix qualifies the
-combined changes. Land common first, then publish the exact pin with the
+committing its lock. Check both linked products locally. The nightly
+product matrix confirms both product tips against common master. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
 
 Public code, docs, fixtures, PRs and task exports contain no private

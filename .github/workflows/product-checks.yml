@@ -1,4 +1,4 @@
-# Exercise both product tips against the selected common revision.
+# Exercise both product tips against common master.
 name: products
 
 on:

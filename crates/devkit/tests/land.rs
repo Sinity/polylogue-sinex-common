@@ -24,11 +24,11 @@ if [[ $CASE == unavailable && $commit == "$OTHER" ]]; then
 fi
 if [[ $CASE == broken || ( $CASE == failure && $commit == "$HEAD_SHA" ) ]] ||
    { [[ $CASE == moved && $commit != "$HEAD_SHA" ]] && git cat-file -e "$commit:change" 2>/dev/null; }; then
-    printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","verified":false,"outcome":"failure"}\n' "$commit" "$tree"
+    printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","attempt":1,"junit_path":null,"verified":false,"outcome":"failure","lock_sha256":"%s"}\n' "$commit" "$tree" "$lock"
     exit 4
 fi
 if [[ $CASE == mismatch && $commit != "$HEAD_SHA" ]]; then commit=$HEAD_SHA; fi
-printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","verified":true,"outcome":"success","digest":"sha256:%s","signature":"synthetic","lock_sha256":"%s"}\n' "$commit" "$tree" "$digest" "$lock"
+printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","attempt":1,"junit_path":null,"verified":true,"outcome":"success","digest":"sha256:%s","signature":"synthetic","lock_sha256":"%s"}\n' "$commit" "$tree" "$digest" "$lock"
 "#;
 
 const GH: &str = r#"#!/usr/bin/env bash

@@ -46,7 +46,7 @@ pub enum Tools {
     Vm(crate::vm::Vm),
 }
 
-/// Generation deliberately changes the checkout, so it has no immutable test receipt.
+/// Generation edits the checkout and is separate from test recording.
 pub fn tools(
     project: &str,
     command: Tools,
