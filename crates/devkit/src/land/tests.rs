@@ -1,12 +1,6 @@
 use super::*;
 
 #[test]
-fn stages_first_middle_and_full_only_once() {
-    assert_eq!(prefixes(1), [vec![0]]);
-    assert_eq!(prefixes(2), [vec![0], vec![0, 1]]);
-    assert_eq!(prefixes(8), [vec![0], vec![0, 1, 2, 3], (0..8).collect()]);
-}
-#[test]
 fn suspects_are_isolated_and_remainder_keeps_order() {
     assert_eq!(isolation(5, &[1, 3]), [vec![1], vec![3], vec![0, 2, 4]]);
     assert_eq!(isolation(3, &[]), [vec![0], vec![1], vec![2]]);

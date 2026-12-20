@@ -641,13 +641,67 @@ fn packages(root: &Path) -> Result<Vec<Package>, String> {
         .collect()
 }
 
+/// What a merge check adds to every test step of a product's check: the
+/// base whose changes select the tests, and reports whose failed tests are
+/// the only ones to run.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Narrowing {
+    /// Select as `--base` does, unless the step chose its own comparison.
+    pub base: Option<String>,
+    /// JUnit reports, a file or a directory, of an earlier run.
+    pub rerun: Option<PathBuf>,
+}
+
 /// Consumes devkit's `--changed` and `--base REF` (or `--base=REF`, which
-/// implies `--changed`) before nextest sees them. Explicit filtersets
-/// intersect the changed selection. Returns whether the diff selects no
-/// tests, so the run needs no build.
-pub(crate) fn nextest_args(root: &Path, args: &[String]) -> Result<(Vec<String>, bool), String> {
-    let mut enabled = false;
-    let mut base = "origin/master".to_owned();
+/// implies `--changed`) before nextest sees them, then applies `narrowing`.
+/// Explicit filtersets intersect the changed selection. Returns whether no
+/// tests remain selected, so the run needs no build.
+pub(crate) fn nextest_args(
+    root: &Path,
+    args: &[String],
+    narrowing: &Narrowing,
+) -> Result<(Vec<String>, bool), String> {
+    let (mut remaining, unchanged) = changed_args(root, args, narrowing.base.as_deref())?;
+    let Some(reports) = &narrowing.rerun else {
+        return Ok((remaining, unchanged));
+    };
+    if unchanged {
+        return Ok((remaining, true));
+    }
+    let failed = crate::junit::failed(reports)?;
+    if failed.is_empty() {
+        return Ok((remaining, true));
+    }
+    let filter = failed
+        .iter()
+        .map(|(binary, name)| format!("(binary_id(={binary}) & test(={name}))"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    remaining = intersect_filter(&remaining, &filter)?;
+    if !names_packages(&remaining) {
+        let packages: BTreeSet<&str> = failed
+            .iter()
+            .map(|(binary, _)| binary.split_once("::").map_or(binary.as_str(), |(p, _)| p))
+            .collect();
+        let options = remaining
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(remaining.len());
+        let scope = packages
+            .into_iter()
+            .flat_map(|package| ["-p".to_owned(), package.to_owned()]);
+        remaining.splice(options..options, scope);
+    }
+    Ok((remaining, false))
+}
+
+fn changed_args(
+    root: &Path,
+    args: &[String],
+    default_base: Option<&str>,
+) -> Result<(Vec<String>, bool), String> {
+    let mut enabled = default_base.is_some();
+    let mut base = default_base.unwrap_or("origin/master").to_owned();
     let mut remaining = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {

@@ -2,7 +2,46 @@
 //! output.
 use crate::{TestStatus, run::TestOutcome};
 use quick_xml::{Reader, events::Event};
-use std::time::Duration;
+use std::{collections::BTreeSet, fs, path::Path, time::Duration};
+
+/// A failed test: its nextest binary ID and name.
+pub(crate) type FailedTest = (String, String);
+
+/// The tests that failed in the JUnit reports at `path`, a report or a
+/// directory searched for them. A test that passed on a retry is flaky, not
+/// failed.
+pub(crate) fn failed(path: &Path) -> Result<BTreeSet<FailedTest>, String> {
+    let mut tests = BTreeSet::new();
+    read_failed(path, &mut tests)?;
+    Ok(tests)
+}
+
+fn read_failed(path: &Path, tests: &mut BTreeSet<FailedTest>) -> Result<(), String> {
+    let kind = fs::symlink_metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .file_type();
+    if kind.is_dir() {
+        for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+                || path.extension().is_some_and(|ext| ext == "xml")
+            {
+                read_failed(&path, tests)?;
+            }
+        }
+    } else if kind.is_file() {
+        let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for test in outcomes(&xml)? {
+            if test.status == TestStatus::Failed {
+                tests.insert((test.binary, test.name));
+            }
+        }
+    } else {
+        return Err("expected a JUnit file or directory".into());
+    }
+    Ok(())
+}
 
 pub(crate) fn outcomes(xml: &str) -> Result<Vec<TestOutcome>, String> {
     let mut reader = Reader::from_str(xml);

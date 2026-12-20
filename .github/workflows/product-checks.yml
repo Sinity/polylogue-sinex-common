@@ -1,9 +1,10 @@
-# Exercise both product tips against common master.
+# Exercise both product tips against common master, four times a day.
 name: products
 
 on:
   schedule:
-    - cron: "43 1 * * *"
+    - cron: "43 1,7,13,19 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

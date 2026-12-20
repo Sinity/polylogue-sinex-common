@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn counterexamples(log: &str) -> String {
     let mut examples = Examples::default();
@@ -57,37 +58,6 @@ fn a_long_counterexample_is_cut_at_forty_lines() {
     let quoted = counterexamples(&log);
     assert_eq!(quoted.lines().count(), 41);
     assert!(quoted.ends_with("    38,\n... 12 more lines\n"), "{quoted}");
-}
-
-#[test]
-fn failures_from_shards_keep_binary_and_test_and_exclude_flakes() {
-    let dir = tempfile::tempdir().unwrap();
-    let shard = dir.path().join("junit-2");
-    fs::create_dir(&shard).unwrap();
-    fs::write(
-        shard.join("junit.xml"),
-        r#"
-        <testsuites tests="3"><testsuite name="reader::archive">
-            <testcase name="empty"><flakyFailure/></testcase>
-            <testcase name="roundtrip"><failure/></testcase>
-            <testcase name="io"><error/></testcase>
-        </testsuite></testsuites>"#,
-    )
-    .unwrap();
-    let mut tests = Cases::new();
-    read_reports(dir.path(), &mut tests).unwrap();
-    assert_eq!(
-        tests,
-        Cases::from([
-            ("reader::archive".into(), "roundtrip".into()),
-            ("reader::archive".into(), "io".into()),
-        ])
-    );
-    let mut alone = Cases::new();
-    read_reports(&shard.join("junit.xml"), &mut alone).unwrap();
-    assert_eq!(alone, tests);
-    fs::write(dir.path().join("broken.xml"), "<testsuites>").unwrap();
-    assert!(read_reports(dir.path(), &mut tests).is_err());
 }
 
 #[test]

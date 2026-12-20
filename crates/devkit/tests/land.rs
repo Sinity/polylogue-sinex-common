@@ -12,7 +12,8 @@ if [[ "$1 $2" == 'job logs' ]]; then
     echo '{"available":true,"offset":0,"text":"private diagnostic","next_offset":null}'
     exit
 fi
-[[ "$1 $2 $3" == 'gate check --project' && "$4" == "$PWD" && "$5" == --commit && "$7" == --json ]]
+[[ "$1 $2 $3" == 'gate check --project' && "$4" == "$PWD" && "$5" == --commit && "$7" == --base && "$9" == --json ]]
+git cat-file -e "$8^{commit}"
 commit=$6
 tree=$(git rev-parse "$commit^{tree}")
 lock=$(git show "$commit:flake.lock" | sha256sum | cut -d' ' -f1)
@@ -22,7 +23,7 @@ if [[ $CASE == unavailable && $commit == "$OTHER" ]]; then
     echo '{"error":"host unavailable"}'
     exit 1
 fi
-if [[ $CASE == broken || ( $CASE == failure && $commit == "$HEAD_SHA" ) ]] ||
+if [[ $CASE == failure && $commit == "$HEAD_SHA" ]] ||
    { [[ $CASE == moved && $commit != "$HEAD_SHA" ]] && git cat-file -e "$commit:change" 2>/dev/null; }; then
     printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","attempt":1,"junit_path":null,"verified":false,"outcome":"failure","lock_sha256":"%s"}\n' "$commit" "$tree" "$lock"
     exit 4
@@ -275,16 +276,10 @@ fi
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>());
     let source = checks.next().unwrap();
-    if matches!(case, "failure" | "broken") {
+    if case == "failure" {
+        // The host's merge check already excuses tests that fail at the
+        // merge base; the queue checks nothing else before sending back.
         assert_eq!(source[0], head);
-        assert_eq!(checks.next().unwrap()[0], base);
-        if case == "broken" {
-            assert!(!result.status.success());
-            assert!(stderr.contains("also failed"), "{stderr}");
-            assert!(writes.is_empty(), "{writes}");
-            assert_eq!(tip, base);
-            return;
-        }
         assert!(result.status.success(), "{stderr}");
         assert!(checks.next().is_none());
         assert_eq!(base, tip);
@@ -388,11 +383,6 @@ fn refusing_the_atomic_update_leaves_both_changes_unmerged() {
 #[test]
 fn a_changed_peer_does_not_hide_a_failed_single() {
     exercise("moved");
-}
-
-#[test]
-fn a_broken_base_does_not_send_changes_back() {
-    exercise("broken");
 }
 
 #[test]

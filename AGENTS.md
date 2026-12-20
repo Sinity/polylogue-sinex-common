@@ -33,10 +33,13 @@ through the relevant clients and retire disposable run data.
 
 Change common and both callers as one batch. Branch from `origin/master`,
 stage explicit paths, preserve other edits, commit why.
-Master requires `local-check` on the exact pull request head. Only a
-host-signed passing result for a clean committed snapshot in the
-locked Nix environment authorizes that status. The queue also checks
-the combined tree before merging. Nightly confirmation is advisory.
+Master requires `local-check` on the exact pull request head: the host's
+signed merge check of a clean committed snapshot (lint, build and the tests
+the change can affect; a test that also fails at the merge base does not
+block). The queue checks the combined tree the same way. Passing every test
+is not a merge prerequisite: the full check, fuzzing and the product matrix
+run on master several times a day, and their failures become Beads issues
+fixed forward. After a failure rerun only what failed.
 Use `cargo xtask land <n>` and preserve protection. Open PRs as drafts.
 Comment `ready for review` when the change is ready. After `Changes requested`,
 fix the findings, push and repeat the comment. Mark ready only after the
@@ -46,7 +49,7 @@ changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
 local linking. Link each affected product locally and unlink before
-committing its lock. Check both linked products locally. The nightly
+committing its lock. Check both linked products locally. The scheduled
 product matrix confirms both product tips against common master. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
 

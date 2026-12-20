@@ -29,7 +29,7 @@ tools support the existing notification and browser checks.
 The shell installs this checkout's Git hooks when `core.hooksPath` is unset.
 An explicitly configured hook path is preserved. The hooks check staged
 whitespace and staged Rust formatting before a commit using the pinned format shell.
-Clippy and tests run in the local gate and in the advisory nightly workflow.
+Clippy and the affected tests run in the local merge check; the whole suite runs in the scheduled `check` workflow.
 Timezone tests use the shell's declared tzdata,
 and notification tests start their own configured private D-Bus service.
 
@@ -39,9 +39,9 @@ Rust toolchain.
 
 A host may queue these commands through its own job runner.
 
-The landing queue requires a host-signed passing result at the submitted commit
-and checks the proposed merge tree. See [landing](../crates/devkit/README.md)
-for verification and reproduction. The nightly `products` workflow resolves
+The landing queue requires a host-signed passing merge check at the submitted
+commit and checks the proposed merge tree. See [landing](../crates/devkit/README.md)
+for verification and reproduction. The scheduled `products` workflow resolves
 both product tips before linking to common master.
 
 For a change spanning common and a product, use the explicit

@@ -1,5 +1,11 @@
 //! Protected squash landing from host-verified, committed snapshots.
 //! Each batch advances the protected branch once, to a checked tree.
+//!
+//! Every check is the host's merge check against the current tip: lint, the
+//! build and the tests the change can affect since its merge base. A test
+//! that also fails at the merge base does not count against a change, so a
+//! broken default branch still admits its fix. The scheduled full suites on
+//! the default branch catch what the selection leaves out.
 use serde_json::Value;
 use std::{fs::File, process::Command, thread, time::Duration};
 
@@ -164,12 +170,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn prefixes(len: usize) -> Vec<Vec<usize>> {
-    let mut lengths = vec![1, len.div_ceil(2), len];
-    lengths.dedup();
-    lengths.into_iter().map(|n| (0..n).collect()).collect()
-}
-
 // Check suspects separately before blaming any change for a failed test.
 fn isolation(len: usize, suspects: &[usize]) -> Vec<Vec<usize>> {
     let mut rest = vec![];
@@ -244,9 +244,10 @@ fn batch(
     // The required status belongs to the actual PR commit. Never transfer
     // a green combined result to a head that has not passed on its own.
     let results = thread::scope(|scope| {
+        let base = base.as_str();
         let checks: Vec<_> = accepted
             .iter()
-            .map(|p| scope.spawn(move || gate::check(repo, &p.head)))
+            .map(|p| scope.spawn(move || gate::check(repo, &p.head, base)))
             .collect();
         checks
             .into_iter()
@@ -262,7 +263,6 @@ fn batch(
         branch,
         base: &base,
         verify,
-        base_passed: None,
     };
     for (p, result) in accepted.into_iter().zip(results) {
         match result {
@@ -299,7 +299,6 @@ struct Cycle<'a> {
     branch: &'a str,
     base: &'a str,
     verify: bool,
-    base_passed: Option<bool>,
 }
 
 impl Cycle<'_> {
@@ -307,17 +306,6 @@ impl Cycle<'_> {
         let message = format!("#{}: {summary}", p.number);
         if self.verify {
             return Ok(message);
-        }
-        // A broken default branch must still admit a fix. Establish that
-        // this is a regression before asking its author for a new commit.
-        if self.base_passed.is_none() {
-            self.base_passed = Some(gate::check(self.repo, self.base)?.digest.is_some());
-        }
-        if self.base_passed != Some(true) {
-            return Ok(format!(
-                "{message} Base {} also failed, withheld comment.",
-                self.base
-            ));
         }
         if pulls::ready(self.repo, self.branch, &[p.number], false)?
             .iter()
@@ -439,7 +427,13 @@ impl Cycle<'_> {
     ) -> Result<(), String> {
         let n = members.len();
         let mut checked = vec![];
-        self.check_sets(members, proofs, prefixes(n), &mut checked, failures)?;
+        self.check_sets(
+            members,
+            proofs,
+            vec![(0..n).collect()],
+            &mut checked,
+            failures,
+        )?;
         let full = checked.last().ok_or("no staging result")?;
         if full.batch.indices.len() != n {
             return Err("combined staging commit unavailable".into());

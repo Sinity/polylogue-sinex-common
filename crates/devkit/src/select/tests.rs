@@ -381,8 +381,9 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         changed(&relative, "HEAD").unwrap(),
         changed(root, "HEAD").unwrap()
     );
+    let none = Narrowing::default();
     let (args, unchanged) =
-        nextest_args(root, &files(&["--base=HEAD", "-E", "test(reads)"])).unwrap();
+        nextest_args(root, &files(&["--base=HEAD", "-E", "test(reads)"]), &none).unwrap();
     assert!(!unchanged);
     assert_eq!(
         args,
@@ -394,15 +395,30 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         ])
     );
     assert_eq!(
-        nextest_args(root, &files(&["--base", "HEAD", "-E", "test(reads)"])).unwrap(),
+        nextest_args(
+            root,
+            &files(&["--base", "HEAD", "-E", "test(reads)"]),
+            &none
+        )
+        .unwrap(),
+        (args.clone(), false)
+    );
+    // A merge check's base selects as `--base` does.
+    let merge = Narrowing {
+        base: Some("HEAD".into()),
+        rerun: None,
+    };
+    assert_eq!(
+        nextest_args(root, &files(&["-E", "test(reads)"]), &merge).unwrap(),
         (args, false)
     );
-    assert!(nextest_args(root, &files(&["--base"])).is_err());
+    assert!(nextest_args(root, &files(&["--base"]), &none).is_err());
     // A caller's own package choice is kept, and arguments after `--` stay last.
     assert_eq!(
         nextest_args(
             root,
-            &files(&["--base=HEAD", "--workspace", "--", "--nocapture"])
+            &files(&["--base=HEAD", "--workspace", "--", "--nocapture"]),
+            &none,
         )
         .unwrap()
         .0,
@@ -570,5 +586,59 @@ fn test_only_modules_select_their_package_without_dependents() {
     assert_eq!(
         workspace.packages_to_build(&after_change("core/src/parse.rs")),
         Some(["core".to_owned(), "user".to_owned()].into())
+    );
+}
+
+#[test]
+fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = dir.path().join("junit.xml");
+    std::fs::write(
+        &report,
+        r#"<testsuites tests="4">
+        <testsuite name="polylogue-store">
+            <testcase name="writer::a"><failure/></testcase>
+            <testcase name="writer::b"/>
+        </testsuite>
+        <testsuite name="polylogue::e2e">
+            <testcase name="cli::c"><failure/><rerunFailure/></testcase>
+            <testcase name="cli::d"><flakyFailure/></testcase>
+        </testsuite></testsuites>"#,
+    )
+    .unwrap();
+    let rerun = Narrowing {
+        base: None,
+        rerun: Some(dir.path().to_owned()),
+    };
+    let failed = "(binary_id(=polylogue-store) & test(=writer::a)) \
+                  | (binary_id(=polylogue::e2e) & test(=cli::c))";
+    assert_eq!(
+        nextest_args(
+            dir.path(),
+            &files(&["--workspace", "-E", "kind(test)"]),
+            &rerun
+        )
+        .unwrap(),
+        (
+            files(&["--workspace", "-E", &format!("(kind(test)) & ({failed})")]),
+            false
+        )
+    );
+    assert_eq!(
+        nextest_args(dir.path(), &[], &rerun).unwrap(),
+        (
+            files(&["-E", failed, "-p", "polylogue", "-p", "polylogue-store"]),
+            false
+        )
+    );
+    std::fs::write(
+        &report,
+        r#"<testsuites tests="1"><testsuite name="polylogue-store">
+        <testcase name="writer::a"/></testsuite></testsuites>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        nextest_args(dir.path(), &[], &rerun).unwrap(),
+        (vec![], true)
     );
 }

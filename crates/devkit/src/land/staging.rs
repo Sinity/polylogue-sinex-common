@@ -49,6 +49,7 @@ pub(super) fn squash(parent: &str, p: &Pull) -> Result<Option<String>, String> {
 
 pub(super) struct Batch {
     pub indices: Vec<usize>,
+    base: String,
     sha: String,
     heads: Vec<String>,
 }
@@ -84,6 +85,7 @@ impl Batch {
         }
         Ok(Some(Self {
             indices,
+            base: base.to_owned(),
             sha,
             heads,
         }))
@@ -98,7 +100,7 @@ impl Batch {
         {
             proofs[self.indices[0]].clone()
         } else {
-            gate::check(repo, &self.sha)?
+            gate::check(repo, &self.sha, &self.base)?
         };
         Ok(CheckedBatch { batch: self, check })
     }

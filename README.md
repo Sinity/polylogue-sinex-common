@@ -86,10 +86,11 @@ Both products follow this repository's `master` branch; each workspace's
 hashed-blobs = { git = "https://github.com/Sinity/polylogue-sinex-common", branch = "master" }
 ```
 
-The required `local-check` status identifies a host-signed passing result for the
-pull request commit. The [landing queue](crates/devkit/README.md) checks
-the proposed merge tree as well. The nightly workflow independently
-checks master. The nightly `products` workflow links both product tips to
+The required `local-check` status identifies a host-signed passing merge
+check of the pull request commit: lint, the build and the tests the change
+can affect. The [landing queue](crates/devkit/README.md) checks the
+proposed merge tree the same way. Scheduled workflows run the full suites
+on master several times a day; their failures are fixed forward. The scheduled `products` workflow links both product tips to
 common master for cross-repository verification.
 
 The `Update product locks` workflow runs on pushes to `master`. It skips

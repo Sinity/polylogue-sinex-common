@@ -261,7 +261,6 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | head | the exact commit submitted in one pull request |
 | base | the default branch commit the queue starts from |
 | batch | an ordered selection of pull requests checked together on the base |
-| prefix | a batch consisting of the first changes in queue order |
 | suspect | a change that could affect a failed test and needs a separate check before the queue can reject it |
 | send back | report a check that failed for one change and wait for a different head |
 

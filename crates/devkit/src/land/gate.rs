@@ -13,13 +13,14 @@ pub(super) struct Check {
     pub digest: Option<String>,
 }
 
-pub(super) fn check(repo: &str, commit: &str) -> Result<Check, String> {
+/// The merge check of `commit` against `base`, the tip it would land on.
+pub(super) fn check(repo: &str, commit: &str, base: &str) -> Result<Check, String> {
     let project = repo
         .split_once('/')
         .ok_or("missing repository")?
         .1
         .replace('-', "_");
-    invoke(&project, commit, false)
+    invoke(&project, commit, Some(base), false)
 }
 
 pub(super) fn reproduce(project: &str, reference: &Job) -> Result<(), String> {
@@ -37,7 +38,8 @@ pub(super) fn reproduce(project: &str, reference: &Job) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let project = project.replace('-', "_");
     let commit = replay_commit(&project, reference, &job)?;
-    let check = invoke(&project, commit, true)?;
+    let base = job["gate_base"].as_str();
+    let check = invoke(&project, commit, base, true)?;
     if check.digest.is_some() {
         println!("check passed on {commit}, job {}", check.job);
         Ok(())
@@ -60,14 +62,18 @@ fn replay_commit<'a>(project: &str, reference: &Job, job: &'a Value) -> Result<&
         .ok_or_else(|| "missing gate commit".into())
 }
 
-fn invoke(project: &str, commit: &str, fresh: bool) -> Result<Check, String> {
+fn invoke(project: &str, commit: &str, base: Option<&str>, fresh: bool) -> Result<Check, String> {
     let tree = git(&["rev-parse", &format!("{commit}^{{tree}}")])?;
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut command = Command::new("agentctl");
     command
         .args(["gate", "check", "--project"])
         .arg(root)
-        .args(["--commit", commit, "--json"]);
+        .args(["--commit", commit]);
+    if let Some(base) = base {
+        command.args(["--base", base]);
+    }
+    command.arg("--json");
     if fresh {
         command.arg("--fresh");
     }

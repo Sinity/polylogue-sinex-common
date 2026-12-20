@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 #[test]
 fn statuses_and_failure_output() {
@@ -67,4 +68,32 @@ fn absent_truncated_and_inconsistent_reports_are_not_empty_successes() {
         assert!(outcomes(xml).is_err(), "{xml}");
     }
     assert!(outcomes("<testsuites tests=\"0\"/>").unwrap().is_empty());
+}
+
+#[test]
+fn failures_from_shards_keep_binary_and_test_and_exclude_flakes() {
+    let dir = tempfile::tempdir().unwrap();
+    let shard = dir.path().join("junit-2");
+    fs::create_dir(&shard).unwrap();
+    fs::write(
+        shard.join("junit.xml"),
+        r#"
+        <testsuites tests="3"><testsuite name="reader::archive">
+            <testcase name="empty"><flakyFailure/></testcase>
+            <testcase name="roundtrip"><failure/></testcase>
+            <testcase name="io"><error/></testcase>
+        </testsuite></testsuites>"#,
+    )
+    .unwrap();
+    let tests = failed(dir.path()).unwrap();
+    assert_eq!(
+        tests,
+        BTreeSet::from([
+            ("reader::archive".into(), "roundtrip".into()),
+            ("reader::archive".into(), "io".into()),
+        ])
+    );
+    assert_eq!(failed(&shard.join("junit.xml")).unwrap(), tests);
+    fs::write(dir.path().join("broken.xml"), "<testsuites>").unwrap();
+    assert!(failed(dir.path()).is_err());
 }

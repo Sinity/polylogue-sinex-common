@@ -141,8 +141,16 @@ multiple checks can capture these paths once using `Changes::capture` with
 its observed source and resolved comparison. Pass the same `Changes` to
 `Workspace::affected` for test selection and use `Changes::files` for other
 checks. A moving base ref leaves the captured comparison intact. Selection
-fails when the checkout differs from the captured source. Each changed file
-selects by the narrowest rule that holds for it:
+fails when the checkout differs from the captured source.
+
+Two environment variables apply to every `Run::nextest` step of a command,
+so a product's whole `check` follows them without arguments of its own.
+`DEVKIT_TEST_BASE=COMMIT` selects as `--base COMMIT` does, unless the step
+chose its own comparison. `DEVKIT_TEST_RERUN=PATH` (a JUnit report or a
+directory of them) runs only the tests that failed there and builds only
+their packages. The host's merge check sets both.
+
+Each changed file selects by the narrowest rule that holds for it:
 
 - `Cargo.toml`, `Cargo.lock`, `flake.nix`, `flake.lock`, `.config/` and
   `.cargo/` select the workspace.
@@ -193,28 +201,36 @@ to GitHub. `--queue` takes up to eight ready same-repository changes,
 oldest first. `--once` stops after one cycle. A Git directory lock keeps
 two controllers from landing in the same checkout.
 
-AgentCTL checks the exact commit in a fresh committed snapshot with its
-locked Nix environment. It signs successful results on the host and verifies
-the signature before returning or reusing one. Devkit requires a normal
-exit and matching project, commit and tree. It posts `local-check` with
-the signed result’s digest on that head only. A changed commit needs a new check
-even if its tree is identical. Private keys, reports and test output stay
-on the host. Nightly CI is independent of the required status.
+AgentCTL runs the merge check of the exact commit against the base in a
+fresh committed snapshot with its locked Nix environment: the product's
+`cargo xtask check` with `DEVKIT_TEST_BASE` set to the merge base, so every
+test step runs only the tests the change can affect (see
+[Changed-package selection](#changed-package-selection)), after formatting, lint and the build. Nextest
+retries a failed test once. Tests that still fail run again, alone, at the
+merge base (`DEVKIT_TEST_RERUN` names the failed run's JUnit reports); a test
+that fails there too does not count against the change, so a broken default
+branch still admits its fix. Full suites, fuzzing, properties and packaging
+run on the default branch on a schedule and are fixed forward.
 
-Git builds a chain of local squash commits on the current base. The
-queue checks the first change, the first half rounded up and the entire
-batch in parallel. A verified head with the same tree covers its
-single-change batch. For a failed batch, devkit matches JUnit failures
-to the tests each change could affect. It checks those changes separately
-and the remainder together. When a failure is unexplained, it checks
-each change alone.
+AgentCTL signs successful results on the host and verifies the signature
+before returning or reusing one. Devkit requires a normal exit and
+matching project, commit and tree. It posts `local-check` with the signed
+result’s digest on that head only. A changed commit needs a new check even
+if its tree is identical. Private keys, reports and test output stay on
+the host.
 
-AgentCTL keeps completed failures by commit as well as signed successes.
-An interruption cannot turn a failure into another automatic test attempt.
-Before sending a change back, the queue checks that it failed alone, the
-base passed, and both the base and that head are still current. It posts
-the failure before revalidating the other heads. If the base also fails,
-the queue leaves the change open and can still land a fix for the base.
+Git builds a chain of local squash commits on the current base and checks
+the whole batch once. A verified head with the same tree covers its
+single-change batch. For a failed batch, devkit matches JUnit failures to
+the tests each change could affect. It checks those changes separately
+and the remainder together. When a failure is unexplained, it checks each
+change alone.
+
+AgentCTL keeps completed failures by commit and base as well as signed
+successes. An interruption cannot turn a failure into another automatic
+test attempt. Before sending a change back, the queue checks that it
+failed alone and that both the base and that head are still current. It
+posts the failure before revalidating the other heads.
 
 A new head requeues a change. Copy the complete `cargo xtask reproduce JOB`
 command from a failure comment to check the original commit again without

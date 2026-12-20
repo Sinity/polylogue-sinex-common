@@ -2,11 +2,11 @@
 //! of a change alone can establish that it fails on the current base.
 use super::{Job, output};
 use crate::{
-    TestStatus, junit,
+    junit,
     run::RunTemp,
     select::{Selection, Tests, Workspace},
 };
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{collections::BTreeSet, path::Path, process::Command};
 
 pub(super) struct Failure {
     pub summary: String,
@@ -21,9 +21,8 @@ pub(super) fn diagnose(
 ) -> Result<Failure, String> {
     let mut suspects = Vec::new();
     if let Some(path) = junit_path {
-        let mut tests = Cases::new();
-        match read_reports(path, &mut tests) {
-            Ok(()) if !tests.is_empty() => {
+        match junit::failed(path) {
+            Ok(tests) if !tests.is_empty() => {
                 for (suite, name) in &tests {
                     eprintln!("land: failed test: {suite} {name}");
                 }
@@ -34,7 +33,7 @@ pub(super) fn diagnose(
                     }
                 }
             }
-            Ok(()) => eprintln!("land: no failed tests recorded"),
+            Ok(_) => eprintln!("land: no failed tests recorded"),
             Err(error) => eprintln!("land: JUnit unavailable: {error}"),
         }
     }
@@ -51,34 +50,7 @@ pub(super) fn diagnose(
     })
 }
 
-type Cases = BTreeSet<(String, String)>;
-
-fn read_reports(path: &Path, tests: &mut Cases) -> Result<(), String> {
-    let kind = fs::symlink_metadata(path)
-        .map_err(|e| e.to_string())?
-        .file_type();
-    if kind.is_dir() {
-        for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let path = entry.path();
-            if entry.file_type().map_err(|e| e.to_string())?.is_dir()
-                || path.extension().is_some_and(|ext| ext == "xml")
-            {
-                read_reports(&path, tests)?;
-            }
-        }
-    } else if kind.is_file() {
-        let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        for test in junit::outcomes(&xml)? {
-            if test.status == TestStatus::Failed {
-                tests.insert((test.binary, test.name));
-            }
-        }
-    } else {
-        return Err("expected a JUnit file or directory".into());
-    }
-    Ok(())
-}
+type Cases = BTreeSet<junit::FailedTest>;
 
 // Reuse the same source-aware selector as local checks. A shared clone
 // borrows objects, never the controller's index, files, or local changes.
