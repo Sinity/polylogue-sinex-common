@@ -164,8 +164,8 @@ Each changed file selects by the narrowest rule that holds for it:
 
   Paths are relative to the package directory; names match as nextest's
   `test(name)`.
-- Other Markdown outside packages selects nothing; any other file outside
-  packages selects the workspace.
+- Other Markdown outside packages and hosted workflows under `.github/`
+  select nothing; any other file outside packages selects the workspace.
 - A Cargo-declared integration-test file selects that package's test binary.
 - A change confined to test functions selects those tests within their
   package: every changed line must be inside a test in both versions, and

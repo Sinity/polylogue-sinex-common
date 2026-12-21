@@ -91,7 +91,11 @@ fn files_outside_packages_select_the_workspace_except_markdown() {
     );
     let nothing = select(
         root,
-        &files(&["docs/development.md", "README.md"]),
+        &files(&[
+            "docs/development.md",
+            "README.md",
+            ".github/workflows/check.yml",
+        ]),
         &packages(),
         no_functions,
     );

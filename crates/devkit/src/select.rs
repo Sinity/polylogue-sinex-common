@@ -368,7 +368,12 @@ fn select(
             .filter(|p| path.starts_with(&p.directory))
             .max_by_key(|p| p.directory.components().count());
         let Some(package) = owner else {
-            if read || path.extension().is_some_and(|extension| extension == "md") {
+            // Prose and hosted workflows change no local test's outcome
+            // unless a test declares it reads them.
+            if read
+                || path.extension().is_some_and(|extension| extension == "md")
+                || path.starts_with(root.join(".github"))
+            {
                 continue;
             }
             return Selection::Workspace;
