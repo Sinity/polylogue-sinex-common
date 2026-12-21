@@ -14,9 +14,11 @@ pub(super) struct Check {
 }
 
 /// The merge check of `commit` against `base`, the tip it would land on.
-/// A check the host interrupted (killed under memory pressure, timed out)
-/// says nothing about the commit, so it runs once more before the queue
-/// gives up on it.
+/// A check the host interrupted (killed under memory pressure, timed out,
+/// cancelled) says nothing about the commit, so it runs once more before the
+/// queue gives up on it. The host keeps no interrupted result, so the second
+/// request runs again on its own, and a verdict another caller completed in
+/// between is reused rather than discarded.
 pub(super) fn check(repo: &str, commit: &str, base: &str) -> Result<Check, String> {
     let project = repo
         .split_once('/')
@@ -27,7 +29,7 @@ pub(super) fn check(repo: &str, commit: &str, base: &str) -> Result<Check, Strin
         Ok(check) => Ok(check),
         Err(job) => {
             println!("job {job} was interrupted; checking {commit:.12} again");
-            invoke(&project, commit, Some(base), true)?
+            invoke(&project, commit, Some(base), false)?
                 .map_err(|job| format!("job {job} interrupted twice"))
         }
     }
@@ -139,7 +141,7 @@ fn parse(project: &str, commit: &str, tree: &str, code: Option<i32>, report: &Va
             Some(digest.to_owned())
         }
         (Some(4), Some("failure"), Some(false)) => None,
-        (_, Some("incomplete"), _) => return Ok(Err(job)),
+        (Some(4), Some("incomplete"), Some(false)) => return Ok(Err(job)),
         _ => return Err(format!("job {job} unverified")),
     };
     Ok(Ok(Check {

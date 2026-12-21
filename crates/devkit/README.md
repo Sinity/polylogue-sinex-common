@@ -231,7 +231,9 @@ change alone.
 
 AgentCTL keeps completed failures by commit and base as well as signed
 successes. An interruption cannot turn a failure into another automatic
-test attempt. Before sending a change back, the queue checks that it
+test attempt. A check the host interrupted (a kill under memory pressure,
+a timeout or a cancellation) says nothing about the change, so the queue
+requests it once more and stops only if that is interrupted too. Before sending a change back, the queue checks that it
 failed alone and that both the base and that head are still current. It
 posts the failure before revalidating the other heads.
 
