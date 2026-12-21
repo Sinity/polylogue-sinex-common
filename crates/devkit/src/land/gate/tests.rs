@@ -4,7 +4,9 @@ use serde_json::json;
 #[test]
 fn a_green_status_requires_an_exact_verified_result_and_normal_exit() {
     let report = json!({"project":"common","commit":"head","tree":"tree","outcome":"success","verified":true,"signature":"synthetic","lock_sha256":"lock","task_id":42,"job_id":"common-gate_check-abc","digest":format!("sha256:{}","a".repeat(64))});
-    let read = |code, data: &Value| parse("common", "head", "tree", code, data);
+    let read = |code, data: &Value| {
+        parse("common", "head", "tree", code, data).and_then(|c| c.map_err(|j| j.to_string()))
+    };
     assert!(read(Some(0), &report).unwrap().digest.is_some());
     for code in [None, Some(1), Some(4)] {
         assert!(read(code, &report).is_err())
@@ -30,10 +32,17 @@ fn a_green_status_requires_an_exact_verified_result_and_normal_exit() {
 #[test]
 fn interrupted_jobs_do_not_incriminate_a_head() {
     let mut report = json!({"project":"common","commit":"head","tree":"tree","outcome":"incomplete","verified":false,"task_id":42,"job_id":"common-gate_check-abc"});
-    assert!(parse("common", "head", "tree", Some(4), &report).is_err());
+    for code in [None, Some(1), Some(4)] {
+        let interrupted = parse("common", "head", "tree", code, &report).unwrap();
+        assert_eq!(
+            interrupted.err().unwrap().to_string(),
+            "42/common-gate_check-abc"
+        );
+    }
     report["outcome"] = json!("failure");
     assert!(
         parse("common", "head", "tree", Some(4), &report)
+            .unwrap()
             .unwrap()
             .digest
             .is_none()
