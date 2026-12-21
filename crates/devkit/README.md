@@ -147,8 +147,11 @@ Two environment variables apply to every `Run::nextest` step of a command,
 so a product's whole `check` follows them without arguments of its own.
 `DEVKIT_TEST_BASE=COMMIT` selects as `--base COMMIT` does, unless the step
 chose its own comparison. `DEVKIT_TEST_RERUN=PATH` (a JUnit report or a
-directory of them) runs only the tests that failed there and builds only
-their packages. The host's merge check sets both.
+directory of them) runs only the tests that failed there and, unless the
+step names its packages, builds only theirs. Either narrowing lets a step
+run no tests, since a computed selection can name only ignored ones. The
+host's merge check sets the base for the check and the report for its
+rerun at the merge base.
 
 Each changed file selects by the narrowest rule that holds for it:
 

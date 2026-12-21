@@ -466,16 +466,21 @@ impl Run {
     ) -> Result {
         #[cfg(feature = "pg")]
         crate::pg::Server::prepare_run(&options.env);
+        let narrowing = crate::select::Narrowing {
+            base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
+            rerun: env::var_os(TEST_RERUN_ENV)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+        };
+        // A computed selection can name only ignored tests (a fixture another
+        // test starts); running none of them is then the right outcome.
+        let allow_no_tests =
+            options.allow_no_tests || narrowing.base.is_some() || narrowing.rerun.is_some();
         let (selected_args, unchanged) = self.step(&format!("{name} selection"), |run| {
             Ok(crate::select::nextest_args(
                 &run.root,
                 &options.args,
-                &crate::select::Narrowing {
-                    base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
-                    rerun: env::var_os(TEST_RERUN_ENV)
-                        .filter(|v| !v.is_empty())
-                        .map(PathBuf::from),
-                },
+                &narrowing,
             )?)
         })?;
         if unchanged {
@@ -531,7 +536,7 @@ impl Run {
         if !fail_fast_chosen {
             test.arg("--no-fail-fast");
         }
-        test.arg(if options.allow_no_tests {
+        test.arg(if allow_no_tests {
             "--no-tests=pass"
         } else {
             "--no-tests=fail"
