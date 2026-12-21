@@ -51,7 +51,9 @@ jobs:
         with:
           repository: Sinity/${{ matrix.product }}
           ref: ${{ env.PRODUCT_HEAD }}
-          fetch-depth: 2
+          # Polylogue's schema history step checks every squash of the
+          # latest queue batch against its parent.
+          fetch-depth: 0
           path: product
           persist-credentials: false
       - name: Verify both source commits
