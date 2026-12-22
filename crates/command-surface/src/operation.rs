@@ -7,16 +7,15 @@ use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    any::{Any, TypeId},
+    any::Any,
     collections::BTreeMap,
     future::Future,
-    ops::ControlFlow,
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::time::Instant;
-use tokio_util::sync::{CancellationToken, DropGuard};
+use tokio_util::sync::CancellationToken;
 
 pub type OperationFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -72,10 +71,6 @@ pub enum OperationKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<String>,
     },
-    /// The daemon sends events until the stream ends or the caller leaves
-    /// (a change feed, `follow`). Offered on the CLI, the socket and HTTP
-    /// (as server-sent events); not over MCP, whose calls answer once.
-    Stream,
     /// Runs in the calling process without the daemon: help, installers,
     /// the MCP server and hook entry points. Command line only.
     Local,
@@ -297,77 +292,6 @@ pub trait Operation: Send + Sync + 'static {
     ) -> OperationFuture<'_, Answer<Self::Response>>;
 }
 
-/// Typed stream items include late failures as well as successful events.
-pub type EventReceiver<E> = tokio::sync::mpsc::Receiver<Result<E, Failure>>;
-
-/// One stream row: opening it yields its events until the sender closes.
-pub trait StreamOperation: Send + Sync + 'static {
-    type Request: Serialize + DeserializeOwned + JsonSchema + Send + 'static;
-    type Event: Serialize + DeserializeOwned + JsonSchema + Send + 'static;
-    fn open(
-        &self,
-        request: Self::Request,
-        context: RequestContext,
-    ) -> OperationFuture<'_, Result<EventReceiver<Self::Event>, Failure>>;
-}
-
-/// One request row with both a bounded answer and a typed event delivery.
-pub trait TransferOperation:
-    Operation + StreamOperation<Request = <Self as Operation>::Request>
-{
-    fn streaming(&self, request: &<Self as Operation>::Request) -> bool;
-}
-
-/// A stream's typed failures end delivery without a successful terminal answer.
-pub struct Events {
-    events: Option<Box<dyn ErasedEvents>>,
-    context: RequestContext,
-    declarations: Arc<OperationDeclarations>,
-    done: bool,
-    _guard: DropGuard,
-}
-impl Events {
-    pub async fn next(&mut self) -> Option<Result<Value, Failure>> {
-        if self.done {
-            return None;
-        }
-        let event = tokio::select! {
-            biased;
-            failure = self.context.wait_for_read_stop() => Some(Err(failure)),
-            event = self.events.as_mut().expect("active stream has a receiver").receive() => event,
-        };
-        if event.as_ref().is_none_or(Result::is_err) {
-            self.done = true;
-            self.events = None;
-            self.context.cancellation.cancel();
-        }
-        event.map(|value| {
-            value.map_err(|error| {
-                let spec = self
-                    .declarations
-                    .spec_named(&self.context.request().operation)
-                    .expect("bound stream is declared");
-                self.declarations.checked_failure(error, spec, false)
-            })
-        })
-    }
-}
-trait ErasedEvents: Send {
-    fn receive(&mut self) -> OperationFuture<'_, Option<Result<Value, Failure>>>;
-}
-impl<T: Serialize + Send + 'static> ErasedEvents for EventReceiver<T> {
-    fn receive(&mut self) -> OperationFuture<'_, Option<Result<Value, Failure>>> {
-        Box::pin(async move {
-            self.recv().await.map(|event| {
-                event.and_then(|event| {
-                    serde_json::to_value(event)
-                        .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))
-                })
-            })
-        })
-    }
-}
-
 enum Phase {
     Reading,
     OwnedWrite,
@@ -433,8 +357,7 @@ impl Caller {
         self
     }
     /// What the transport observed about the caller. An MCP call through
-    /// `mcp_as` (stdio, or an MCP frame on the socket) computes its author
-    /// from this and the call's own `_meta`, the same way on every path.
+    /// `mcp_as` computes its author from this and the call's own `_meta`.
     pub fn with_evidence(mut self, evidence: crate::CallerEvidence) -> Self {
         self.evidence = Some(evidence);
         self
@@ -608,16 +531,9 @@ pub struct OperationDescription {
     pub cli_stdin: bool,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
-    /// The answer's schema; for a stream, one event's.
+    /// The answer's schema.
     #[serde(rename = "outputSchema")]
     pub output_schema: Value,
-    /// A request row may also expose finite typed event delivery.
-    #[serde(
-        rename = "eventSchema",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub event_schema: Option<Value>,
 }
 
 /// What every surface needs to write a request back: the product name, the
@@ -651,7 +567,6 @@ impl Forms {
 
 enum Row {
     Request(Box<dyn ErasedOperation>),
-    Stream(Box<dyn ErasedStream>),
     Local,
 }
 
@@ -661,66 +576,23 @@ struct Policy {
     default_read_deadline: Option<Duration>,
 }
 
-type RunRequest<'a, T> = Box<dyn FnOnce(RequestContext) -> OperationFuture<'a, T> + Send + 'a>;
+type RunRequest<'a> =
+    Box<dyn FnOnce(RequestContext) -> OperationFuture<'a, Answer<Value>> + Send + 'a>;
 
-struct PreparedAnswer<'a> {
-    policy: Policy,
-    run: Option<RunRequest<'a, Answer<Value>>>,
-}
-
-type OpenEvents<'a> = RunRequest<'a, Result<Box<dyn ErasedEvents>, Failure>>;
-
-enum RequestArguments<'a> {
-    Wire(&'a Value),
-    Decoded(Box<dyn Any + Send>),
-}
-
-impl RequestArguments<'_> {
-    fn decode<T: DeserializeOwned + Send + 'static>(self) -> Result<T, Failure> {
-        match self {
-            Self::Wire(arguments) => decode_request(arguments),
-            // The downcast failure returns the request itself. Never print caller data.
-            Self::Decoded(arguments) => {
-                let Ok(arguments) = arguments.downcast::<T>() else {
-                    return Err(Failure::new(
-                        FailureKind::Io,
-                        "operation argument type mismatch",
-                    ));
-                };
-                Ok(*arguments)
-            }
-        }
-    }
-}
+/// A decoded request's policy, and its execution once dispatch admits it.
+type PreparedAnswer<'a> = (Policy, RunRequest<'a>);
 
 trait ErasedOperation: Send + Sync {
     fn accepts_native_failure_code(&self, code: &str, kind: FailureKind) -> bool;
-    fn request_type(&self) -> TypeId;
-
     fn prepare_answer(
         &self,
-        arguments: RequestArguments<'_>,
+        arguments: &Value,
         declared: Access,
         default_read_deadline: Option<Duration>,
         caller: &Caller,
     ) -> Result<PreparedAnswer<'_>, Failure>;
-    fn streaming(&self, arguments: &Value) -> Result<bool, Failure>;
-    fn prepare_stream(
-        &self,
-        _arguments: &Value,
-        _declared: Access,
-        _default_read_deadline: Option<Duration>,
-        _caller: &Caller,
-    ) -> Result<Option<(Policy, OpenEvents<'_>)>, Failure> {
-        Ok(None)
-    }
 }
 struct RequestHandler<O>(O);
-struct TransferHandler<O>(O);
-
-fn decode_request<T: DeserializeOwned>(arguments: &Value) -> Result<T, Failure> {
-    serde_json::from_value(arguments.clone()).map_err(|error| bad_request(error.to_string()))
-}
 
 fn policy<O: Operation>(
     operation: &O,
@@ -772,106 +644,20 @@ impl<O: Operation> ErasedOperation for RequestHandler<O> {
         self.0.accepts_native_failure_code(code, kind)
     }
 
-    fn request_type(&self) -> TypeId {
-        TypeId::of::<O::Request>()
-    }
-
     fn prepare_answer(
-        &self,
-        arguments: RequestArguments<'_>,
-        declared: Access,
-        default_read_deadline: Option<Duration>,
-        caller: &Caller,
-    ) -> Result<PreparedAnswer<'_>, Failure> {
-        let request = arguments.decode()?;
-        let policy = policy(&self.0, &request, declared, default_read_deadline, caller);
-        Ok(PreparedAnswer {
-            policy,
-            run: Some(Box::new(move |context| {
-                answer_request(&self.0, request, context)
-            })),
-        })
-    }
-    fn streaming(&self, _arguments: &Value) -> Result<bool, Failure> {
-        Ok(false)
-    }
-}
-impl<O: TransferOperation> ErasedOperation for TransferHandler<O> {
-    fn accepts_native_failure_code(&self, code: &str, kind: FailureKind) -> bool {
-        self.0.accepts_native_failure_code(code, kind)
-    }
-
-    fn request_type(&self) -> TypeId {
-        TypeId::of::<<O as Operation>::Request>()
-    }
-
-    fn prepare_answer(
-        &self,
-        arguments: RequestArguments<'_>,
-        declared: Access,
-        default_read_deadline: Option<Duration>,
-        caller: &Caller,
-    ) -> Result<PreparedAnswer<'_>, Failure> {
-        let request = arguments.decode()?;
-        let policy = policy(&self.0, &request, declared, default_read_deadline, caller);
-        let run: Option<RunRequest<'_, Answer<Value>>> =
-            if TransferOperation::streaming(&self.0, &request) {
-                None
-            } else {
-                Some(Box::new(move |context| {
-                    answer_request(&self.0, request, context)
-                }))
-            };
-        Ok(PreparedAnswer { policy, run })
-    }
-    fn streaming(&self, arguments: &Value) -> Result<bool, Failure> {
-        let request = decode_request(arguments)?;
-        Ok(TransferOperation::streaming(&self.0, &request))
-    }
-    fn prepare_stream(
         &self,
         arguments: &Value,
         declared: Access,
         default_read_deadline: Option<Duration>,
         caller: &Caller,
-    ) -> Result<Option<(Policy, OpenEvents<'_>)>, Failure> {
-        let request = decode_request(arguments)?;
-        if !TransferOperation::streaming(&self.0, &request) {
-            return Ok(None);
-        }
+    ) -> Result<PreparedAnswer<'_>, Failure> {
+        let request: O::Request = serde_json::from_value(arguments.clone())
+            .map_err(|error| bad_request(error.to_string()))?;
         let policy = policy(&self.0, &request, declared, default_read_deadline, caller);
-        Ok(Some((
+        Ok((
             policy,
-            Box::new(move |context| Box::pin(open_events(&self.0, request, context))),
-        )))
-    }
-}
-trait ErasedStream: Send + Sync {
-    fn open(
-        &self,
-        arguments: Value,
-        context: RequestContext,
-    ) -> OperationFuture<'_, Result<Box<dyn ErasedEvents>, Failure>>;
-}
-async fn open_events<S: StreamOperation>(
-    stream: &S,
-    request: S::Request,
-    context: RequestContext,
-) -> Result<Box<dyn ErasedEvents>, Failure> {
-    let receiver = stream.open(request, context).await?;
-    Ok(Box::new(receiver))
-}
-impl<S: StreamOperation> ErasedStream for S {
-    fn open(
-        &self,
-        arguments: Value,
-        context: RequestContext,
-    ) -> OperationFuture<'_, Result<Box<dyn ErasedEvents>, Failure>> {
-        Box::pin(async move {
-            let request = serde_json::from_value(arguments)
-                .map_err(|error| bad_request(error.to_string()))?;
-            open_events(self, request, context).await
-        })
+            Box::new(move |context| answer_request(&self.0, request, context)),
+        ))
     }
 }
 
@@ -901,7 +687,8 @@ pub(crate) const GLOBAL_FLAGS: [&str; 7] = [
 /// Immutable declarations, schemas and presentation, independent of handlers.
 pub struct OperationDeclarations {
     pub(crate) forms: Arc<Forms>,
-    renderers: Vec<Presentation>,
+    /// Each row's answer renderer, in declaration order; none for a local row.
+    renderers: Vec<Option<Renderer>>,
     deadlines: Deadlines,
     failure_codes: BTreeMap<String, FailureKind>,
     default_operation: Option<DefaultOperation>,
@@ -912,11 +699,6 @@ struct DefaultOperation {
 }
 type Renderer =
     Box<dyn Fn(Value, Option<TextStyle>) -> Result<Option<String>, Failure> + Send + Sync>;
-#[derive(Default)]
-struct Presentation {
-    answer: Option<Renderer>,
-    event: Option<Renderer>,
-}
 /// Builds the declaration owner before real runtime handlers are bound.
 pub struct DeclarationsBuilder {
     pub(crate) declarations: OperationDeclarations,
@@ -1001,40 +783,13 @@ impl OperationDeclarations {
     pub(crate) fn forms(&self) -> &Arc<Forms> {
         &self.forms
     }
-    pub fn render_event(
-        &self,
-        operation: &str,
-        event: Value,
-        style: TextStyle,
-    ) -> Result<String, Failure> {
-        let index = self
-            .index(operation)
-            .ok_or_else(|| bad_request(format!("{operation} is not a stream")))?;
-        if self.descriptions()[index].spec.kind != OperationKind::Stream
-            && self.descriptions()[index].event_schema.is_none()
-        {
-            return Err(bad_request(format!("{operation} is not a stream")));
-        }
-        self.renderers[index]
-            .event
-            .as_ref()
-            .expect("stream declaration has a renderer")(event, Some(style))
-        .map(|text| text.expect("text style requests rendering"))
-    }
     fn answer_renderer(&self, operation: &str) -> Result<&Renderer, Failure> {
         let index = self
             .index(operation)
             .ok_or_else(|| bad_request(format!("{operation} has no answer to render")))?;
-        if !matches!(
-            self.descriptions()[index].spec.kind,
-            OperationKind::Request { .. }
-        ) {
-            return Err(bad_request(format!("{operation} has no answer to render")));
-        }
-        Ok(self.renderers[index]
-            .answer
+        self.renderers[index]
             .as_ref()
-            .expect("request declaration has a renderer"))
+            .ok_or_else(|| bad_request(format!("{operation} has no answer to render")))
     }
     /// Decode a response through its declared type without rendering text or
     /// modifying the original answer or envelope. Failures carry no response value.
@@ -1237,9 +992,6 @@ impl DeclarationsBuilder {
         let spec = self
             .spec_named(&name)
             .ok_or_else(|| bad_request(format!("unknown operation {name}")))?;
-        if matches!(spec.kind, OperationKind::Stream) {
-            return Err(bad_request("a stream cannot be the default operation"));
-        }
         if spec.command.is_empty() {
             return Err(bad_request(
                 "the default operation needs a command-line surface",
@@ -1317,61 +1069,8 @@ impl DeclarationsBuilder {
                 cli_stdin,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: schema_for!(Answer<R>).to_value(),
-                event_schema: None,
             },
-            Presentation {
-                answer: Some(renderer(render)),
-                event: None,
-            },
-        )
-    }
-    pub fn declare_stream<A: JsonSchema, E: Serialize + DeserializeOwned + JsonSchema + 'static>(
-        &mut self,
-        spec: OperationSpec,
-        render: fn(&E, TextStyle) -> String,
-    ) -> Result<(), Failure> {
-        if spec.kind != OperationKind::Stream {
-            return Err(bad_request("stream declaration needs a stream kind"));
-        }
-        self.add(
-            OperationDescription {
-                spec,
-                cli_stdin: false,
-                input_schema: schema_for!(A).to_value(),
-                output_schema: schema_for!(E).to_value(),
-                event_schema: None,
-            },
-            Presentation {
-                answer: None,
-                event: Some(renderer(render)),
-            },
-        )
-    }
-    pub fn declare_transfer<
-        A: JsonSchema,
-        R: Serialize + DeserializeOwned + JsonSchema + 'static,
-        E: Serialize + DeserializeOwned + JsonSchema + 'static,
-    >(
-        &mut self,
-        spec: OperationSpec,
-        answer: fn(&R, TextStyle) -> String,
-        event: fn(&E, TextStyle) -> String,
-    ) -> Result<(), Failure> {
-        if !matches!(spec.kind, OperationKind::Request { .. }) {
-            return Err(bad_request("transfer declaration needs a request kind"));
-        }
-        self.add(
-            OperationDescription {
-                spec,
-                cli_stdin: false,
-                input_schema: schema_for!(A).to_value(),
-                output_schema: schema_for!(Answer<R>).to_value(),
-                event_schema: Some(schema_for!(E).to_value()),
-            },
-            Presentation {
-                answer: Some(renderer(answer)),
-                event: Some(renderer(event)),
-            },
+            Some(renderer(render)),
         )
     }
     pub fn declare_local<A: JsonSchema>(&mut self, spec: OperationSpec) -> Result<(), Failure> {
@@ -1384,15 +1083,14 @@ impl DeclarationsBuilder {
                 cli_stdin: false,
                 input_schema: schema_for!(A).to_value(),
                 output_schema: Value::Bool(true),
-                event_schema: None,
             },
-            Presentation::default(),
+            None,
         )
     }
     fn add(
         &mut self,
         description: OperationDescription,
-        renderer: Presentation,
+        renderer: Option<Renderer>,
     ) -> Result<(), Failure> {
         let spec = &description.spec;
         let product = &self.declarations.forms.product;
@@ -1541,78 +1239,19 @@ impl OperationTable {
             name,
             schema_for!(O::Request).to_value(),
             schema_for!(Answer<O::Response>).to_value(),
-            true,
-            None,
         )?;
         self.rows[index] = Some(Row::Request(Box::new(RequestHandler(operation))));
         Ok(())
     }
-    pub fn bind_stream<S: StreamOperation>(
-        &mut self,
-        name: &str,
-        stream: S,
-    ) -> Result<(), Failure> {
-        let index = self.binding(
-            name,
-            schema_for!(S::Request).to_value(),
-            schema_for!(S::Event).to_value(),
-            false,
-            None,
-        )?;
-        self.rows[index] = Some(Row::Stream(Box::new(stream)));
-        Ok(())
-    }
-    pub fn bind_transfer<O: TransferOperation>(
-        &mut self,
-        name: &str,
-        operation: O,
-    ) -> Result<(), Failure> {
-        let index = self.binding(
-            name,
-            schema_for!(<O as Operation>::Request).to_value(),
-            schema_for!(Answer<O::Response>).to_value(),
-            true,
-            Some(schema_for!(O::Event).to_value()),
-        )?;
-        self.rows[index] = Some(Row::Request(Box::new(TransferHandler(operation))));
-        Ok(())
-    }
-    /// Decide event delivery from the checked request type, never JSON field names.
-    pub fn streaming(&self, request: &RunnableRequest) -> Result<bool, Failure> {
-        let (_, row) = self.row(&request.operation).ok_or_else(|| {
-            bad_request(format!(
-                "unknown or unbound operation {}",
-                request.operation
-            ))
-        })?;
-        match row {
-            Row::Request(operation) => operation.streaming(&request.arguments),
-            Row::Stream(_) => Ok(true),
-            Row::Local => Ok(false),
-        }
-    }
-    fn binding(
-        &self,
-        name: &str,
-        input: Value,
-        output: Value,
-        request: bool,
-        event_schema: Option<Value>,
-    ) -> Result<usize, Failure> {
+    fn binding(&self, name: &str, input: Value, output: Value) -> Result<usize, Failure> {
         let index = self
             .declarations
             .index(name)
             .ok_or_else(|| bad_request(format!("unknown operation {name}")))?;
         let description = &self.declarations.descriptions()[index];
-        let kind_matches = if request {
-            matches!(description.spec.kind, OperationKind::Request { .. })
-        } else {
-            description.spec.kind == OperationKind::Stream
-        };
-        if !kind_matches
+        if !matches!(description.spec.kind, OperationKind::Request { .. })
             || description.input_schema != input
             || description.output_schema != output
-            || description.event_schema != event_schema
         {
             return Err(bad_request(format!(
                 "binding {name} does not match its declared kind and schemas"
@@ -1649,48 +1288,6 @@ impl OperationTable {
         self.call_with(request, via, caller, None, cancellation)
             .await
     }
-
-    /// Let an authenticated native transport inspect the same typed arguments
-    /// used for finite execution. `Break` serves the request in the transport;
-    /// `Continue` supplies its caller and effective deadline to normal dispatch.
-    /// The hook can inspect the original envelope and cannot replace its arguments.
-    pub async fn call_with_admission<A: DeserializeOwned + Send + 'static, B>(
-        &self,
-        mut request: RunnableRequest,
-        via: Via,
-        cancellation: CancellationToken,
-        admit: impl FnOnce(&A, &RunnableRequest) -> ControlFlow<B, (Caller, Deadline)>,
-    ) -> Result<ControlFlow<B, Answer<Value>>, serde_json::Error> {
-        let Some((_, Row::Request(operation))) = self.row(&request.operation) else {
-            return Ok(ControlFlow::Continue(Answer::error(bad_request(
-                "native admission requires a bound request operation",
-            ))));
-        };
-        if operation.request_type() != TypeId::of::<A>() {
-            return Ok(ControlFlow::Continue(Answer::error(Failure::new(
-                FailureKind::Io,
-                "operation argument type mismatch",
-            ))));
-        }
-        let arguments = A::deserialize(&request.arguments)?;
-        let (caller, deadline) = match admit(&arguments, &request) {
-            ControlFlow::Break(output) => return Ok(ControlFlow::Break(output)),
-            ControlFlow::Continue(admission) => admission,
-        };
-        request.deadline = deadline;
-        Ok(ControlFlow::Continue(
-            self.call_bound(
-                request,
-                via,
-                caller,
-                None,
-                cancellation,
-                Some(Box::new(arguments)),
-            )
-            .await,
-        ))
-    }
-
     pub(crate) async fn call_with(
         &self,
         request: RunnableRequest,
@@ -1699,23 +1296,10 @@ impl OperationTable {
         metadata: Option<Value>,
         cancellation: CancellationToken,
     ) -> Answer<Value> {
-        self.call_bound(request, via, caller, metadata, cancellation, None)
-            .await
-    }
-
-    async fn call_bound(
-        &self,
-        request: RunnableRequest,
-        via: Via,
-        caller: Caller,
-        metadata: Option<Value>,
-        cancellation: CancellationToken,
-        arguments: Option<Box<dyn Any + Send>>,
-    ) -> Answer<Value> {
         let request = request.scoped_to(&caller);
         let authorship = caller.authorship.clone();
         let mut answer = self
-            .dispatch(request, via, caller, metadata, cancellation, arguments)
+            .dispatch(request, via, caller, metadata, cancellation)
             .await;
         if answer.envelope.caller.is_none() {
             answer.envelope.caller = authorship;
@@ -1763,15 +1347,9 @@ impl OperationTable {
         {
             return Err(bad_request(format!("unknown argument {key}")));
         }
-        if !matches!(row, Row::Request(_)) && description.spec.access > caller.access {
-            return Err(Failure::new(
-                FailureKind::Refused,
-                format!(
-                    "{} needs {} access",
-                    description.spec.name,
-                    description.spec.access.name()
-                ),
-            ));
+        // A request row's access is checked once its typed policy is known.
+        if matches!(row, Row::Local) && description.spec.access > caller.access {
+            return Err(access_failure(&description.spec, description.spec.access));
         }
         Ok((description, row))
     }
@@ -1821,24 +1399,19 @@ impl OperationTable {
         caller: Caller,
         metadata: Option<Value>,
         cancellation: CancellationToken,
-        arguments: Option<Box<dyn Any + Send>>,
     ) -> Answer<Value> {
         let (description, row) = match self.check_request(&request, &caller) {
             Ok(checked) => checked,
             Err(failure) => return Answer::error(failure),
         };
         let Row::Request(operation) = row else {
-            return Answer::error(bad_request(match row {
-                Row::Stream(_) => format!("{} is a stream; open it", request.operation),
-                _ => format!("{} runs in the calling process", request.operation),
-            }));
+            return Answer::error(bad_request(format!(
+                "{} runs in the calling process",
+                request.operation
+            )));
         };
-        let arguments = arguments.map_or(
-            RequestArguments::Wire(&request.arguments),
-            RequestArguments::Decoded,
-        );
-        let prepared = match operation.prepare_answer(
-            arguments,
+        let (mut policy, run) = match operation.prepare_answer(
+            &request.arguments,
             description.spec.access,
             self.deadlines.get(description.spec.latency),
             &caller,
@@ -1846,16 +1419,12 @@ impl OperationTable {
             Ok(prepared) => prepared,
             Err(failure) => return Answer::error(failure),
         };
-        let PreparedAnswer { mut policy, run } = prepared;
         policy.access = policy
             .access
             .max(self.call_access(&request.operation, &request.arguments));
         if policy.access > caller.access() {
             return Answer::error(access_failure(&description.spec, policy.access));
         }
-        let Some(run) = run else {
-            return Answer::error(stream_transport_required());
-        };
         if cancellation.is_cancelled() {
             return Answer::error(Failure::new(FailureKind::Cancelled, "request cancelled"));
         }
@@ -1874,73 +1443,6 @@ impl OperationTable {
             Err(failure) => Answer::error(failure),
         }
     }
-    /// Open ordinary streams or the event delivery of a transfer request.
-    /// Opening and every late event share one absolute deadline and cancellation.
-    pub async fn open_stream(
-        &self,
-        request: RunnableRequest,
-        via: Via,
-        caller: Caller,
-        cancellation: CancellationToken,
-    ) -> Result<Events, Failure> {
-        let request = request.scoped_to(&caller);
-        let (description, row) = self.check_request(&request, &caller)?;
-        let declared_deadline = self.deadlines.get(description.spec.latency);
-        let no_event_delivery = || {
-            bad_request(format!(
-                "{} does not select event delivery",
-                request.operation
-            ))
-        };
-        let (mut policy, transfer) = match row {
-            Row::Stream(_) => (
-                Policy {
-                    access: description.spec.access,
-                    read_phase: true,
-                    default_read_deadline: declared_deadline,
-                },
-                None,
-            ),
-            Row::Request(operation) => {
-                let Some((policy, open)) = operation.prepare_stream(
-                    &request.arguments,
-                    description.spec.access,
-                    declared_deadline,
-                    &caller,
-                )?
-                else {
-                    return Err(no_event_delivery());
-                };
-                (policy, Some(open))
-            }
-            Row::Local => return Err(no_event_delivery()),
-        };
-        policy.access = policy
-            .access
-            .max(self.call_access(&request.operation, &request.arguments));
-        if policy.access > caller.access() {
-            return Err(access_failure(&description.spec, policy.access));
-        }
-        if cancellation.is_cancelled() {
-            return Err(Failure::new(FailureKind::Cancelled, "request cancelled"));
-        }
-        let context = self.context(&request, via, caller, None, cancellation, &policy);
-        let guard = context.cancellation.clone().drop_guard();
-        let open = match (row, transfer) {
-            (Row::Stream(stream), None) => stream.open(request.arguments.clone(), context.clone()),
-            (Row::Request(_), Some(open)) => open(context.clone()),
-            _ => unreachable!("opening requires event delivery"),
-        };
-        let events = tokio::select! { biased; failure = context.wait_for_read_stop() => Err(failure), events = open => events }?;
-        Ok(Events {
-            events: Some(events),
-            context,
-            declarations: self.declarations.clone(),
-            done: false,
-            _guard: guard,
-        })
-    }
-
     fn checked_answer(
         &self,
         answer: Answer<Value>,
@@ -1985,11 +1487,6 @@ fn access_failure(spec: &OperationSpec, access: Access) -> Failure {
     Failure::new(
         FailureKind::Refused,
         format!("{} needs {} access", spec.name, access.name()),
-    )
-}
-fn stream_transport_required() -> Failure {
-    bad_request(
-        "event delivery requires a streaming transport; request a bounded page for this call",
     )
 }
 

@@ -1,4 +1,4 @@
-//! Benchmarks that compare two builds on the same inputs.
+//! Benchmarks that measure builds on the same inputs.
 //!
 //! A project lists its corpus as [`Candidate`] files, each with a stratum
 //! (an origin, a format era…) and the group it is drawn with (a session with
@@ -9,11 +9,8 @@
 //!
 //! [`measure`] runs one measured process under the caller's memory limit in
 //! a transient systemd unit and reads the unit's own accounting.
-//! [`interleave`] runs the builds in turn, A B A B …, and [`report`] compares
-//! them per figure: the ratio of medians with its range, or no difference
-//! when the two builds' ranges overlap. Host load is recorded with every
-//! repetition and gates nothing. [`record`] keeps the result in the history
-//! store.
+//! [`LoadMonitor`] observes host load during a measurement, which gates
+//! nothing. [`record`] keeps a result in the history store.
 use crate::history::Store;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -425,10 +422,8 @@ pub fn hash_file(path: &Path) -> io::Result<String> {
     Ok(h.finalize().to_hex().to_string())
 }
 
-mod compare;
 mod load;
 mod measure;
-pub use compare::{Arm, Figure, Kind, Repetition, compare, interleave, report, summarize};
 pub use load::{LoadInterval, LoadMonitor};
 pub use measure::{Accounting, Limit, Measured, Process, measure};
 
@@ -466,8 +461,7 @@ CREATE TABLE IF NOT EXISTS bench_results (
     head TEXT,
     dirty TEXT,
     recorded_ms INTEGER NOT NULL,
-    -- the result document: for a comparison, the limit, the builds, every
-    -- repetition with its unit accounting and host load, and the comparison
+    -- the project's own result document
     result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bench_results_by_project ON bench_results (project, id);
@@ -486,8 +480,7 @@ pub struct BenchResult {
     pub result: Value,
 }
 
-/// Records a result document (from [`report`], or a project's own) against
-/// the checkout's commit.
+/// Records a project's result document against the checkout's commit.
 pub fn record(
     store: &Store,
     checkout: &Path,

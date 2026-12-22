@@ -1,6 +1,6 @@
-//! MCP tools grouped from the table, streams and local rows.
+//! MCP tools grouped from the table, and local rows.
 use crate::checks;
-use crate::cli::{SocketLine, cli, cli_write};
+use crate::cli::cli;
 use command_surface::*;
 use proptest::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -27,39 +27,6 @@ impl Operation for Echo {
             Answer::ok(Text {
                 text: format!("{name}: {}", request.text),
             })
-        })
-    }
-}
-
-/// Counts to the number in its text, one event each.
-struct Follow;
-fn follow_spec() -> OperationSpec {
-    OperationSpec {
-        kind: OperationKind::Stream,
-        ..OperationSpec::request("follow", &["follow"], "", "Follow changes", "A live stream")
-    }
-}
-fn follow_render_event(event: &u64, _style: TextStyle) -> String {
-    format!("event {event}\n")
-}
-impl StreamOperation for Follow {
-    type Request = Text;
-    type Event = u64;
-
-    fn open(
-        &self,
-        request: Text,
-        _: RequestContext,
-    ) -> OperationFuture<'_, Result<EventReceiver<u64>, Failure>> {
-        Box::pin(async move {
-            let count: u64 = request.text.parse().map_err(|error| {
-                Failure::new(FailureKind::BadValue, format!("not a count: {error}"))
-            })?;
-            let (sender, receiver) = tokio::sync::mpsc::channel(8);
-            for n in 1..=count {
-                sender.try_send(Ok(n)).unwrap();
-            }
-            Ok(receiver)
         })
     }
 }
@@ -101,50 +68,6 @@ impl Operation for WhoAmI {
                 RunnableRequest::new("find", json!({"text": "more"}), "r-2"),
             )
         })
-    }
-}
-
-/// Runs until it is cancelled.
-struct Wait;
-fn wait_spec() -> OperationSpec {
-    OperationSpec::request("wait", &["wait"], "inspect", "Wait", "Never finishes")
-}
-fn wait_render_text(text: &Text, _style: TextStyle) -> String {
-    text.text.clone()
-}
-impl Operation for Wait {
-    type Request = Text;
-    type Response = Text;
-
-    fn execute(&self, _: Text, _: RequestContext) -> OperationFuture<'_, Answer<Text>> {
-        Box::pin(std::future::pending())
-    }
-}
-
-/// Sends what the test gives it, as it gives it.
-struct Ticks(std::sync::Mutex<Option<EventReceiver<u64>>>);
-fn ticks_spec() -> OperationSpec {
-    OperationSpec {
-        kind: OperationKind::Stream,
-        ..OperationSpec::request("ticks", &["ticks"], "", "Live ticks", "A live stream")
-    }
-}
-fn ticks_render_event(event: &u64, _style: TextStyle) -> String {
-    format!("tick {event}\n")
-}
-impl StreamOperation for Ticks {
-    type Request = Text;
-    type Event = u64;
-
-    fn open(
-        &self,
-        _: Text,
-        _: RequestContext,
-    ) -> OperationFuture<'_, Result<EventReceiver<u64>, Failure>> {
-        let receiver = self.0.lock().unwrap().take();
-        Box::pin(
-            async move { receiver.ok_or_else(|| Failure::new(FailureKind::Io, "opened twice")) },
-        )
     }
 }
 
@@ -194,9 +117,6 @@ fn declarations() -> DeclarationsBuilder {
             .unwrap();
     }
     declarations
-        .declare_stream::<Text, u64>(follow_spec(), follow_render_event)
-        .unwrap();
-    declarations
         .declare_local::<Text>(OperationSpec {
             kind: OperationKind::Local,
             http_route: None,
@@ -214,9 +134,6 @@ fn declarations() -> DeclarationsBuilder {
         .declare::<Text, Text>(who_am_i_spec(), who_am_i_render_text)
         .unwrap();
     declarations
-        .declare::<Text, Text>(wait_spec(), wait_render_text)
-        .unwrap();
-    declarations
 }
 fn table_with_options(options: impl IntoIterator<Item = RequestOption>) -> OperationTable {
     let mut declarations = declarations();
@@ -227,9 +144,7 @@ fn table_with_options(options: impl IntoIterator<Item = RequestOption>) -> Opera
     for &(name, _, _) in ECHO_ROWS {
         table.bind(name, Echo(name.into())).unwrap();
     }
-    table.bind_stream("follow", Follow).unwrap();
     table.bind("whoami", WhoAmI).unwrap();
-    table.bind("wait", Wait).unwrap();
     table
 }
 fn table() -> OperationTable {
@@ -620,23 +535,19 @@ async fn tool_calls_name_their_operation() {
                 .starts_with("error (bad_request")
         );
     }
-    let unknown = call(&table, "example_follow", json!({})).await;
+    let unknown = call(&table, "example_absent", json!({})).await;
     assert_eq!(unknown["error"]["code"], -32602);
 }
 
 #[tokio::test]
-async fn streams_and_local_rows_are_not_tools() {
+async fn local_rows_are_not_tools() {
     let table = table();
     let names: Vec<String> = table
         .mcp_tools()
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
-    assert!(
-        !names
-            .iter()
-            .any(|n| n.contains("follow") || n.contains("install"))
-    );
+    assert!(!names.iter().any(|n| n.contains("install")));
     let local = table
         .call(
             RunnableRequest::new("install", json!({"text": "x"}), "r-1"),
@@ -650,88 +561,7 @@ async fn streams_and_local_rows_are_not_tools() {
         .unwrap();
     assert_eq!(parsed.kind, OperationKind::Local);
     assert!(!table.help().contains("install"));
-    assert!(
-        table
-            .help()
-            .contains("example follow --text TEXT  Follow changes")
-    );
-}
-
-#[tokio::test]
-async fn streams_reach_the_command_line_and_the_socket() {
-    let table = table();
-    let printed = cli(
-        &table,
-        &["follow", "--text", "3"].map(str::to_string),
-        "r-1",
-        CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(printed.stdout, "event 1\nevent 2\nevent 3\n");
-    assert_eq!(printed.exit_code, 0);
-    let json = cli(
-        &table,
-        &["follow", "--text", "2", "--json"].map(str::to_string),
-        "r-1",
-        CancellationToken::new(),
-    )
-    .await;
-    let lines: Vec<SocketLine> = json
-        .stdout
-        .lines()
-        .map(|line| SocketLine::parse(line).unwrap())
-        .collect();
-    assert_eq!(lines[0], SocketLine::Event(json!(1)));
-    assert_eq!(lines[1], SocketLine::Event(json!(2)));
-    assert!(matches!(&lines[2], SocketLine::End(answer) if !answer.is_error()));
-
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
-    let request = RunnableRequest::new("follow", json!({"text": "2"}), "r-1");
-    let reading = async {
-        client
-            .write_all(format!("{}\n", serde_json::to_string(&request).unwrap()).as_bytes())
-            .await
-            .unwrap();
-        let mut reader = BufReader::new(client);
-        let mut received = vec![];
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let parsed = SocketLine::parse(&line).unwrap();
-            let end = matches!(parsed, SocketLine::End(_));
-            received.push(parsed);
-            if end {
-                break;
-            }
-        }
-        received
-    };
-    let ((), received) = tokio::join!(
-        async {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                table.serve_socket(server),
-            )
-            .await
-            .expect("socket server must exit after disconnect")
-            .unwrap();
-        },
-        reading
-    );
-    assert_eq!(received.len(), 3);
-    assert_eq!(received[1], SocketLine::Event(json!(2)));
-
-    let http = table
-        .http(
-            http::Request::post("/v1/follow")
-                .header("content-type", "application/json")
-                .body(serde_json::to_vec(&request).unwrap())
-                .unwrap(),
-            CancellationToken::new(),
-        )
-        .await;
-    assert_eq!(http.status(), 400);
+    assert!(table.help().contains("example find --text TEXT  Run find"));
 }
 
 #[derive(Clone, Debug)]
@@ -770,7 +600,7 @@ proptest! {
                     .unwrap(),
                 _ => {
                     let mut spec = OperationSpec::request(name.as_str(), &[name.as_str()], "", "Echo", "Generated");
-                    spec.kind = OperationKind::Stream;
+                    spec.kind = OperationKind::Local;
                     table.declare::<Text, Text>(spec, echo_render_text).unwrap_err();
                 }
             }
@@ -802,65 +632,12 @@ async fn commands_list_reads_back_as_descriptions() {
     let specs: Vec<&OperationSpec> = read.iter().map(|d| &d.spec).collect();
     let expected: Vec<&OperationSpec> = table.descriptions().iter().map(|d| &d.spec).collect();
     assert_eq!(specs, expected);
-    assert_eq!(read[5].spec.kind, OperationKind::Stream);
+    assert_eq!(read[5].spec.kind, OperationKind::Local);
     assert_eq!(read[1].spec.tool(), Some("query"));
 }
 
-#[tokio::test]
-async fn zero_event_stream_prints_nothing_and_succeeds() {
-    let table = table();
-    let cli = cli(
-        &table,
-        &["follow", "--text", "0"].map(str::to_string),
-        "r-1",
-        CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(
-        (cli.stdout.as_str(), cli.stderr.as_str(), cli.exit_code),
-        ("", "", 0)
-    );
-}
-
-#[tokio::test]
-async fn stream_lines_print_as_they_arrive() {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let (sender, receiver) = tokio::sync::mpsc::channel(4);
-    let mut declarations = OperationDeclarations::builder("example", Deadlines::default());
-    declarations
-        .declare_stream::<Text, u64>(ticks_spec(), ticks_render_event)
-        .unwrap();
-    let mut table = OperationTable::new(declarations.finish());
-    table
-        .bind_stream("ticks", Ticks(std::sync::Mutex::new(Some(receiver))))
-        .unwrap();
-    let (mut stdout, reading) = tokio::io::duplex(1024);
-    let mut stderr = Vec::new();
-    let args = ["ticks".to_string(), "--text".into(), "x".into()];
-    let running = cli_write(
-        &table,
-        &args,
-        "r-1",
-        Caller::default(),
-        CancellationToken::new(),
-        &mut stdout,
-        &mut stderr,
-    );
-    let watching = async {
-        let mut lines = BufReader::new(reading).lines();
-        sender.send(Ok(1)).await.unwrap();
-        // The first line arrives while the stream is still open.
-        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("tick 1"));
-        sender.send(Ok(2)).await.unwrap();
-        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("tick 2"));
-        drop(sender);
-    };
-    let (exit, ()) = tokio::join!(running, watching);
-    assert_eq!(exit.unwrap(), 0);
-}
-
 /// The evidence of a shared Codex MCP server, as a product's transport
-/// gathers it for its socket peer.
+/// gathers it for its peer.
 fn shared_server() -> Caller {
     Caller::default().with_evidence(CallerEvidence {
         harness: Some(Harness::new("codex").unwrap()),
@@ -870,64 +647,27 @@ fn shared_server() -> Caller {
     })
 }
 
-/// Send `lines` over a socket served for `caller`, then read `replies`
-/// lines back before closing.
-async fn socket_exchange(
-    table: &OperationTable,
-    caller: Caller,
-    lines: &[&str],
-    replies: usize,
-) -> Vec<Value> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let (client, server) = tokio::net::UnixStream::pair().unwrap();
-    let talking = async {
-        let (reading, mut writing) = client.into_split();
-        let mut read = BufReader::new(reading).lines();
-        for line in lines {
-            writing.write_all(line.as_bytes()).await.unwrap();
-        }
-        let mut received = vec![];
-        for _ in 0..replies {
-            received.push(serde_json::from_str(&read.next_line().await.unwrap().unwrap()).unwrap());
-        }
-        drop(writing);
-        received
-    };
-    let (served, received) = tokio::join!(table.serve_socket_as(server, caller), talking);
-    served.unwrap();
-    received
-}
-
-fn whoami(id: u64, meta: Value) -> String {
-    format!(
-        "{}\n",
-        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
-            "name": "example_inspect",
-            "arguments": {"operation": "whoami", "arguments": {"text": "x"}, "request_id": "r-1"},
-            "_meta": meta
-        }})
-    )
+/// The text of a `whoami` call from a shared server, carrying `meta`.
+async fn whoami(table: &OperationTable, meta: Value) -> String {
+    let message = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+        "name": "example_inspect",
+        "arguments": {"operation": "whoami", "arguments": {"text": "x"}, "request_id": "r-1"},
+        "_meta": meta
+    }});
+    let reply = table
+        .mcp_as(message, shared_server(), CancellationToken::new())
+        .await;
+    assert_eq!(reply["id"], 4);
+    reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 #[tokio::test]
-async fn socket_carries_mcp_messages() {
+async fn an_mcp_call_is_authored_by_the_session_its_metadata_names() {
     let table = table();
-    let call = whoami(4, json!({"session": "codex:thread-3"}));
-    let replies = socket_exchange(
-        &table,
-        shared_server(),
-        &[
-            &call,
-            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-        ],
-        1,
-    )
-    .await;
-    let reply = &replies[0];
-    assert_eq!(reply["id"], 4);
-    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-    // The call is authored by the session its own metadata names, through
-    // the same gathering as a stdio MCP server.
+    let text = whoami(&table, json!({"session": "codex:thread-3"})).await;
     assert!(
         text.starts_with(r#"Mcp agent:codex:thread-3 {"session":"codex:thread-3"}"#),
         "{text}"
@@ -938,67 +678,8 @@ async fn socket_carries_mcp_messages() {
         "{text}"
     );
     // Without its own identity, a shared server's call is the harness.
-    let replies = socket_exchange(&table, shared_server(), &[&whoami(5, json!({}))], 1).await;
-    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    let text = whoami(&table, json!({})).await;
     assert!(text.starts_with("Mcp agent:codex {}"), "{text}");
-    // A stdio server calling `mcp_as` with the same evidence agrees.
-    let stdio: Value =
-        serde_json::from_str(&whoami(6, json!({"session": "codex:thread-3"}))).unwrap();
-    let stdio = table
-        .mcp_as(stdio, shared_server(), CancellationToken::new())
-        .await;
-    let text = stdio["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("Mcp agent:codex:thread-3 "), "{text}");
-}
-
-#[tokio::test]
-async fn socket_cancellation_answers_nothing_for_the_cancelled_call() {
-    let table = table();
-    let wait = format!(
-        "{}\n",
-        json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {
-            "name": "example_inspect",
-            "arguments": {"operation": "wait", "arguments": {"text": "x"}, "request_id": "r-9"}
-        }})
-    );
-    let other = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":8}}\n";
-    let cancel = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":9}}\n";
-    let next = whoami(10, json!({}));
-    // A cancellation of another request leaves the call running; its own
-    // cancels it, and the only reply is the next call's.
-    let replies =
-        socket_exchange(&table, Caller::default(), &[&wait, other, cancel, &next], 1).await;
-    assert_eq!(replies[0]["id"], 10);
-}
-
-#[tokio::test]
-async fn a_partial_line_does_not_hold_up_the_running_call() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let table = table();
-    let (client, server) = tokio::net::UnixStream::pair().unwrap();
-    let talking = async {
-        let (reading, mut writing) = client.into_split();
-        let mut read = BufReader::new(reading).lines();
-        // The call and the first half of a notification arrive together; the
-        // call is answered while the notification's line is still open.
-        let call = whoami(11, json!({}));
-        writing
-            .write_all(format!("{call}{{\"jsonrpc\":\"2.0\",\"meth").as_bytes())
-            .await
-            .unwrap();
-        let reply: Value = serde_json::from_str(&read.next_line().await.unwrap().unwrap()).unwrap();
-        writing
-            .write_all(b"od\":\"notifications/initialized\"}\n")
-            .await
-            .unwrap();
-        drop(writing);
-        // The notification gets no reply; the connection then ends.
-        assert!(read.next_line().await.unwrap().is_none());
-        reply
-    };
-    let (served, reply) = tokio::join!(table.serve_socket(server), talking);
-    served.unwrap();
-    assert_eq!(reply["id"], 11);
 }
 
 #[tokio::test]

@@ -23,7 +23,7 @@ nats = []
 # The machine-wide SQLite history of runs, tests and diagnostics.
 history = ["runner", "dep:rusqlite", "dep:zstd"]
 # Benchmarks: a stratified sample of a corpus drawn once, measured processes
-# under a memory limit in systemd units, and builds compared by their ranges.
+# under a memory limit in systemd units, and recorded results.
 bench = ["history"]
 # `wait::until_async`, sleeping on the tokio timer.
 tokio = ["dep:tokio"]

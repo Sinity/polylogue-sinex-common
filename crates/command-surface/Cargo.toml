@@ -29,7 +29,7 @@ query-language = { path = "../query-language" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"], optional = true }
+tokio = { version = "1", features = ["macros", "time"], optional = true }
 tokio-util = { version = "0.7", features = ["rt"], optional = true }
 ts-rs = { version = "11", optional = true, features = ["serde-compat", "no-serde-warnings"] }
 
@@ -39,7 +39,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = ">=0.32, <0.41", features = ["bundled"] }
 tempfile = "3"
 proptest = "1"
-tokio = { version = "1", features = ["test-util", "net"] }
+tokio = { version = "1", features = ["rt", "sync", "test-util"] }
 
 # One integration-test binary per crate: each test file is a module of
 # tests/main.rs, so the crate and its dependencies link once.

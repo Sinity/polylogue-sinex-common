@@ -146,9 +146,7 @@ fn declarations() -> DeclarationsBuilder {
     }
     declarations
 }
-fn table_with_declarations(
-    declarations: DeclarationsBuilder,
-) -> (OperationTable, Arc<AtomicU64>, Arc<AtomicU64>) {
+fn table_with_declarations(declarations: DeclarationsBuilder) -> (OperationTable, Arc<AtomicU64>) {
     let writes = Arc::new(AtomicU64::new(0));
     let active = Arc::new(AtomicU64::new(0));
     let mut table = OperationTable::new(declarations.finish());
@@ -164,9 +162,9 @@ fn table_with_declarations(
             )
             .unwrap();
     }
-    (table, writes, active)
+    (table, active)
 }
-fn table() -> (OperationTable, Arc<AtomicU64>, Arc<AtomicU64>) {
+fn table() -> (OperationTable, Arc<AtomicU64>) {
     table_with_declarations(declarations())
 }
 
@@ -193,14 +191,6 @@ async fn http(table: &OperationTable, request: &RunnableRequest) -> http::Respon
         )
         .await
 }
-async fn socket(table: &OperationTable, request: &RunnableRequest) -> Answer<Value> {
-    let (client, server) = tokio::net::UnixStream::pair().unwrap();
-    let serving = table.serve_socket(server);
-    let calling = table.socket_call(client, request, CancellationToken::new());
-    let (answer, result) = tokio::join!(calling, serving);
-    result.unwrap();
-    answer
-}
 /// The MCP call of `request` asking for rows as JSON, so its structured
 /// content is the whole answer.
 async fn mcp(table: &OperationTable, request: &RunnableRequest) -> Value {
@@ -218,7 +208,7 @@ async fn mcp(table: &OperationTable, request: &RunnableRequest) -> Value {
 
 #[tokio::test]
 async fn surface_parity_and_typed_output_schema() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     for text in ["hello", "invalid", "reasoned", "001", "empty", "degraded"] {
         let request = request(text);
         let expected = table
@@ -237,7 +227,6 @@ async fn surface_parity_and_typed_output_schema() {
         );
         assert_eq!(cli.stderr, "");
         assert_eq!(cli.exit_code, expected.exit_code());
-        assert_eq!(socket(&table, &request).await, expected);
         let http = http(&table, &request).await;
         assert_eq!(http.status().as_u16(), expected.http_status().unwrap());
         assert_eq!(
@@ -264,7 +253,7 @@ async fn surface_parity_and_typed_output_schema() {
 
 #[tokio::test]
 async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let reason = json!({"name": "window_too_wide", "fields": {"limit_days": 30, "asked": "90d"}});
     let json_cli = cli(
         &table,
@@ -280,8 +269,6 @@ async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text(
         "the window is wider than 30 days"
     );
     let request = request("reasoned");
-    let over_socket = serde_json::to_value(socket(&table, &request).await).unwrap();
-    assert_eq!(over_socket["error"]["reason"], reason);
     let over_http: Value = serde_json::from_slice(http(&table, &request).await.body()).unwrap();
     assert_eq!(over_http["error"]["reason"], reason);
     let over_mcp = mcp(&table, &request).await;
@@ -306,7 +293,7 @@ async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text(
 
 #[tokio::test(start_paused = true)]
 async fn timeout_never_partial_and_any_caller_lifts_deadline() {
-    let (table, _, active) = table();
+    let (table, active) = table();
     let mut request = request("waiting");
     request.arguments["wait"] = json!(true);
     request.deadline = Deadline::Default;
@@ -341,28 +328,22 @@ async fn timeout_never_partial_and_any_caller_lifts_deadline() {
 }
 
 #[tokio::test]
-async fn cancel_stops_work_on_socket_disconnect() {
-    use tokio::io::AsyncWriteExt;
-    let (table, _, active) = table();
-    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+async fn dropping_a_call_stops_its_work() {
+    let (table, active) = table();
     let mut request = request("wait");
     request.arguments["wait"] = json!(true);
-    let serving = table.serve_socket(server);
-    let calling = async {
-        let mut bytes = serde_json::to_vec(&request).unwrap();
-        bytes.push(b'\n');
-        client.write_all(&bytes).await.unwrap();
-        tokio::task::yield_now().await;
-        drop(client);
-    };
-    let (result, ()) = tokio::join!(serving, calling);
-    result.unwrap();
+    {
+        let call = table.call(request, Via::Cli, CancellationToken::new());
+        tokio::pin!(call);
+        tokio::select! {biased;_=&mut call=>panic!("the request ended"),_=tokio::task::yield_now()=>{}}
+        assert_eq!(active.load(Ordering::SeqCst), 1);
+    }
     assert_eq!(active.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
 async fn malformed_envelopes_have_one_failure_and_no_authorship() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let mut value = serde_json::to_value(request("hello")).unwrap();
     value["author"] = json!("forged");
     assert!(serde_json::from_value::<RunnableRequest>(value).is_err());
@@ -372,7 +353,6 @@ async fn malformed_envelopes_have_one_failure_and_no_authorship() {
         .call(request.clone(), Via::Cli, CancellationToken::new())
         .await;
     assert_eq!(expected.exit_code(), 2);
-    assert_eq!(socket(&table, &request).await, expected);
     assert_eq!(
         serde_json::from_slice::<Answer<Value>>(http(&table, &request).await.body()).unwrap(),
         expected
@@ -433,7 +413,7 @@ fn one_kind_one_exit_independent_table() {
 
 #[tokio::test(start_paused = true)]
 async fn every_surface_times_out_without_partial_rows() {
-    let (table, _, active) = table();
+    let (table, active) = table();
     let mut request = request("wait");
     request.arguments["wait"] = json!(true);
     request.deadline = Deadline::Default;
@@ -448,7 +428,6 @@ async fn every_surface_times_out_without_partial_rows() {
     .await;
     let expected: Answer<Value> = serde_json::from_str(&cli.stdout).unwrap();
     assert_eq!(cli.exit_code, 7);
-    assert_eq!(socket(&table, &request).await, expected);
     let http = http(&table, &request).await;
     assert_eq!(http.status(), 504);
     assert_eq!(
@@ -464,7 +443,7 @@ async fn every_surface_times_out_without_partial_rows() {
 
 #[tokio::test(start_paused = true)]
 async fn terminal_timeout_prints_runnable_lifted_followup() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let cli = cli(
         &table,
         &["read", "--text", "wait", "--wait", "true"].map(str::to_string),
@@ -487,7 +466,7 @@ async fn terminal_timeout_prints_runnable_lifted_followup() {
 
 #[tokio::test]
 async fn ordinary_form_posts_use_the_same_request() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let request = request("quote '&+ = λ");
     let body = serde_json::to_vec(&request)
         .unwrap()
@@ -532,7 +511,7 @@ async fn ordinary_form_posts_use_the_same_request() {
 
 #[tokio::test]
 async fn trusted_identity_is_typed() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let answer = table
         .call_as(
             request("identity"),
@@ -546,7 +525,7 @@ async fn trusted_identity_is_typed() {
 
 #[tokio::test]
 async fn product_failure_codes_have_one_registered_classification() {
-    let (table, _, _) = table();
+    let (table, _) = table();
     let request = request("product-error");
     let unregistered = table
         .call(request.clone(), Via::Cli, CancellationToken::new())
@@ -561,7 +540,7 @@ async fn product_failure_codes_have_one_registered_classification() {
             .register_failure_code("invalid_sample", FailureKind::Refused)
             .is_err()
     );
-    let (table, _, _) = table_with_declarations(declarations);
+    let (table, _) = table_with_declarations(declarations);
     let registered = table
         .call(request, Via::Cli, CancellationToken::new())
         .await;
@@ -607,7 +586,7 @@ async fn arbitrary_typed_requests_are_reachable_and_string_flags_do_not_change_m
     declarations
         .declare::<Value, Value>(echo_spec(), echo_render_text)
         .unwrap();
-    let (mut table, _, _) = table_with_declarations(declarations);
+    let (mut table, _) = table_with_declarations(declarations);
     table.bind("echo", Echo).unwrap();
     for value in [
         json!(true),
@@ -639,38 +618,6 @@ async fn arbitrary_typed_requests_are_reachable_and_string_flags_do_not_change_m
     )
     .await;
     assert_eq!(cli.stdout, "--json\n");
-}
-
-#[tokio::test]
-async fn socket_rejects_pipeline_without_running_the_second_request() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let (table, writes, active) = table();
-    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
-    let mut waiting = request("wait");
-    waiting.arguments["wait"] = json!(true);
-    let mut write = request("write");
-    write.operation = "record".into();
-    let client = async {
-        client
-            .write_all(
-                format!(
-                    "{}\n{}\n",
-                    serde_json::to_string(&waiting).unwrap(),
-                    serde_json::to_string(&write).unwrap()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(client).read_line(&mut line).await.unwrap();
-        let answer: Answer<Value> = serde_json::from_str(&line).unwrap();
-        assert_eq!(answer.exit_code(), 2);
-    };
-    let (result, ()) = tokio::join!(table.serve_socket(server), client);
-    result.unwrap();
-    assert_eq!(writes.load(Ordering::SeqCst), 0);
-    assert_eq!(active.load(Ordering::SeqCst), 0);
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
@@ -731,7 +678,7 @@ async fn native_codes_belong_only_to_the_accepting_operation_and_static_codes_ke
             .declare::<EngineFailure, Value>(spec, |value, _| value.to_string())
             .unwrap();
     }
-    let (mut table, _, _) = table_with_declarations(declarations);
+    let (mut table, _) = table_with_declarations(declarations);
     table.bind("native-error", NativeError).unwrap();
     table.bind("ordinary-error", OrdinaryError).unwrap();
     table.bind("native-undeclared", NativeError).unwrap();

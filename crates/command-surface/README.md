@@ -29,10 +29,9 @@ scanner returns original argument positions for those decisions.
 An operation is one row of a product's table. Its `OperationSpec` declares:
 
 - its name and command words; an empty command means no CLI surface;
-- its **kind**: a **request** the daemon answers once, a **stream** of events
-  the daemon sends until it ends or the caller leaves (a change feed,
-  `follow`), or a **local** row the calling process runs without the daemon
-  (help, installers, the MCP server and hook entry points);
+- its **kind**: a **request** the daemon answers once, or a **local** row
+  the calling process runs without the daemon (help, installers, the MCP
+  server and hook entry points);
 - for a request, its optional MCP tool family; `None` means no MCP exposure;
 - its optional HTTP route (always absent for a local row);
 - its latency class, declared failure kinds, access level and default token
@@ -40,13 +39,11 @@ An operation is one row of a product's table. Its `OperationSpec` declares:
 - how each request field is written on the command line;
 - whether help lists it.
 
-The declarations keep every request and answer schema (or a stream's event
-schema). A request naming a tool family also supplies that tool's
-`inputSchema`; `GET /v1/commands` describes all rows and their explicit
-surface capabilities. A request row implements
-`Operation`, a stream row `StreamOperation`; a local row registers its
-request type only, and the product runs it after `parse_cli` says it is
-local.
+The declarations keep every request and answer schema. A request naming a
+tool family also supplies that tool's `inputSchema`; `GET /v1/commands`
+describes all rows and their explicit surface capabilities. A request row
+implements `Operation`; a local row registers its request type only, and the
+product runs it after `parse_cli` says it is local.
 
 Answers are typed values. Each surface renders them from the type: text for
 the terminal and for a model, JSON for programs, HTML for the web. The one
@@ -59,9 +56,8 @@ assembles an answer of its own.
 
 `OperationDeclarations::builder(product, deadlines)` creates a `DeclarationsBuilder`.
 It declares tool families, request options, precise failure codes and typed
-rows. `declare::<Request, Response>(spec, render)` and
-`declare_stream::<Request, Event>(spec, render)` take a pure
-`fn(&ValueType, TextStyle) -> String` rendering function.
+rows. `declare::<Request, Response>(spec, render)` takes a pure
+`fn(&Response, TextStyle) -> String` rendering function.
 Use `declare_stdin::<Request, Response>(spec, render)` for a CLI request
 whose argument object the product reads from standard input. The request
 keeps its typed schema. Only caller-local switches are allowed on the
@@ -77,7 +73,7 @@ constructed when its tool list is requested.
 
 The declarations alone supply CLI parsing, help, completion, schemas, MCP tool
 lists, fallible follow-up requests, read deadlines, connection budgets and
-answer/event rendering with an explicit style. A client can use all of them
+answer rendering with an explicit style. A client can use all of them
 without constructing a daemon, operation or runtime table.
 
 A socket client checks a generic `Answer<Value>` against the declared response
@@ -130,23 +126,15 @@ transport deadlines remain owned by dispatch. MCP text formatting uses the same
 projection; callers never need to parse a displayed command to execute the request.
 
 `OperationTable::new(declarations)` binds execution separately.
-`bind(name, operation)` and `bind_stream(name, stream)` require an existing
-declaration with the matching row kind and request/response or event schemas;
-a second binding is refused. `unbound()` names declared operations still
+`bind(name, operation)` requires an existing request declaration with the
+matching request and response schemas; a second binding is refused. `unbound()` names declared operations still
 without a handler, and a product calls `check_bound()` once its bindings are
 done so a missing handler fails at startup. Operations own only execution and typed access
 policy. `required_access(request, declared, caller)` defaults to the declaration's
 access; an override may use the authenticated caller to classify the typed request.
 The request binding passes the decoded arguments from access and deadline policy
-to execution or transfer opening, while the context keeps the original request
-envelope. The table borrows all pure views from those same declarations. Product transactions, retry identity,
+to execution, while the context keeps the original request envelope. The table borrows all pure views from those same declarations. Product transactions, retry identity,
 cancellation and transport execution retain their existing owners.
-
-`call_with_admission` lets an authenticated native transport inspect the bound
-argument type and original envelope before deciding how to reply. It can handle
-its native stream or continue through the same table dispatch with the accepted
-caller and effective deadline. The finite handler receives the decoded value the
-transport saw, with the original operation, argument JSON and request identity.
 
 ### Access
 
@@ -285,7 +273,7 @@ retried `request_id` is applied once) and destructive (a call may delete or
 overwrite) are what the family declares. Idempotent and destructive are sent
 only for a tool that writes, and only where they differ from the protocol's
 defaults for an absent hint, so a client reads the same hints either way.
-Every request row is reachable from its tool and the tools above it; stream and local rows
+Every request row is reachable from its tool and the tools above it; local rows
 stay off MCP (an MCP call answers once, and local rows run on the caller's
 machine). Completion is the protocol's `completion/complete` method, not a
 tool. Each product lists its tools on its own interfaces page.
@@ -346,8 +334,8 @@ zero denominator is unknown.
 
 Every surface that shows an answer as text takes one rendering path,
 `OperationTable::render_answer`: the command line and MCP here, and a
-product's client for an answer it read from the socket. The socket and HTTP
-carry the typed answer, and the web renders HTML. Rendering measures the
+product's client for an answer it read from its daemon. HTTP carries the
+typed answer, and the web renders HTML. Rendering measures the
 final value and envelope into `used_tokens` and preserves the operation's
 logical entries. It does not trim rendered lines.
 
@@ -603,26 +591,17 @@ seen marks. A product's protocol crate that must stay free of an async
 runtime depends on it that way.
 
 Declare typed values implementing serde and `JsonSchema` in a
-`DeclarationsBuilder`, finish the declarations, and bind real `Operation` or
-`StreamOperation` handlers in `OperationTable`. `declare_local` needs only
+`DeclarationsBuilder`, finish the declarations, and bind real `Operation`
+handlers in `OperationTable`. `declare_local` needs only
 the local row's request type. Declaration rejects duplicate names, commands and routes, a request
 row naming an undeclared family or a family of another access level, rows of
 one family that define one schema name two ways, and argument declarations
 the request type cannot hold or the command line cannot read back.
 
-The table provides `parse_cli` and `cli_command`, help and completion, a JSONL socket
-server and client (a stream's events arrive as `{"event": …}` lines, then
-one answer ends it; a line holding an MCP
-JSON-RPC message is answered as MCP, so the stdio MCP server each harness
-starts is a proxy forwarding to the daemon's one socket, as the agent
-contract's performance design has it, with each call's `_meta` reaching the
-operation and follow-ups written as tool calls; while a call runs, a
-`notifications/cancelled` naming it cancels it and it gets no reply, other
-notifications are taken, and lines are read whole without holding up the
-call), HTTP dispatch at `POST
-/v1` or each row's route (JSON, or a URL-encoded form with one `request`
-field, so a form works without JavaScript; `GET /v1/commands` lists the
-declarations with explicit surface capabilities), `open_stream` for a product's server-sent events, and MCP
+The table provides `parse_cli` and `cli_command`, help and completion, HTTP
+dispatch at `POST /v1` or each row's route (JSON, or a URL-encoded form with
+one `request` field, so a form works without JavaScript; `GET /v1/commands` lists the
+declarations with explicit surface capabilities), and MCP
 `tools/list` and `tools/call`. MCP hosts keep initialization,
 authentication, transport lifetime and cancellation notifications. Request
 IDs are mandatory on every wire transport.
@@ -655,31 +634,17 @@ apply to HTTP query pairs.
 
 `Deadline::Default` is omitted on the wire, using the product's `Deadlines`;
 `Deadline::None` is JSON null. Dispatch owns each read future and drops
-it on timeout, cancellation or socket disconnect. `RequestContext::progress`
-records the stage, the measured scan count and an optional narrower request
+it on timeout or cancellation, and dropping a call stops its work.
+`RequestContext::progress` records the stage, the measured scan count and an optional narrower request
 for the timeout answer, and checks cancellation. Blocking work checks its token within
-100 ms and stays owned by its request. Opening a stream and receiving all its
-events use the same absolute read deadline and cancellation token. A
-`Receiver<Result<Event, Failure>>` carries late typed failures directly;
-those terminate the stream with a failure rather than a successful end.
-
-`TransferOperation` implements both `Operation` and `StreamOperation` for one
-request type. Its pure typed `streaming(request)` method chooses a bounded
-answer or finite event delivery. `declare_transfer::<Request, Response, Event>`
-declares the answer and event renderers and separate schemas in one row;
-`bind_transfer` binds its real handler. `OperationTable::streaming` lets a
-transport choose delivery without inspecting JSON fields. Direct calls and
-MCP accept bounded answers and refuse event delivery with a request to use a
-streaming transport or a bounded page.
+100 ms and stays owned by its request.
 
 `Operation::has_read_phase(request)` and
 `Operation::default_read_deadline(request, declared)` are evaluated from the
 typed request before the read timer starts. The latter preserves the declared
-class default unless the operation overrides it for that delivery. A transfer
-can leave its selected event delivery unbounded by default while keeping the
-finite page's class default. Explicit millisecond deadlines and explicit null
-still override this choice; ordinary `StreamOperation` rows retain their class
-default. A request with a read phase receives its absolute `read_deadline()`
+class default unless the operation overrides it for that request. Explicit
+millisecond deadlines and explicit null still override this choice. A request
+with a read phase receives its absolute `read_deadline()`
 and exact accepted envelope through `RequestContext::request()`. Before a
 mutation is handed to its writer, `finish_read_phase()` arbitrates against
 the timer and cancellation under one mutex. Expiry or cancellation winning
@@ -700,17 +665,16 @@ The server supplies `Caller::authenticated(scope, identity)` with its
 granted access and computed authorship; the identity stays a typed Rust
 value (`RequestContext::caller().identity::<T>()`). Products use a stable
 authenticated scope for retry identity across surfaces.
-An MCP call through `mcp_as` (stdio, or an MCP frame on the socket)
-computes its caller the same way: from the evidence the server attached
+An MCP call through `mcp_as` computes its caller the same way: from the evidence the server attached
 (`Caller::with_evidence`) and the session the call names in
 `_meta.session` (`harness:native`), by `author_of` with `via` mcp, so the
 shared-server rule holds on every path. `RequestContext::budget` resolves
 the answer's budget and
 `RequestContext::fit` fits sections, counting left-out lines and the
 envelope's lines as the request's surface prints them. `RequestContext::via`
-is the channel the request arrived by (the transport sets it: `cli` for the
-command line and for socket request frames unless the server's caller says
-`hook`, `mcp` for MCP and MCP frames, `web` for HTTP); follow-ups are written
+is the channel the request arrived by (the transport sets it: `mcp` for MCP,
+`web` for HTTP, and what the caller of `call_as` passes otherwise, such as
+`cli` or `hook`); follow-ups are written
 for it.
 
 `SseEvent` encodes JSON without field injection; `SseDecoder` handles split
@@ -723,8 +687,8 @@ one from another generation, produces one reload event.
 so a subscriber resuming from where the daemon started is followed rather
 than reloaded.
 
-The tests send a typed sample table's requests through CLI parsing, a Unix
-socket pair, HTTP and MCP; check retries against an independent
+The tests send a typed sample table's requests through CLI parsing,
+HTTP and MCP; check retries against an independent
 SQLite writer whose request log and mutation commit atomically (restart,
 duplicates sent together, timeout after commit); and run property tests at
 the serialization, command-line and fitter boundaries. Run

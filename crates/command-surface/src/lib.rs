@@ -1,6 +1,5 @@
-//! One typed set of operation declarations drives the command line, socket, HTTP
-//! and MCP,
-//! and one answer contract travels on all of them.
+//! One typed set of operation declarations drives the command line, HTTP
+//! and MCP, and one answer contract travels on all of them.
 //!
 //! Products own operations, authentication, durable transactions and rendered
 //! views. The declarations hold the operations, schemas, rendering and MCP

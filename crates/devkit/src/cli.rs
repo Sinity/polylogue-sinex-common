@@ -208,8 +208,7 @@ pub enum Bench {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// One recorded result in full: its repetitions, their unit accounting
-    /// and host load, and the comparison (default: the latest result).
+    /// One recorded result in full (default: the latest result).
     Show { result: Option<i64> },
 }
 

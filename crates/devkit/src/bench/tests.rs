@@ -1,5 +1,4 @@
 use super::*;
-use compare::Arm;
 
 fn cand(stratum: &str, rel: &str, size: u64) -> Candidate {
     Candidate {
@@ -227,134 +226,11 @@ fn incomplete_source_observation_keeps_bench_revision_unknown() {
     assert!(result(&store, "demo", id).unwrap().unwrap().head.is_none());
 }
 
-fn repetition(arm: usize, round: u32, cpu: f64, wall: f64) -> Repetition {
-    Repetition {
-        arm,
-        round,
-        // Time first, so the report's ordering is what puts work first.
-        figures: vec![
-            Figure::time("wall_seconds", Some(wall)),
-            Figure::work("cpu_seconds", Some(cpu)),
-        ],
-        record: json!({}),
-    }
-}
-
-fn verdict(result: &Value, figure: &str) -> Value {
-    result["comparison"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["figure"] == figure)
-        .unwrap()
-        .clone()
-}
-
-fn arms(a: &str, b: &str) -> [Arm; 2] {
-    [
-        Arm {
-            label: a.into(),
-            build: json!(a),
-        },
-        Arm {
-            label: b.into(),
-            build: json!(b),
-        },
-    ]
-}
-
-#[test]
-fn compare_reports_no_difference_when_ranges_overlap() {
-    let mut base = [(10.0, 100.0), (10.4, 104.0), (9.8, 99.0)].into_iter();
-    let mut same = [(10.2, 98.0), (9.9, 103.0), (10.6, 101.0)].into_iter();
-    let repetitions = interleave(2, 3, |arm, round| {
-        let (cpu, wall) = if arm == 0 { base.next() } else { same.next() }.unwrap();
-        Ok(repetition(arm, round, cpu, wall))
-    })
-    .unwrap();
-    assert_eq!(
-        repetitions
-            .iter()
-            .map(|r| (r.arm, r.round))
-            .collect::<Vec<_>>(),
-        [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)],
-        "A B A B order"
-    );
-    let result = report(
-        json!({"id": "s"}),
-        &Limit::memory("1G"),
-        &arms("base", "same"),
-        &repetitions,
-    );
-    let figures: Vec<&str> = result["comparison"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["figure"].as_str().unwrap())
-        .collect();
-    assert_eq!(figures, ["cpu_seconds", "wall_seconds"], "work before time");
-    let cpu = verdict(&result, "cpu_seconds");
-    assert_eq!(cpu["verdict"], "no difference");
-    assert_eq!(cpu["a"]["median"], 10.0);
-    assert_eq!(cpu["b"]["median"], 10.2);
-    assert_eq!(verdict(&result, "wall_seconds")["verdict"], "no difference");
-    assert_eq!(result["limit"]["memory_max"], "1G");
-    assert_eq!(result["repetitions"].as_array().unwrap().len(), 6);
-}
-
-#[test]
-fn compare_reports_a_ratio_when_ranges_do_not_overlap() {
-    let repetitions = vec![
-        repetition(0, 0, 10.0, 100.0),
-        repetition(1, 0, 15.0, 100.0),
-        repetition(0, 1, 11.0, 100.0),
-        repetition(1, 1, 16.0, 100.0),
-        repetition(0, 2, 12.0, 100.0),
-        repetition(1, 2, 18.0, 100.0),
-    ];
-    let result = report(
-        json!({}),
-        &Limit::default(),
-        &arms("base", "slow"),
-        &repetitions,
-    );
-    let cpu = verdict(&result, "cpu_seconds");
-    // Medians 11 and 16; the ratio lies between 15/12 and 18/10.
-    assert_eq!(cpu["ratio"], 16.0 / 11.0);
-    assert_eq!(cpu["ratio_range"], json!([15.0 / 12.0, 18.0 / 10.0]));
-    assert_eq!(cpu["verdict"], "1.455x (1.250 to 1.800)");
-    assert_eq!(verdict(&result, "wall_seconds")["verdict"], "no difference");
-    assert_eq!(
-        result["headline"][0],
-        "cpu_seconds (work): 1.455x (1.250 to 1.800)"
-    );
-}
-
-#[test]
-fn an_unknown_reading_leaves_its_figure_unknown() {
-    let mut missing = repetition(1, 0, 1.0, 1.0);
-    missing.figures[1].value = None;
-    let repetitions = vec![repetition(0, 0, 1.0, 1.0), missing];
-    let result = report(json!({}), &Limit::default(), &arms("a", "b"), &repetitions);
-    assert_eq!(verdict(&result, "cpu_seconds")["verdict"], "unknown");
-    assert_eq!(verdict(&result, "cpu_seconds")["b"]["unknown"], 1);
-}
-
 #[test]
 fn a_result_reads_back_equal() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_at(&dir.path().join("h.db")).unwrap();
-    let only = [Arm {
-        label: "only".into(),
-        build: json!("x"),
-    }];
-    let repetitions = vec![repetition(0, 0, 2.0, 3.0), repetition(0, 1, 4.0, 5.0)];
-    let document = report(json!({"id": "s1"}), &Limit::default(), &only, &repetitions);
-    assert_eq!(
-        document["summary"][0]["figures"][0]["figure"],
-        "cpu_seconds"
-    );
-    assert_eq!(document["summary"][0]["figures"][0]["median"], 3.0);
+    let document = json!({"seconds": [2.0, 3.0], "limit": {"memory_max": null}});
     let id = record(
         &store,
         dir.path(),

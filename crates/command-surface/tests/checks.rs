@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 /// `tools-generated`: `tools/list` is the grouping of the table by access
 /// tier. Every request row naming a tool is offered by exactly that tool and
-/// every tool of higher access; request rows without MCP exposure, streams
+/// every tool of higher access; request rows without MCP exposure
 /// and local rows are absent from tools; each tool is read-only exactly when
 /// its tier is read; and every declared tool holds a row of its own.
 pub fn tools_generated(table: &OperationDeclarations) -> Result<(), String> {

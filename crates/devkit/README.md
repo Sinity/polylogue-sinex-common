@@ -426,7 +426,7 @@ server and a unique subject prefix, or a server of its own when run outside
 
 ## Runners
 
-**Bench** (`bench` feature). Compares two builds on the same inputs. A
+**Bench** (`bench` feature). Measures builds on the same inputs. A
 product lists its corpus as candidate files, each with a stratum and the group
 it is drawn with (a session with its subagents and tool results), and the
 draw takes about a target size, keeping each stratum's share of bytes and
@@ -446,14 +446,9 @@ holds the build and every other repetition. Without a user manager (a hosted
 runner, a cloud session) the process runs directly and the record says no
 limit was applied and why.
 
-Builds run in turn, A B A B, for the requested rounds. The result lists each
-figure, work before time: work is what the build did (CPU-seconds, bytes
-written per input byte, syncs, peak memory), time is wall seconds on this
-host. For two builds each figure gives both medians and ranges and either
-"no difference", when the ranges overlap, or the ratio of medians with the
-range the ratio can take. A figure with any unknown reading is unknown. Host
-load, sampled every second, is recorded with every repetition and decides
-nothing. Results go into the history store's `bench_results` table;
+Host load, sampled every second between `LoadMonitor`'s start and finish, is
+kept with a result and decides nothing. Results go into the history store's
+`bench_results` table;
 `bench runs` lists them and `bench show` prints one.
 
 **Coverage.** Runs cargo-llvm-cov through `Run::nextest` with the caller's

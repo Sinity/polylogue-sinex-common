@@ -1,12 +1,11 @@
 //! Transport adapters contain framing only. None builds an answer of its own.
 use crate::{
-    Answer, Caller, CancellationToken, Failure, FailureKind, OperationDeclarations, OperationKind,
-    OperationTable, RunnableRequest, Via, bad_request,
+    Answer, Caller, CancellationToken, Failure, FailureKind, OperationDeclarations, OperationTable,
+    Via, bad_request,
 };
 use http::{Request as HttpRequest, Response as HttpResponse, StatusCode};
 use serde::Serialize;
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use serde_json::Value;
 
 impl OperationDeclarations {
     /// Generated help: one line per listed row, with its usage.
@@ -71,188 +70,7 @@ impl OperationDeclarations {
 }
 
 impl OperationTable {
-    /// JSONL stream over a Unix socket (or any duplex byte stream). There is no
-    /// input-size cap. EOF during execution cancels that request by dropping its
-    /// owned future, and the context guard signals cooperative child work.
-    pub async fn serve_socket<S: AsyncRead + AsyncWrite + Unpin>(
-        &self,
-        stream: S,
-    ) -> std::io::Result<()> {
-        self.serve_socket_as(stream, Caller::default()).await
-    }
-    pub async fn serve_socket_as<S: AsyncRead + AsyncWrite + Unpin>(
-        &self,
-        stream: S,
-        caller: Caller,
-    ) -> std::io::Result<()> {
-        let (reader, mut writer) = tokio::io::split(stream);
-        // Whole lines only, and reading one is cancel-safe: a line arriving in
-        // parts never holds up the call that is running.
-        let mut lines = BufReader::new(reader).lines();
-        // A request frame arrives as the server's caller says it came (a
-        // command line or a hook); an MCP frame is an MCP call.
-        let socket_via = caller.authorship().map_or(Via::Cli, |a| a.via);
-        while let Some(line) = lines.next_line().await? {
-            if let Ok(message) = serde_json::from_str::<Value>(&line)
-                && message.get("jsonrpc").is_some()
-            {
-                // An MCP message forwarded by a stdio proxy, answered by the
-                // same adapter as `mcp_as`.
-                let id = message.get("id").cloned();
-                let cancellation = CancellationToken::new();
-                let call = self.mcp_as(message, caller.clone(), cancellation.clone());
-                tokio::pin!(call);
-                // While the call runs, notifications may arrive: a
-                // cancellation of this call cancels it (and it gets no
-                // reply), any other is taken and ignored. A second request is
-                // a framing error.
-                let mut cancelled = false;
-                let outcome = loop {
-                    tokio::select! {
-                        biased;
-                        reply = &mut call => break Some(reply),
-                        next = lines.next_line() => {
-                            let Some(next) = next? else {
-                                cancellation.cancel();
-                                return Ok(());
-                            };
-                            match serde_json::from_str::<Value>(&next) {
-                                Ok(other) if other.get("id").is_none() => {
-                                    if other["method"] == "notifications/cancelled"
-                                        && id.is_some()
-                                        && other["params"]["requestId"] == *id.as_ref().expect("checked")
-                                    {
-                                        // Its answer is discarded; wait for
-                                        // the work to stop before reading on.
-                                        cancelled = true;
-                                        cancellation.cancel();
-                                        break Some((&mut call).await);
-                                    }
-                                }
-                                _ => {
-                                    cancellation.cancel();
-                                    break None;
-                                }
-                            }
-                        },
-                    }
-                };
-                let Some(reply) = outcome else {
-                    let refusal = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "wait for the reply before sending another request"}});
-                    let mut encoded = serde_json::to_vec(&refusal)?;
-                    encoded.push(b'\n');
-                    writer.write_all(&encoded).await?;
-                    writer.flush().await?;
-                    return Ok(());
-                };
-                // A notification and a cancelled call get no reply.
-                if id.is_some() && !cancelled {
-                    let mut encoded = serde_json::to_vec(&reply)?;
-                    encoded.push(b'\n');
-                    writer.write_all(&encoded).await?;
-                    writer.flush().await?;
-                }
-                continue;
-            }
-            let request = serde_json::from_str::<RunnableRequest>(&line)
-                .map_err(|error| bad_request(error.to_string()))
-                .and_then(|request| {
-                    self.streaming(&request)
-                        .map(|streaming| (request, streaming))
-                });
-            let mut close_after_reply = false;
-            let answer = match request {
-                Err(error) => Answer::error(error),
-                Ok((request, true)) => {
-                    let cancellation = CancellationToken::new();
-                    let opened = self
-                        .open_stream(request, socket_via, caller.clone(), cancellation.clone())
-                        .await;
-                    match opened {
-                        Err(failure) => Answer::error(failure),
-                        Ok(mut events) => loop {
-                            // An event or a disconnect, whichever comes first;
-                            // a second request mid-stream is a framing error.
-                            let event = tokio::select! {
-                                biased;
-                                incoming = lines.next_line() => {
-                                    cancellation.cancel();
-                                    if incoming?.is_none() { return Ok(()); }
-                                    close_after_reply = true;
-                                    break Answer::error(bad_request("wait for the stream to end before sending another request"));
-                                },
-                                event = events.next() => event,
-                            };
-                            match event {
-                                None => break Answer::ok(Value::Null),
-                                Some(Err(failure)) => break Answer::error(failure),
-                                Some(Ok(event)) => {
-                                    let mut encoded =
-                                        serde_json::to_vec(&json!({ "event": event }))?;
-                                    encoded.push(b'\n');
-                                    writer.write_all(&encoded).await?;
-                                    writer.flush().await?;
-                                }
-                            }
-                        },
-                    }
-                }
-                Ok((request, false)) => {
-                    let cancellation = CancellationToken::new();
-                    let call =
-                        self.call_as(request, socket_via, caller.clone(), cancellation.clone());
-                    // This protocol has one outstanding request per connection.
-                    // Reading a second request before its reply is a framing error.
-                    tokio::select! {
-                        biased;
-                        incoming = lines.next_line() => {
-                            cancellation.cancel();
-                            if incoming?.is_none() { return Ok(()); }
-                            close_after_reply = true;
-                            Answer::error(bad_request("wait for the reply before sending another request"))
-                        },
-                        answer = call => answer,
-                    }
-                }
-            };
-            let mut encoded = serde_json::to_vec(&answer)?;
-            encoded.push(b'\n');
-            writer.write_all(&encoded).await?;
-            writer.flush().await?;
-            if close_after_reply {
-                return Ok(());
-            }
-        }
-        Ok(())
-    }
-    /// An already-connected client awaits the server's terminal result.
-    /// Only explicit caller cancellation ends this wait; the server owns read deadlines.
-    pub async fn socket_call<S: AsyncRead + AsyncWrite + Unpin>(
-        &self,
-        mut stream: S,
-        request: &RunnableRequest,
-        cancellation: CancellationToken,
-    ) -> Answer<Value> {
-        let exchange = async {
-            let mut encoded =
-                serde_json::to_vec(request).map_err(|e| bad_request(e.to_string()))?;
-            encoded.push(b'\n');
-            stream.write_all(&encoded).await.map_err(io_failure)?;
-            stream.flush().await.map_err(io_failure)?;
-            let mut response = String::new();
-            BufReader::new(&mut stream)
-                .read_line(&mut response)
-                .await
-                .map_err(io_failure)?;
-            serde_json::from_str(&response)
-                .map_err(|e| Failure::new(FailureKind::Io, e.to_string()))
-        };
-        tokio::select! {biased;
-            _=cancellation.cancelled()=>Answer::error(Failure::new(FailureKind::Cancelled,"request cancelled")),
-            answer=exchange=>answer.unwrap_or_else(Answer::error),
-        }
-    }
-    /// HTTP body is the same envelope as the socket. One route per operation
+    /// HTTP body is the request envelope. One route per operation
     /// and `/v1` are generated; GET discovery requires no product handler.
     /// Authentication and origin validation happen before calling this adapter.
     pub async fn http(
@@ -305,15 +123,13 @@ impl OperationTable {
                             .as_deref()
                             .is_some_and(|route| path == "/v1" || route == path)
                     });
-                    match spec.map(|spec| &spec.kind) {
-                        _ if !matches => Answer::error(Failure::new(
+                    if matches {
+                        self.call_as(envelope, Via::Web, caller, cancellation).await
+                    } else {
+                        Answer::error(Failure::new(
                             FailureKind::NotFound,
                             "route does not match operation",
-                        )),
-                        Some(OperationKind::Stream) => Answer::error(bad_request(
-                            "a stream is served as server-sent events at its route",
-                        )),
-                        _ => self.call_as(envelope, Via::Web, caller, cancellation).await,
+                        ))
                     }
                 }
             }
@@ -322,9 +138,6 @@ impl OperationTable {
         // response can still be sent, the transport reports their error at 500.
         json_response(answer.http_status().unwrap_or(500), &answer)
     }
-}
-fn io_failure(error: std::io::Error) -> Failure {
-    Failure::new(FailureKind::NotRunning, error.to_string())
 }
 fn decode_form_request(bytes: &[u8]) -> Result<Value, Failure> {
     let text = std::str::from_utf8(bytes).map_err(|e| bad_request(e.to_string()))?;

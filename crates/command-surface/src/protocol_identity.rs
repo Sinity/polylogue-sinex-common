@@ -26,7 +26,6 @@ impl crate::OperationDeclarations {
                 let operation = json!({
                     "arguments": schema_shape(description.input_schema.clone()),
                     "reply": schema_shape(description.output_schema.clone()),
-                    "event": description.event_schema.clone().map(schema_shape),
                 });
                 (description.spec.name.as_str(), operation)
             })

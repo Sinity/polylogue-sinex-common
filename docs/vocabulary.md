@@ -105,7 +105,7 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | Name | Meaning |
 |---|---|
 | operation | one row of a product's operation table, reachable from every surface it belongs on |
-| request row, stream row, local row | an operation the daemon answers once; one whose events the daemon sends until it ends; one the calling process runs without the daemon |
+| request row, local row | an operation the daemon answers once; one the calling process runs without the daemon |
 | access level | what a row needs from its caller: `read`, `write` (attributed, undoable) or `permanent` (cannot be undone) |
 | argument form | how a request field is written on the command line: positional, words, rest, named, repeated, flag |
 | default operation | the row a command line runs when its first words name no command, or the declared member of an MCP family used when a call omits its operation |
@@ -113,7 +113,7 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | step declarations | the typed verbs accepted by one operation argument; shared by parsing, validation, schemas and help (`StepDeclarations`) |
 | step signature | a verb and its fields in help order, with `?` after optional fields |
 | derived request ID | BLAKE3 of a tagged canonical JSON tuple containing the computed author, tool name, resolved operation and arguments; used when an MCP or HTTP call omits its ID |
-| operation declarations | the typed list of a product's operations, their schemas, surfaces and rendering, from which the CLI, socket, HTTP and MCP are generated; usable without handlers (`OperationDeclarations`) |
+| operation declarations | the typed list of a product's operations, their schemas, surfaces and rendering, from which the CLI, HTTP and MCP are generated; usable without handlers (`OperationDeclarations`) |
 | operation table | a product's operation declarations bound to the handlers that run them (`OperationTable`) |
 | request, answer | what a caller sends, and what it gets back: an answer outcome and an envelope |
 | answer outcome | what kind of answer came back (`Outcome` in command-surface): `ok`, `empty`, `degraded` (with what is missing) or `error` (a failure, with no value or with what completed before it) |
@@ -277,9 +277,6 @@ replacement; `cargo xtask check` refuses them in tracked files.
 | slot | one of a fixed number of test database names per project on a server, held through a file lock while a test uses it |
 | kept failed database | one of a fixed number of names a failed test's database is renamed to for inspection, replacing the oldest |
 | sample | corpus files drawn for a benchmark, whole groups at a time, written down in a manifest |
-| repetition | one measured run of one build in a bench comparison |
-| figure | one named reading of a repetition: work (what the build did) or time (elapsed on this host) |
-| no difference | a figure whose ranges over two builds' repetitions overlap |
 | scenario | one exported NixOS check selected for a VM run |
 | corpus | the input files a fuzz target starts with and grows |
 | region | a source span and execution count reported by LLVM coverage |

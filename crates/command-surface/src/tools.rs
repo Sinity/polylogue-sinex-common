@@ -7,7 +7,7 @@
 //! the row, `arguments` is the rows' fields merged into one flat object, and
 //! the request options follow. Its hints come from its access.
 //! Tools carry no output schema; `answer_schema` serves the answer's once.
-//! Stream and local rows are not tools.
+//! Local rows are not tools.
 use crate::RequestOption;
 
 /// An answer as a surface shows it: the answer (its envelope completed by
@@ -989,7 +989,7 @@ impl OperationDeclarations {
     /// `operation` empty) and the envelope's lines, measured after the
     /// envelope is final. Every surface that shows an answer as text calls
     /// this, the command line and MCP here and a product's client for an
-    /// answer it read from the socket.
+    /// answer it read from its daemon.
     ///
     /// Budget fitting belongs to the operation while its logical entries are
     /// still typed (`RequestContext::fit`). Rendering preserves those entries
@@ -1002,18 +1002,15 @@ impl OperationDeclarations {
         style: TextStyle,
     ) -> RenderedAnswer {
         let operation = request.map_or("", |request| request.operation.as_str());
-        let streamed = self
-            .spec_named(operation)
-            .is_some_and(|spec| spec.kind == crate::OperationKind::Stream);
         let json = request.is_some_and(|request| request.format == Format::Json);
         let full = match &answer.outcome {
             Outcome::Error(_) => self.render_text("", &answer, style).unwrap_or_default(),
             // With `format: json` what completed travels as data, and the
             // text is the failure alone.
-            Outcome::ErrorAfter { .. } if json || streamed || operation.is_empty() => {
+            Outcome::ErrorAfter { .. } if json || operation.is_empty() => {
                 self.render_text("", &answer, style).unwrap_or_default()
             }
-            _ if json || streamed || operation.is_empty() => String::new(),
+            _ if json || operation.is_empty() => String::new(),
             // A value its renderer refuses is a failed answer on every
             // surface, not a success whose text happens to describe an error.
             _ => match self.render_text(operation, &answer, style) {

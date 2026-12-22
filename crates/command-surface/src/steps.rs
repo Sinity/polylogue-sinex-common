@@ -178,7 +178,6 @@ impl StepDeclarations {
             cli_stdin: false,
             input_schema: schema_for!(A).to_value(),
             output_schema: Value::Bool(true),
-            event_schema: None,
         };
         let Some(properties) = description.input_schema["properties"].as_object() else {
             return Err(bad_request("step arguments must be an object"));
