@@ -143,7 +143,7 @@ test("live follow-at-end appends without taking focus", () => {
   assert.equal(reader.html, "oldnew"); assert.equal(reader.scrollTop, reader.scrollHeight); assert.equal(doc.activeElement, doc.body);
 });
 
-test("palette and terminal picker run the same independent matcher vectors", () => {
+test("the palette matches as the independent vectors say", () => {
   const vectors = JSON.parse(readFileSync(new URL("matcher.json", import.meta.url), "utf8"));
   for (const vector of vectors) assert.equal(core.matchScore(vector.query, vector.label), vector.score, JSON.stringify(vector));
 });

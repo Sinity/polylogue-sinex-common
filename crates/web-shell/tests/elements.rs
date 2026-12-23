@@ -191,6 +191,28 @@ fn frame_renders_notices_counterpart_and_feeds() {
 
 #[test]
 fn same_key_same_act() {
+    // A picker offers the act on its web key, with Ctrl for a letter.
+    let pickers: Vec<_> = KEYS
+        .iter()
+        .filter_map(|binding| Some((binding.key, binding.picker?)))
+        .collect();
+    assert_eq!(
+        pickers,
+        [
+            ("j", "Ctrl-j"),
+            ("ArrowDown", "ArrowDown"),
+            ("k", "Ctrl-k"),
+            ("ArrowUp", "ArrowUp"),
+            ("G", "Ctrl-Shift-g"),
+            ("Enter", "Enter"),
+            ("x", "Ctrl-x"),
+            ("y", "Ctrl-y"),
+            ("Y", "Ctrl-Shift-y"),
+            ("n", "Ctrl-n"),
+            ("N", "Ctrl-Shift-n"),
+            ("Escape", "Escape"),
+        ]
+    );
     for (letter, terminal, expected) in [
         ("j", "Ctrl-j", KeyAction::Next),
         ("k", "Ctrl-k", KeyAction::Previous),

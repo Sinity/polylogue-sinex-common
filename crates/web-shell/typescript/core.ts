@@ -25,7 +25,7 @@ export interface ReaderState { following: boolean; atEnd: boolean; protected: bo
 export function shouldHold(kind: "append" | "replace", state: ReaderState): boolean {
   return state.protected || (kind === "append" && (!state.following || !state.atEnd));
 }
-/** Subsequence score. Both web and terminal callers can use these vectors as the matcher contract. */
+/** Subsequence score, checked by `tests/matcher.json`. */
 export function matchScore(query: string, label: string): number | null {
   const needle = Array.from(query.toLowerCase());
   const haystack = Array.from(label.toLowerCase());

@@ -279,7 +279,7 @@ fn positional_words_flags_and_repeats_fill_the_request() {
 }
 
 #[test]
-fn the_default_operation_reads_a_line_with_no_command() {
+fn a_line_with_no_command_is_refused() {
     let table = table();
     let error = table
         .parse_cli(&words("session-9 errors"), "r-1")
