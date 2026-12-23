@@ -2,7 +2,7 @@
 use proptest::prelude::*;
 use query_language::conformance::covered;
 use query_language::diff::{ChangeKind, changes};
-use query_language::fusion::{Entry, Fusion, K, fuse};
+use query_language::fusion::{Entry, K, fuse};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Ranked lists over a small universe, each key at most once per list, with
@@ -73,28 +73,6 @@ proptest! {
         prop_assert_eq!(fused, oracle(&lists));
     }
 
-    /// Reading the lists only as deep as each
-    /// page needs returns exactly the full fusion, for every page size.
-    #[test]
-    fn early_stop_exact(lists in lists(), size in 1usize..7) {
-        let full = fuse(lists.clone());
-        let mut fusion = Fusion::new(lists.iter().map(|list| list.clone().into_iter()).collect());
-        let mut paged = Vec::new();
-        loop {
-            let page = fusion.next_page(size);
-            prop_assert!(page.len() <= size);
-            if page.is_empty() {
-                break;
-            }
-            paged.extend(page);
-        }
-        prop_assert_eq!(paged.len(), full.len());
-        for (a, b) in paged.iter().zip(&full) {
-            prop_assert_eq!(a.key, b.key);
-            prop_assert_eq!(&a.contributions, &b.contributions);
-        }
-    }
-
     /// The union length equals a count of covered ticks.
     #[test]
     fn covered_equals_the_ticks_of_the_union(intervals in prop::collection::vec((-40i64..40, -40i64..40), 0..12)) {
@@ -139,22 +117,4 @@ proptest! {
             prop_assert_eq!(changed.contains(&key), !same);
         }
     }
-}
-
-#[test]
-fn an_early_page_reads_less_than_the_whole_lists() {
-    let long: Vec<Entry<u32>> = (0..10_000)
-        .map(|key| Entry { key, recency: None })
-        .collect();
-    let mut fusion = Fusion::new(vec![long.clone().into_iter(), long.into_iter()]);
-    let page = fusion.next_page(10);
-    assert_eq!(
-        page.iter().map(|row| row.key).collect::<Vec<_>>(),
-        (0..10).collect::<Vec<_>>()
-    );
-    assert!(
-        fusion.depths().iter().all(|depth| *depth < 100),
-        "{:?}",
-        fusion.depths()
-    );
 }

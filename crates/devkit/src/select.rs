@@ -296,14 +296,6 @@ pub fn changed(root: &Path, base: &str) -> Result<Selection, String> {
     Workspace::read(root)?.changed(base)
 }
 
-/// The files changed since the merge base with `base`, as paths from the
-/// checkout root: committed, staged, unstaged and untracked files. This is
-/// the list `changed` selects tests from, for a product check that follows
-/// the same changes (formatting, a flake check).
-pub fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
-    Ok(Changes::capture(root, base, &Tree::observe(root))?.files)
-}
-
 fn paths(output: &str) -> Vec<String> {
     output
         .split('\0')

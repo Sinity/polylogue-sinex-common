@@ -264,37 +264,6 @@ pub(crate) const MATCH_PREFIX: &str = "match.";
 /// The signed distance from an outer row to its matched row, in the
 /// distance's unit (time or steps).
 pub const MATCH_DISTANCE: &str = "match.distance";
-/// Fields the language adds beside a unit's stored fields: the order
-/// relation's distance, `diff`'s change and ranks, and `fill`'s coverage.
-/// A generated field never hides a stored one; `Catalog::hidden_fields`
-/// finds a catalog that would.
-pub(crate) const GENERATED_FIELDS: &[&str] = &[
-    MATCH_DISTANCE,
-    "change",
-    "old_rank",
-    "new_rank",
-    crate::coverage::STATE_FIELD,
-    crate::coverage::DETAIL_FIELD,
-];
-impl Catalog {
-    /// Stored fields a generated field would hide, as `unit.field`: a field
-    /// named like a generated one, or one whose `match.` form is one.
-    pub fn hidden_fields(&self) -> Vec<String> {
-        let mut hidden = Vec::new();
-        for unit in &self.units {
-            for field in &unit.fields {
-                let matched = format!("{MATCH_PREFIX}{}", field.name);
-                if GENERATED_FIELDS
-                    .iter()
-                    .any(|name| *name == field.name || *name == matched)
-                {
-                    hidden.push(format!("{}.{}", unit.name, field.name));
-                }
-            }
-        }
-        hidden
-    }
-}
 fn builtin_functions() -> Vec<Function> {
     FUNCTIONS
         .iter()

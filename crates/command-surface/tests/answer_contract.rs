@@ -148,16 +148,12 @@ fn find(query: &str) -> RunnableRequest {
     RunnableRequest::new("find", json!({ "query": query }), "r-1")
 }
 async fn tool_call(table: &OperationTable, query: &str, format: &str) -> Value {
-    table
-        .mcp(
-            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-                "name": "example_query",
-                "arguments": {"arguments": {"query": query}, "request_id": "r-1", "format": format}
-            }}),
-            CancellationToken::new(),
-        )
-        .await["result"]
-        .clone()
+    crate::mcp(
+        table,
+        "example_query",
+        json!({"arguments": {"query": query}, "request_id": "r-1", "format": format}),
+    )
+    .await
 }
 
 #[tokio::test]

@@ -3,8 +3,8 @@
 One grammar for anything Polylogue or Sinex can address: the reference
 forms, the selectors that name a place inside a thing, the locators that name
 things outside both products, the canonicalizer that makes locators
-byte-identical in both products, and the catalog that reads what a person
-types or pastes as a reference.
+byte-identical in both products, and the catalog that reads a pasted address
+as a reference.
 
 Each product supplies its own [catalog](#the-catalog): its kinds and
 its provider-URL patterns. What an identity or
@@ -37,12 +37,10 @@ The global form is `<product>:<kind>/<id>[@<revision>][#<selector>]`.
   reference names the object as it currently is.
 - **Selector** follows `#` ([selectors](#selectors)).
 
-A local form is normalised to the global form at input
-(`Catalog::parse`), so everything stored holds the global form and
-`Reference::parse` reads it without a catalog. Printing for a person inside a
-product (`Catalog::written`) gives the local form for that product's own
-objects and the global form for everything else. Serde writes and reads the
-global form.
+A product that has local forms reads and prints them itself. What is stored or sent
+between the products holds the global form, which `Reference::parse` reads
+without a catalog; a local form is refused there, since it does not name its
+product. Serde writes and reads the global form.
 
 A `%` that does not start an escape is a literal `%`; printing encodes it as
 `%25`. Every input therefore has one printed form, and nothing is refused for
@@ -65,33 +63,19 @@ binds typed arguments and a result source selects rows or matches. For
 example, `result:"source.matches".matches` selects the match population
 of the result with the literal ID `source.matches`.
 
-### What a person types
-
-`Catalog::read_input` classifies text where a reference may stand:
-
-| Input | Becomes |
-|---|---|
-| `<sinex:ev/e1>`, `<file:host/root/path>` | an explicitly qualified global reference; the inner text is parsed only as a global object or locator |
-| `self`, `here`, `last`, `latest` | a context word: the calling session; the caller's working-directory scope (repository, worktree, project); the product's most recent object of the kind asked for |
-| `@3`, `@3.2`, `@2-5`, `@1,4`, `@*`, `@last` | a row pick from the last list printed for this terminal or session (rows and hits count from 1) |
-| a reference in any written form | that reference, normalised to global |
-| a local form of the other product's kind (`ev:e1` in Polylogue) | refused, with the global form (`sinex:ev/e1`) as the suggestion |
-| an absolute URL | a product's provider-URL pattern (the reading product's first); else the canonical locator |
-| anything else | bare text: a native identity or prefix the product resolves against its data |
+### Qualified input
 
 `<global-reference>` is an input qualification. Whitespace outside the brackets
 is ignored; the inner text keeps its ordinary escaping rules. Local forms,
-context words, row picks, bare URLs and another layer of qualification are
-refused inside it, without falling back to another input interpretation.
+bare URLs and another layer of qualification are refused inside it, without
+falling back to another input interpretation.
 Use `url:` when qualifying a URL. Text beginning with `<` is reserved for
 this construct; an opaque identity containing that text remains addressable
 as the identity of its product-qualified object.
 
-Canonical stored/global text and Serde output never add the qualification.
-Human printing in Polylogue qualifies external file locators, because its
-local `file:path@commit` spelling names a Git file at a commit. Human printing
-in Sinex is unchanged. The qualification does not change a locator's
-canonical identity or canonicalizer version, and reserves no object-kind name.
+Canonical stored/global text and Serde output never add the qualification. It
+does not change a locator's canonical identity or canonicalizer version, and
+reserves no object-kind name.
 
 ## Selectors
 
@@ -205,5 +189,6 @@ canonical URL. A URL fragment stays the reference's separate selector.
 
 `ProductCatalog` is what one product declares: its kinds and its
 provider-URL patterns. `Catalog` holds the declarations of both products as
-read from one of them (`home`). A product whose declarations are absent is
-not checked: its kinds are accepted as written.
+read from one of them (`home`), and `Catalog::read_url` reads an absolute URL:
+a product's provider-URL pattern decides (the reading product's first), else
+the canonical locator.

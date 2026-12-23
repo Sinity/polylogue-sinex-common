@@ -517,15 +517,12 @@ fn identity_spelling_in_both_catalogs() {
     }
 }
 
-/// A field the language generates never hides a
-/// stored field, in either catalog; Sinex's stored `events.offset` stays
+/// A field the language generates never hides a stored field: Sinex's
+/// stored `events.offset` stays
 /// `offset` beside an order relation's `match.distance`.
 #[test]
-fn generated_names_never_hide_stored_fields() {
-    use query_language::catalog::{Field, FieldKind};
-    for catalog in [support::polylogue(), support::sinex()] {
-        assert_eq!(catalog.hidden_fields(), Vec::<String>::new());
-    }
+fn a_stored_field_stands_beside_the_generated_distance() {
+    use query_language::catalog::FieldKind;
     let sinex = support::sinex();
     let bound = bind(
         &parse(
@@ -544,19 +541,6 @@ fn generated_names_never_hide_stored_fields() {
     assert_eq!(
         scope.field("match.distance").unwrap().field.kind,
         FieldKind::Duration
-    );
-    let mut clashing = support::sinex();
-    for name in ["distance", "change"] {
-        clashing.units[0].fields.push(Field {
-            name: name.into(),
-            kind: FieldKind::Integer,
-            ..Field::default()
-        });
-    }
-    let unit = &clashing.units[0].name;
-    assert_eq!(
-        clashing.hidden_fields(),
-        vec![format!("{unit}.distance"), format!("{unit}.change")]
     );
 }
 

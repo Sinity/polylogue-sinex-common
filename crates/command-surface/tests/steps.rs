@@ -440,8 +440,8 @@ async fn transports_refuse_invalid_steps_before_execution() {
         panic!("expected a failure")
     };
     assert_eq!(failure.message, "steps[0]: read: unknown argument as");
-    let mcp = table.mcp(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"example_read","arguments":invalid.clone()}}), CancellationToken::new()).await;
-    assert_eq!(mcp["result"]["isError"], true);
+    let mcp = crate::mcp(&table, "example_read", invalid.clone()).await;
+    assert_eq!(mcp["isError"], true);
     let request: RunnableRequest = serde_json::from_value(invalid).unwrap();
     let answer = table
         .call_as(

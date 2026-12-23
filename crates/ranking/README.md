@@ -79,12 +79,6 @@ counts, numbered by the first target in order. Scores in different components
 are comparable only through the prior, so a product should show components
 apart when it shows scores.
 
-**Warm start.** `fit_warm` starts the iteration from a previous fit's scores.
-The optimum is unique, so the result agrees with a cold fit within the
-tolerance. The iteration saving depends on how far the new judgments move the
-optimum: after one judgment added to a well-determined fit, the warm start takes
-fewer iterations (test `warm_start_agrees`); on a sparse fit it may not.
-
 **Determinism.** Judgments and targets are canonically ordered before the
 fit, so any arrangement of the same input gives the same fit, bit for bit
 (test `deterministic`).

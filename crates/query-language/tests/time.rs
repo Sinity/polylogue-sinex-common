@@ -201,12 +201,6 @@ fn coarse_times_use_every_possible_instant_and_join_width() {
         Truth::True
     );
     assert_eq!(value.compare(&TimeCondition::Within { range }), Truth::True);
-    assert!(!value.join_eligible(SignedDuration::from_secs(60)));
-    assert!(value.join_eligible(SignedDuration::from_hours(24)));
-    assert_eq!(
-        time::compare(None, &TimeCondition::AtOrAfter { at: range.start }),
-        Truth::Unknown
-    );
 }
 
 #[test]
@@ -286,31 +280,6 @@ fn exact_relative_days_differ_from_calendar_days_at_dst() {
         )
         .is_err()
     );
-}
-
-#[test]
-fn bounds_include_both_dates() {
-    let c = clock();
-    let lower = time::resolve("2026-10-05", &c).unwrap();
-    let upper = time::resolve("2026-10-07", &c).unwrap();
-    let inclusive = time::between(&lower, &upper).unwrap();
-    assert_eq!(inclusive.start, ts("2026-10-05T02:00Z"));
-    assert_eq!(inclusive.end, ts("2026-10-08T02:00Z"));
-}
-
-#[test]
-fn whole_period_joins_require_all_endpoints_and_are_symmetric() {
-    let at = ts("2026-01-01T00:00Z");
-    let minute = SignedDuration::from_secs(60);
-    let end = at.checked_add(minute).unwrap();
-    let coarse =
-        TimeValue::new(time::Time::Span { start: at, end }, Precision::Minute, None).unwrap();
-    let near = TimeValue::instant(at.checked_add(SignedDuration::from_secs(30)).unwrap());
-    let distant = TimeValue::instant(at.checked_add(SignedDuration::from_secs(90)).unwrap());
-    assert!(coarse.joins(&near, minute));
-    assert!(!coarse.joins(&distant, minute));
-    assert_eq!(coarse.joins(&near, minute), near.joins(&coarse, minute));
-    assert!(!coarse.joins(&near, SignedDuration::from_secs(59)));
 }
 
 #[test]

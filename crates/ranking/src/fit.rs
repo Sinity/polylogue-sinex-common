@@ -3,7 +3,7 @@
 
 use crate::judgment::{JudgeSet, Judgment, RankError, validate};
 use crate::model::{Model, maximize, variances};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// The method and its prior, stated in every fit.
 pub(crate) const METHOD: &str = "plackett-luce, minorization-maximization (Hunter 2004), \
@@ -93,28 +93,6 @@ pub fn fit(
     judgments: &[Judgment],
     options: &FitOptions,
 ) -> Result<Fit, RankError> {
-    run(items, judgments, options, None)
-}
-
-/// Fits as `fit` does, starting the iteration from a previous fit's scores.
-/// Items the previous fit did not contain start at strength 1. The optimum is
-/// unique, so the warm start changes only the iteration count and the last
-/// digits, within the tolerance.
-pub fn fit_warm(
-    start: &Fit,
-    items: &[String],
-    judgments: &[Judgment],
-    options: &FitOptions,
-) -> Result<Fit, RankError> {
-    run(items, judgments, options, Some(start))
-}
-
-fn run(
-    items: &[String],
-    judgments: &[Judgment],
-    options: &FitOptions,
-    start: Option<&Fit>,
-) -> Result<Fit, RankError> {
     // Only the counted judgments are checked: another judge's malformed
     // judgment must not refuse this judge set's fit.
     let counted: Vec<&Judgment> = judgments
@@ -139,19 +117,7 @@ fn run(
     }
     let ids: Vec<String> = ids.into_iter().collect();
     let model = Model::build(ids, &counted)?;
-    let previous: BTreeMap<&str, f64> = start
-        .map(|fit| {
-            fit.items
-                .iter()
-                .map(|item| (item.item.as_str(), item.score.exp()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let initial: Vec<f64> = model
-        .ids
-        .iter()
-        .map(|id| previous.get(id.as_str()).copied().unwrap_or(1.0))
-        .collect();
+    let initial = vec![1.0; model.ids.len()];
     let maximum = maximize(&model, &initial, options.tolerance, options.max_iterations);
     let status = if maximum.converged {
         FitStatus::Converged {

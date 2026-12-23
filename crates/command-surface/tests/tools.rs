@@ -31,8 +31,8 @@ impl Operation for Echo {
     }
 }
 
-/// Says how its call arrived: the transport's channel and the MCP call's
-/// own metadata, with a follow-up written for that channel.
+/// Says how its call arrived: the transport's channel and the caller, with a
+/// follow-up written for that channel.
 struct WhoAmI;
 fn who_am_i_spec() -> OperationSpec {
     OperationSpec::request(
@@ -54,13 +54,12 @@ impl Operation for WhoAmI {
         Box::pin(async move {
             Answer::ok(Text {
                 text: format!(
-                    "{:?} {} {}",
+                    "{:?} {}",
                     context.via,
                     context
                         .caller()
                         .authorship()
-                        .map_or("unknown".into(), |a| a.author.to_string()),
-                    context.metadata().cloned().unwrap_or_default()
+                        .map_or("unknown".into(), |a| a.author.to_string())
                 ),
             })
             .with_next(
@@ -152,12 +151,7 @@ fn table() -> OperationTable {
 }
 
 async fn call(table: &OperationTable, tool: &str, arguments: Value) -> Value {
-    table
-        .mcp(
-            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}),
-            CancellationToken::new(),
-        )
-        .await
+    crate::mcp(table, tool, arguments).await
 }
 
 #[test]
@@ -299,7 +293,7 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
     )
     .await;
     assert!(
-        crossed["result"]["content"][0]["text"]
+        crossed["content"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with("error (bad_request")
@@ -311,7 +305,7 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
     )
     .await;
     assert!(
-        typed["result"]["content"][0]["text"]
+        typed["content"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with("error (bad_request")
@@ -322,7 +316,7 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
         json!({"operation": "chars", "arguments": {"text": 3}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(fine["result"]["isError"], false);
+    assert_eq!(fine["isError"], false);
 }
 
 /// A request type nested six levels deep, with an enum and a list at each.
@@ -427,10 +421,7 @@ async fn unlisted_arguments_stay_off_the_list_and_still_dispatch() {
         json!({"arguments": {"text": "x", "sort_by_the_earliest_time_first": true}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(
-        reply["result"]["content"][0]["text"],
-        "oldest first: true\n"
-    );
+    assert_eq!(reply["content"][0]["text"], "oldest first: true\n");
     // A mistyped unlisted field is refused by its row.
     let refused = call(
         &table,
@@ -439,7 +430,7 @@ async fn unlisted_arguments_stay_off_the_list_and_still_dispatch() {
     )
     .await;
     assert!(
-        refused["result"]["content"][0]["text"]
+        refused["content"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with("error (bad_request")
@@ -511,30 +502,30 @@ async fn tool_calls_name_their_operation() {
         json!({"operation": "diff", "arguments": {"text": "a"}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(diff["result"]["content"][0]["text"], "diff: a\n");
+    assert_eq!(diff["content"][0]["text"], "diff: a\n");
     let single = call(
         &table,
         "example_status",
         json!({"arguments": {"text": "now"}, "request_id": "r-1"}),
     )
     .await;
-    assert_eq!(single["result"]["content"][0]["text"], "status: now\n");
+    assert_eq!(single["content"][0]["text"], "status: now\n");
     for arguments in [
         json!({"arguments": {"text": "a"}, "request_id": "r-1"}),
         json!({"operation": "note", "arguments": {"text": "a"}, "request_id": "r-1"}),
         json!({"operation": "find", "arguments": {"text": "a"}, "request_id": "r-1", "author": "x"}),
     ] {
         let refused = call(&table, "example_query", arguments).await;
-        assert_eq!(refused["result"]["isError"], true);
+        assert_eq!(refused["isError"], true);
         assert!(
-            refused["result"]["content"][0]["text"]
+            refused["content"][0]["text"]
                 .as_str()
                 .unwrap()
                 .starts_with("error (bad_request")
         );
     }
     let unknown = call(&table, "example_absent", json!({})).await;
-    assert_eq!(unknown["error"]["code"], -32602);
+    assert_eq!(unknown["isError"], true);
 }
 
 #[tokio::test]
@@ -635,25 +626,15 @@ async fn commands_list_reads_back_as_descriptions() {
 }
 
 #[tokio::test]
-async fn an_mcp_call_carries_its_caller_and_metadata() {
+async fn an_mcp_call_carries_its_caller() {
     let caller = Caller::default().with_authorship(Authorship {
         author: Author::parse("agent:codex:thread-3").unwrap(),
         via: Via::Mcp,
     });
-    let message = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-        "name": "example_inspect",
-        "arguments": {"operation": "whoami", "arguments": {"text": "x"}, "request_id": "r-1"},
-        "_meta": {"trace": "t-1"}
-    }});
-    let reply = table()
-        .mcp_as(message, caller, CancellationToken::new())
-        .await;
-    assert_eq!(reply["id"], 4);
-    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(
-        text.starts_with(r#"Mcp agent:codex:thread-3 {"trace":"t-1"}"#),
-        "{text}"
-    );
+    let arguments = json!({"operation": "whoami", "arguments": {"text": "x"}, "request_id": "r-1"});
+    let reply = crate::mcp_as(&table(), "example_inspect", arguments, caller).await;
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Mcp agent:codex:thread-3\n"), "{text}");
     // Its follow-up is written as the tool call that runs it.
     assert!(
         text.contains(r#"next: find more: example_query {"arguments":{"text":"more"},"operation":"find","request_id":"r-2"}"#),
@@ -691,7 +672,7 @@ async fn request_options_are_offered_and_taken_only_when_accepted() {
             arguments[key] = value.clone();
         }
         let refused = call(&table, "example_status", arguments.clone()).await;
-        let text = refused["result"]["content"][0]["text"].as_str().unwrap();
+        let text = refused["content"][0]["text"].as_str().unwrap();
         assert!(
             text.contains(&format!("example does not take {}", option.name())),
             "{text}"
@@ -699,7 +680,7 @@ async fn request_options_are_offered_and_taken_only_when_accepted() {
         let accepting = table_with_options([option]);
         assert!(options(&accepting).contains(&option.name().to_owned()));
         let taken = call(&accepting, "example_status", arguments).await;
-        assert_eq!(taken["result"]["isError"], false, "{option:?}");
+        assert_eq!(taken["isError"], false, "{option:?}");
     }
     table = table_with_options(RequestOption::ALL);
     assert_eq!(

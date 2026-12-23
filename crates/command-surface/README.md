@@ -423,8 +423,7 @@ authorship`; each product keeps its own stored columns.
   `CODEX_THREAD_ID`, `HERMES_SESSION_ID`, `GEMINI_CLI=1`) that its own
   environment lacks; the harness process ID comes from that ancestor. The transport
   adds what only it sees: whether its MCP server serves several sessions,
-  and the session an MCP call names in its per-call metadata (`_meta`,
-  available to operations as `RequestContext::metadata`). The server
+  and the session an MCP call names in its per-call metadata (`_meta`). The server
   records it after its own authentication; it never travels in the request
   JSON.
 - **The rules**, the same in both products: a hook identity from the
@@ -650,7 +649,9 @@ The server supplies `Caller::authenticated(scope, identity)` with its
 granted access and computed authorship; the identity stays a typed Rust
 value (`RequestContext::caller().identity::<T>()`). Products use a stable
 authenticated scope for retry identity across surfaces.
-`mcp_as` runs an MCP call for the caller the server supplies. `RequestContext::budget` resolves
+A product's MCP server reads a call with `parse_mcp_call_as`, runs it with
+`OperationTable::call_as` or in its daemon, and writes the reply with
+`mcp_result` or `mcp_refusal`. `RequestContext::budget` resolves
 the answer's budget and
 `RequestContext::fit` fits sections, counting left-out lines and the
 envelope's lines as the request's surface prints them. `RequestContext::via`

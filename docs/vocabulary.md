@@ -157,7 +157,7 @@ mechanic and nothing else in the shared crates.
 |---|---|
 | reference | the one written form of anything addressable: an object of one product or a locator, with an optional selector |
 | global form | `<product>:<kind>/<id>[@<revision>][#<selector>]`: what is stored and sent |
-| local form | `<kind>:<id>…`, written inside the object's own product and normalised to the global form at input |
+| local form | `<kind>:<id>…`, written inside the object's own product, for a product that has them |
 | kind | the word after the product that says what sort of object a reference names (`session`, `ev`) |
 | identity | the part of a reference that says which object of its kind, as its owner writes it |
 | revision | the part after `@`: one exact revision, as the owner defines it |
@@ -169,8 +169,6 @@ mechanic and nothing else in the shared crates.
 | canonicalizer | the versioned rules and data that turn an address into its locator |
 | tracking parameter | a declared query parameter that only records how a link was shared, removed by the canonicalizer |
 | URL pattern | a declared URL shape and the reference text it becomes |
-| context word | `self`, `here`, `last`, `latest`: words the caller's context resolves |
-| row pick | `@N`, `@N.M`, `@N-M`, `@N,M`, `@*`, `@last`: rows of the last list printed for a caller |
 
 ## Signals
 

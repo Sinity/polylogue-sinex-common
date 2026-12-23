@@ -1,10 +1,9 @@
-//! The reference grammar: global and local forms, the catalog's checks, input
-//! classification and row picks.
+//! The reference grammar, the catalog's checks and provider-URL patterns.
 
 use proptest::prelude::*;
 use references::{
-    Catalog, ContextWord, Input, Kind, Locator, Object, Product, ProductCatalog, Reference,
-    ReferenceError, RowPick, RowSpan, Selector, Target, UrlPattern,
+    Catalog, Kind, Locator, Object, Product, ProductCatalog, Reference, ReferenceError, Selector,
+    Target, UrlPattern,
 };
 
 fn polylogue() -> ProductCatalog {
@@ -47,17 +46,6 @@ fn object(product: Product, kind: &str, id: &str, revision: Option<&str>) -> Ref
 
 #[test]
 fn qualified_global_input_preserves_types_and_opaque_components() {
-    let catalog = Catalog::new(
-        Product::Polylogue,
-        vec![
-            ProductCatalog::new(
-                Product::Polylogue,
-                vec![Kind::new("message"), Kind::new("git-file")],
-            ),
-            sinex(),
-        ],
-    )
-    .unwrap();
     let cases = [
         (
             " \t<file:host/root/docs@rev%25%23<x>>\n",
@@ -108,12 +96,6 @@ fn qualified_global_input_preserves_types_and_opaque_components() {
     ];
     for (text, expected) in cases {
         assert_eq!(Reference::parse(text).unwrap(), expected, "{text}");
-        assert_eq!(catalog.parse(text).unwrap(), expected, "{text}");
-        assert_eq!(
-            catalog.read_input(text).unwrap(),
-            Input::Reference(expected.clone()),
-            "{text}"
-        );
         let stored = serde_json::to_string(&expected).unwrap();
         assert_eq!(stored, serde_json::to_string(&expected.global()).unwrap());
         assert_eq!(
@@ -124,35 +106,7 @@ fn qualified_global_input_preserves_types_and_opaque_components() {
 }
 
 #[test]
-fn polylogue_external_file_display_roundtrips_as_a_locator() {
-    let catalog = catalog(Product::Polylogue);
-    for (path, global, human) in [
-        ("docs", "file:host/root/docs", "<file:host/root/docs>"),
-        (
-            "docs@rev%#<x>",
-            "file:host/root/docs@rev%25%23<x>",
-            "<file:host/root/docs@rev%25%23<x>>",
-        ),
-    ] {
-        let expected = Reference::new(
-            Target::Locator(Locator::file("host", "root", path).unwrap()),
-            None,
-        );
-        assert_eq!(expected.global(), global);
-        assert_eq!(catalog.written(&expected), human);
-        assert_eq!(self::catalog(Product::Sinex).written(&expected), global);
-        assert_eq!(catalog.parse(human).unwrap(), expected);
-        assert_eq!(
-            catalog.read_input(human).unwrap(),
-            Input::Reference(expected.clone())
-        );
-        assert_eq!(Reference::parse(global).unwrap(), expected);
-    }
-}
-
-#[test]
 fn global_qualification_never_falls_back_to_other_input_forms() {
-    let catalog = catalog(Product::Polylogue);
     for text in [
         "<session:claude-code:abc>",
         "<locator:file:host/root/path>",
@@ -164,36 +118,17 @@ fn global_qualification_never_falls_back_to_other_input_forms() {
         "<>",
     ] {
         assert!(Reference::parse(text).is_err(), "{text}");
-        assert!(catalog.parse(text).is_err(), "{text}");
-        assert!(catalog.read_input(text).is_err(), "{text}");
     }
-    let unknown = "<sinex:undeclared/x>";
+    // A kind either product might declare parses without its declaration.
     assert_eq!(
-        Reference::parse(unknown).unwrap(),
+        Reference::parse("<sinex:undeclared/x>").unwrap(),
         object(Product::Sinex, "undeclared", "x", None)
     );
-    assert!(catalog.parse(unknown).is_err());
-    assert!(catalog.read_input(unknown).is_err());
-}
-
-#[test]
-fn locator_remains_an_ordinary_object_kind() {
-    let catalog = Catalog::new(
-        Product::Polylogue,
-        vec![ProductCatalog::new(
-            Product::Polylogue,
-            vec![Kind::new("locator")],
-        )],
-    )
-    .unwrap();
+    // `locator` is an ordinary kind name; its identity is not reread.
     let expected = object(Product::Polylogue, "locator", "file:host/root/path", None);
-    let local = "locator:file:host/root/path";
-    assert_eq!(catalog.written(&expected), local);
-    assert_eq!(catalog.parse(local).unwrap(), expected);
-    assert_eq!(
-        catalog.read_input(local).unwrap(),
-        Input::Reference(expected)
-    );
+    let text = "polylogue:locator/file:host/root/path";
+    assert_eq!(expected.global(), text);
+    assert_eq!(Reference::parse(text).unwrap(), expected);
 }
 
 #[test]
@@ -218,71 +153,11 @@ fn global_forms_parse_without_a_catalog() {
 }
 
 #[test]
-fn local_forms_need_their_product() {
+fn a_local_form_is_refused_because_it_names_no_product() {
     assert!(matches!(
         Reference::parse("session:claude-code:abc"),
         Err(ReferenceError::LocalForm { .. })
     ));
-    let polylogue = catalog(Product::Polylogue);
-    assert_eq!(
-        polylogue.parse("session:claude-code:abc").unwrap(),
-        object(Product::Polylogue, "session", "claude-code:abc", None)
-    );
-}
-
-#[test]
-fn local_equals_global() {
-    for home in Product::ALL {
-        let catalog = catalog(home);
-        for text in ["input:mail-1", "input:mail-1@4#L3"] {
-            let local = catalog.parse(text).unwrap();
-            let global = catalog
-                .parse(&format!("{home}:{}", text.replacen(':', "/", 1)))
-                .unwrap();
-            assert_eq!(local, global);
-            assert_eq!(catalog.written(&local), text);
-            assert_eq!(Reference::parse(&local.global()).unwrap(), local);
-        }
-    }
-}
-
-#[test]
-fn other_products_kind_is_refused_with_the_global_form() {
-    let polylogue = catalog(Product::Polylogue);
-    let error = polylogue.parse("ev:0190").unwrap_err();
-    assert_eq!(
-        error,
-        ReferenceError::OtherProductKind {
-            kind: "ev".into(),
-            home: Product::Polylogue,
-            owner: Product::Sinex,
-            suggestion: "sinex:ev/0190".into(),
-        }
-    );
-    assert!(matches!(
-        polylogue.parse("sinex:session/x"),
-        Err(ReferenceError::UnknownKind {
-            product: Product::Sinex,
-            ..
-        })
-    ));
-    // A product whose catalog is absent is not checked.
-    let alone = Catalog::new(Product::Polylogue, vec![polylogue_only()]).unwrap();
-    assert!(alone.parse("sinex:anything/x").is_ok());
-}
-
-fn polylogue_only() -> ProductCatalog {
-    polylogue()
-}
-
-#[test]
-fn written_in_another_product_is_global() {
-    let reference = object(Product::Sinex, "ev", "e1", None);
-    assert_eq!(catalog(Product::Sinex).written(&reference), "ev:e1");
-    assert_eq!(
-        catalog(Product::Polylogue).written(&reference),
-        "sinex:ev/e1"
-    );
 }
 
 #[test]
@@ -327,52 +202,6 @@ fn catalog_refuses_reserved_and_repeated_kinds() {
     let repeated = ProductCatalog::new(Product::Sinex, vec![Kind::new("ev"), Kind::new("ev")]);
     assert!(Catalog::new(Product::Sinex, vec![repeated]).is_err());
     assert!(Catalog::new(Product::Sinex, vec![sinex(), sinex()]).is_err());
-}
-
-#[test]
-fn input_is_classified() {
-    let polylogue = catalog(Product::Polylogue);
-    let read = |text: &str| polylogue.read_input(text).unwrap();
-    assert_eq!(read("self"), Input::Context(ContextWord::CallingSession));
-    assert_eq!(read("here"), Input::Context(ContextWord::Here));
-    assert_eq!(read(" last "), Input::Context(ContextWord::Last));
-    assert_eq!(read("@last"), Input::Rows(RowPick::LastAnswer));
-    assert_eq!(read("@*"), Input::Rows(RowPick::All));
-    assert_eq!(
-        read("@3.2,2-5,7"),
-        Input::Rows(RowPick::Rows(vec![
-            RowSpan::Hit { row: 3, hit: 2 },
-            RowSpan::Range { first: 2, last: 5 },
-            RowSpan::Row(7),
-        ]))
-    );
-    assert!(polylogue.read_input("@0").is_err());
-    assert!(polylogue.read_input("@5-2").is_err());
-    assert_eq!(read("7f3a2c10"), Input::Bare("7f3a2c10".into()));
-    assert_eq!(
-        read("claude-code:7f3a2c10"),
-        Input::Bare("claude-code:7f3a2c10".into())
-    );
-    assert_eq!(
-        read("session:claude-code:7f3a2c10"),
-        Input::Reference(object(
-            Product::Polylogue,
-            "session",
-            "claude-code:7f3a2c10",
-            None
-        ))
-    );
-    assert_eq!(
-        read("sinex:ev/e1"),
-        Input::Reference(object(Product::Sinex, "ev", "e1", None))
-    );
-    assert_eq!(
-        read("https://youtu.be/dQw4w9WgXcQ"),
-        Input::Reference(Reference::locator(
-            Locator::parse("youtube:dQw4w9WgXcQ").unwrap()
-        ))
-    );
-    assert!(polylogue.read_input("ev:e1").is_err());
 }
 
 #[test]
@@ -582,13 +411,6 @@ fn a_literal_capture_must_be_declared_by_its_pattern() {
 }
 
 #[test]
-fn row_picks_print_back() {
-    for text in ["@last", "@*", "@3", "@3.2", "@2-5", "@1,4", "@1,2-3,4.5"] {
-        assert_eq!(RowPick::parse(text).unwrap().to_string(), text);
-    }
-}
-
-#[test]
 fn serde_uses_the_global_form() {
     let reference = object(Product::Sinex, "ev", "e1", None)
         .with_selector(Some(Selector::parse("t=3").unwrap()));
@@ -637,10 +459,6 @@ proptest! {
         let global = reference.global();
         prop_assert_eq!(&Reference::parse(&global).unwrap(), &reference);
         prop_assert_eq!(Reference::parse(&global).unwrap().global(), global);
-        // Written locally in its own product, it parses to the same reference.
-        let home = Catalog::new(product, vec![ProductCatalog::new(product, vec![Kind::new(&kind)])]).unwrap();
-        let local = home.written(&reference);
-        prop_assert_eq!(home.parse(&local).unwrap(), reference);
     }
 }
 

@@ -1,5 +1,5 @@
 //! Plackett–Luce ranking from judgments: a fit with Laplace intervals, judge
-//! sets, components, warm starts, and next-set selection under three rules.
+//! sets, components, and next-set selection under three rules.
 //!
 //! A judgment orders k targets, best first, with ties as groups (see
 //! [`Judgment`]). The fit is the maximum of a weak-prior Plackett–Luce
@@ -12,6 +12,6 @@ mod linalg;
 mod model;
 mod select;
 
-pub use fit::{Fit, FitItem, FitOptions, FitStatus, RankRange, fit, fit_warm};
+pub use fit::{Fit, FitItem, FitOptions, FitStatus, RankRange, fit};
 pub use judgment::{JudgeSet, Judgment, RankError};
 pub use select::{Choice, ChoiceReason, Proposal, SelectionRule, next_set};

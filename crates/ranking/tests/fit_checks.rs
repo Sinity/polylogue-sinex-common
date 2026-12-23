@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::*;
-use ranking::{FitOptions, FitStatus, JudgeSet, Judgment, RankError, fit, fit_warm};
+use ranking::{FitOptions, FitStatus, JudgeSet, Judgment, RankError, fit};
 
 fn names(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -304,41 +304,6 @@ fn rank_range_brackets_position() {
         assert_eq!(row.rank_range.best, 1 + above, "{}", row.item);
         assert_eq!(row.rank_range.worst, count - below, "{}", row.item);
     }
-}
-
-#[test]
-fn warm_start_agrees() {
-    // A well-determined base, so one further judgment moves the optimum
-    // little and the previous scores are a close start.
-    let items = names(&["a", "b", "c", "d", "e"]);
-    let mut base: Vec<Judgment> = (0..30)
-        .map(|_| Judgment::ordering("operator", ["a", "b", "c", "d", "e"]))
-        .collect();
-    base.push(Judgment::ordering("operator", ["e", "a"]));
-    let previous = fit(&items, &base, &options()).unwrap();
-    let mut extended = base.clone();
-    extended.push(Judgment::ordering("operator", ["b", "d"]));
-    let cold = fit(&items, &extended, &options()).unwrap();
-    let warm = fit_warm(&previous, &items, &extended, &options()).unwrap();
-    for (left, right) in cold.items.iter().zip(&warm.items) {
-        assert_eq!(left.item, right.item);
-        assert!((left.score - right.score).abs() < 1e-7);
-    }
-    let (
-        FitStatus::Converged {
-            iterations: cold_steps,
-        },
-        FitStatus::Converged {
-            iterations: warm_steps,
-        },
-    ) = (&cold.status, &warm.status)
-    else {
-        panic!("both fits converge");
-    };
-    assert!(
-        warm_steps < cold_steps,
-        "warm {warm_steps} cold {cold_steps}"
-    );
 }
 
 #[test]

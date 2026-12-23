@@ -316,8 +316,6 @@ pub struct RequestContext {
     cursor: Option<String>,
     fresh: bool,
     format: crate::Format,
-    /// An MCP call's own `_meta`, where a harness puts per-call identity.
-    metadata: Option<Value>,
     forms: Arc<Forms>,
     progress: Arc<Mutex<Progress>>,
 }
@@ -446,9 +444,6 @@ impl RequestContext {
 
     pub fn caller(&self) -> &Caller {
         &self.caller
-    }
-    pub fn metadata(&self) -> Option<&Value> {
-        self.metadata.as_ref()
     }
     /// The cursor the request continues from.
     pub fn cursor(&self) -> Option<&str> {
@@ -1216,22 +1211,9 @@ impl OperationTable {
         caller: Caller,
         cancellation: CancellationToken,
     ) -> Answer<Value> {
-        self.call_with(request, via, caller, None, cancellation)
-            .await
-    }
-    pub(crate) async fn call_with(
-        &self,
-        request: RunnableRequest,
-        via: Via,
-        caller: Caller,
-        metadata: Option<Value>,
-        cancellation: CancellationToken,
-    ) -> Answer<Value> {
         let request = request.scoped_to(&caller);
         let authorship = caller.authorship.clone();
-        let mut answer = self
-            .dispatch(request, via, caller, metadata, cancellation)
-            .await;
+        let mut answer = self.dispatch(request, via, caller, cancellation).await;
         if answer.envelope.caller.is_none() {
             answer.envelope.caller = authorship;
         }
@@ -1289,7 +1271,6 @@ impl OperationTable {
         request: &RunnableRequest,
         via: Via,
         caller: Caller,
-        metadata: Option<Value>,
         cancellation: CancellationToken,
         policy: &Policy,
     ) -> RequestContext {
@@ -1318,7 +1299,6 @@ impl OperationTable {
             cursor: request.cursor.clone(),
             fresh: request.fresh,
             format: request.format,
-            metadata,
             forms: self.declarations.forms.clone(),
             progress: Arc::default(),
         }
@@ -1328,7 +1308,6 @@ impl OperationTable {
         request: RunnableRequest,
         via: Via,
         caller: Caller,
-        metadata: Option<Value>,
         cancellation: CancellationToken,
     ) -> Answer<Value> {
         let (description, row) = match self.check_request(&request, &caller) {
@@ -1359,7 +1338,7 @@ impl OperationTable {
         if cancellation.is_cancelled() {
             return Answer::error(Failure::new(FailureKind::Cancelled, "request cancelled"));
         }
-        let context = self.context(&request, via, caller, metadata, cancellation, &policy);
+        let context = self.context(&request, via, caller, cancellation, &policy);
         let guard = context.cancellation.clone().drop_guard();
         let answer = tokio::select! {
             biased;

@@ -2,9 +2,9 @@
 //!
 //! The stored, global form of a product object is
 //! `<product>:<kind>/<id>[@<revision>][#<selector>]`; inside its own product
-//! it may be written `<kind>:<id>…` and is normalised to the global form at
-//! input ([`crate::Catalog::parse`]). A locator (`url:`, `file:`, `youtube:`
-//! …) belongs to neither product and is written the same everywhere.
+//! it may be written `<kind>:<id>…`, which the product reads itself. A locator
+//! (`url:`, `file:`, `youtube:` …) belongs to neither product and is written
+//! the same everywhere.
 
 use crate::escape;
 use crate::locator::{Located, Locator, LocatorError, LocatorKind};
@@ -97,17 +97,6 @@ pub enum ReferenceError {
         "`{text}` is written in local form; a stored or cross-product reference names its product: {suggestion}"
     )]
     LocalForm { text: String, suggestion: String },
-    #[error("{product} has no `{kind}` references")]
-    UnknownKind { product: Product, kind: String },
-    #[error("`{kind}:` belongs to {owner}; inside {home} write the global form {suggestion}")]
-    OtherProductKind {
-        kind: String,
-        home: Product,
-        owner: Product,
-        suggestion: String,
-    },
-    #[error("`{0}` is not a row pick; use @N, @N.M, @N-M, @N,M, @* or @last")]
-    BadRowPick(String),
     #[error("`{0}`'s escapes do not decode to UTF-8 text")]
     NotUtf8(String),
     #[error(transparent)]
@@ -173,7 +162,7 @@ impl Object {
     }
 
     /// `<id>[@<revision>]` with the grammar's escapes.
-    pub(crate) fn written_tail(&self) -> String {
+    fn written_tail(&self) -> String {
         let mut text = escape::encode(&self.id, escape::plain_in_reference);
         if let Some(revision) = &self.revision {
             text.push('@');
@@ -224,15 +213,14 @@ impl Reference {
     /// Parses a reference in its global form: a product object
     /// (`sinex:ev/<id>`) or a locator (`url:…`, `youtube:…`). This is the
     /// form stored and sent between the products, so it needs no catalog. A
-    /// local form is refused, since it does not say its product; input in
-    /// local form goes through [`crate::Catalog::parse`].
+    /// local form is refused, since it does not say its product.
     /// Input may qualify that global form as `<global-reference>`; stored
     /// and printed global text does not include the qualification.
     pub fn parse(text: &str) -> Result<Self, ReferenceError> {
         match Written::split(text)? {
             Written::Global { product, rest } => parse_global_object(text, product, rest),
             Written::Locator { text } => Ok(Self::locator(Locator::parse(text)?)),
-            Written::Local { kind, .. } => Err(ReferenceError::LocalForm {
+            Written::Local { kind } => Err(ReferenceError::LocalForm {
                 text: text.to_owned(),
                 suggestion: format!("<product>:{kind}/…"),
             }),
@@ -284,19 +272,18 @@ impl<'de> Deserialize<'de> for Reference {
     }
 }
 
-/// How a piece of reference text is written, before any catalog is
-/// consulted.
-pub(crate) enum Written<'a> {
+/// How a piece of reference text is written.
+enum Written<'a> {
     /// `<product>:<rest>`
     Global { product: Product, rest: &'a str },
     /// `<locator kind>:…`
     Locator { text: &'a str },
-    /// `<kind>:<rest>`
-    Local { kind: &'a str, rest: &'a str },
+    /// `<kind>:…`
+    Local { kind: &'a str },
 }
 
 impl<'a> Written<'a> {
-    pub(crate) fn split(text: &'a str) -> Result<Self, ReferenceError> {
+    fn split(text: &'a str) -> Result<Self, ReferenceError> {
         let original = text;
         let trimmed = text.trim();
         let (text, qualified) = match trimmed.strip_prefix('<') {
@@ -316,14 +303,14 @@ impl<'a> Written<'a> {
             return Ok(Self::Locator { text });
         }
         // Qualification commits to one global parse. It never retries a local
-        // kind, context word, row pick, URL or another layer of brackets.
+        // kind, URL or another layer of brackets.
         if qualified {
             return Err(ReferenceError::BadQualification(original.to_owned()));
         }
         if !is_kind_name(head) {
             return Err(ReferenceError::BadKind(head.to_owned()));
         }
-        Ok(Self::Local { kind: head, rest })
+        Ok(Self::Local { kind: head })
     }
 }
 

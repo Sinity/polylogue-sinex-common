@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 use references::{
-    Catalog, Input, Kind, Locator, Object, Product, ProductCatalog, Reference, Selector, Target,
+    Catalog, Kind, Locator, Object, Product, ProductCatalog, Reference, Selector, Target,
     UrlPattern,
 };
 
@@ -40,14 +40,8 @@ fn catalog() -> Catalog {
 }
 
 #[test]
-fn bad_ordinals_are_refused_in_local_and_global_forms() {
-    let catalog = catalog();
+fn bad_ordinals_are_refused() {
     for bad in ["", "01", "+1", "-1", "x", "18446744073709551616"] {
-        assert!(
-            catalog
-                .parse(&format!("block:codex:m#ordinal={bad}"))
-                .is_err()
-        );
         assert!(Reference::parse(&format!("polylogue:block/codex:m#ordinal={bad}")).is_err());
     }
     assert!(Selector::parse("ordinal=0&ordinal=0").is_err());
@@ -55,15 +49,13 @@ fn bad_ordinals_are_refused_in_local_and_global_forms() {
 
 #[test]
 fn an_ordinal_stands_beside_a_text_range() {
-    let catalog = catalog();
-    let reference = Reference::parse("polylogue:block/codex:m#ordinal=2&b=0-4").unwrap();
+    let text = "polylogue:block/codex:m#ordinal=2&b=0-4";
+    let reference = Reference::parse(text).unwrap();
     let selector = reference.selector().unwrap();
     assert_eq!(selector.ordinal, Some(2));
     let range = selector.text_range.as_ref().unwrap();
     assert_eq!((range.start(), range.end()), (0, 4));
-    let local = "block:codex:m#ordinal=2&b=0-4";
-    assert_eq!(catalog.written(&reference), local);
-    assert_eq!(catalog.parse(local).unwrap(), reference);
+    assert_eq!(reference.global(), text);
 }
 
 #[test]
@@ -120,9 +112,6 @@ proptest! {
         let revision = if kind == "variant" { revision } else { None };
         let reference = Reference::object(Object::new(Product::Polylogue, kind, &id, revision.as_deref()).unwrap())
             .with_selector(Some(Selector { ordinal: Some(ordinal), ..Default::default() }));
-        let catalog = catalog();
-        prop_assert_eq!(catalog.parse(&catalog.written(&reference)).unwrap(), reference.clone());
-        prop_assert_eq!(catalog.read_input(&catalog.written(&reference)).unwrap(), Input::Reference(reference.clone()));
         prop_assert_eq!(Reference::parse(&reference.global()).unwrap(), reference);
     }
 }

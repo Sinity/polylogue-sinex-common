@@ -19,6 +19,10 @@ fn package(name: &str, directory: &str, dependencies: &[&str]) -> Package {
     }
 }
 
+fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    Ok(Changes::capture(root, base, &Tree::observe(root))?.files)
+}
+
 fn no_functions(_: &str, _: &Package) -> Option<BTreeSet<String>> {
     None
 }

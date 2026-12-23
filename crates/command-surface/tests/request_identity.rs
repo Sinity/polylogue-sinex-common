@@ -294,7 +294,7 @@ async fn call(table: &OperationTable, arguments: Value, caller: Caller) -> Value
         .as_object_mut()
         .unwrap()
         .insert("format".into(), "json".into());
-    table.mcp_as(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"example_read","arguments":arguments}}), caller, CancellationToken::new()).await
+    crate::mcp_as(table, "example_read", arguments, caller).await
 }
 
 #[tokio::test]
@@ -304,7 +304,7 @@ async fn retry_reply_names_the_first_run() {
     let request = json!({"arguments":{"selection":"topic"}});
     let first = call(&table, request.clone(), caller(Author::Operator)).await;
     let second = call(&table, request.clone(), caller(Author::Operator)).await;
-    let value = |reply: &Value| reply["result"]["structuredContent"]["value"].clone();
+    let value = |reply: &Value| reply["structuredContent"]["value"].clone();
     let first = value(&first);
     assert_eq!(first["repeat"], false);
     assert_eq!(

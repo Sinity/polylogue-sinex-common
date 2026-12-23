@@ -20,9 +20,9 @@ Sinex in [its query page](https://github.com/Sinity/sinex/blob/master/docs/query
 Runtime builds keep parsing, binding, identity, time and `semantics::Truth`.
 The optional `conformance` feature adds `conformance` (fixture rows and the
 reference evaluator) and `compiler_cases` (independent compiler/executor cases).
-No product enables it yet; Polylogue is planned to check its query lowering
-against the reference evaluator. Production
-execution does not depend on the fixture representation.
+Both products enable it in their tests and run the compiler cases through their
+own query path. Production execution does not depend on the fixture
+representation.
 Run `cargo xtask test -p query-language` for the full language suite. The
 common test command enables every selected package feature unless the caller
 passes explicit feature options. `cargo xtask check` enables every feature and
@@ -364,13 +364,6 @@ Conditions select and ranking orders; ranking never changes membership or
   two rows with the same ranks in different lists tie exactly. Ties go to the more recent row, then to identity. k = 60 is
   a declared constant (`fusion::K`) shown in the row explanation, not a
   setting; a product compiling fusion itself uses `fusion::K`.
-- **Exact early stop.** Fusion reads the lists one depth at a time. After
-  depth d an unseen row's best possible score is the sum over lists of
-  1/(60 + d + 1); once the page holds `page_size` rows whose scores all
-  exceed that bound, the page is final (the threshold algorithm of Fagin,
-  Lotem and Naor, specialised to this fusion). The order equals full fusion,
-  and no row is dropped. The cursor carries each list's depth and partial
-  scores, so the next page continues the lists.
 - **Rows outside every list** follow the ranked rows in the unit's default
   order, counted as `unknown.rank`.
 - `sort by` replaces ranking; `sort by rank` uses the fused rank as a key.
@@ -380,8 +373,8 @@ Conditions select and ranking orders; ranking never changes membership or
   `degraded`. Keeping a ranked answer whose ranking is incomplete is
   refused, naming the list.
 
-The crate holds fusion as a pure function over each list's cursor; each
-product supplies its lists.
+The crate holds fusion as a pure function over complete lists
+(`fusion::fuse`), which the reference evaluator runs.
 
 ## Query objects
 

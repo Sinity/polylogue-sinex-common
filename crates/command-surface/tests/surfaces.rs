@@ -197,10 +197,10 @@ async fn mcp(table: &OperationTable, request: &RunnableRequest) -> Value {
     let mut arguments = serde_json::to_value(request).unwrap();
     arguments.as_object_mut().unwrap().remove("operation");
     arguments["format"] = json!("json");
-    let mut reply = table.mcp(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"example_rows","arguments":arguments}}),CancellationToken::new()).await;
+    let mut reply = crate::mcp(table, "example_rows", arguments).await;
     // Only MCP measures the text it shows a model; the rest of the answer
     // is the same on every surface.
-    if let Some(structured) = reply["result"]["structuredContent"].as_object_mut() {
+    if let Some(structured) = reply["structuredContent"].as_object_mut() {
         assert!(structured.remove("used_tokens").is_some());
     }
     reply
@@ -235,10 +235,10 @@ async fn surface_parity_and_typed_output_schema() {
         );
         let mcp = mcp(&table, &request).await;
         assert_eq!(
-            mcp["result"]["structuredContent"],
+            mcp["structuredContent"],
             serde_json::to_value(&expected).unwrap()
         );
-        assert_eq!(mcp["result"]["isError"], expected.is_error());
+        assert_eq!(mcp["isError"], expected.is_error());
     }
     let tool = &table.mcp_tools()[0];
     assert_eq!(tool["name"], "example_rows");
@@ -272,10 +272,7 @@ async fn a_failure_carries_its_reason_on_every_surface_and_its_sentence_in_text(
     let over_http: Value = serde_json::from_slice(http(&table, &request).await.body()).unwrap();
     assert_eq!(over_http["error"]["reason"], reason);
     let over_mcp = mcp(&table, &request).await;
-    assert_eq!(
-        over_mcp["result"]["structuredContent"]["error"]["reason"],
-        reason
-    );
+    assert_eq!(over_mcp["structuredContent"]["error"]["reason"], reason);
     let text_cli = cli(
         &table,
         &["read", "--text", "reasoned"].map(str::to_string),
@@ -358,16 +355,9 @@ async fn malformed_envelopes_have_one_failure_and_no_authorship() {
         expected
     );
     assert_eq!(
-        mcp(&table, &request).await["result"]["structuredContent"],
+        mcp(&table, &request).await["structuredContent"],
         serde_json::to_value(expected).unwrap()
     );
-    let unknown = table
-        .mcp(
-            json!({"id":8,"method":"tools/call","params":{"name":"absent"}}),
-            CancellationToken::new(),
-        )
-        .await;
-    assert_eq!(unknown["error"]["code"], -32602);
 }
 
 #[test]
@@ -435,7 +425,7 @@ async fn every_surface_times_out_without_partial_rows() {
         expected
     );
     assert_eq!(
-        mcp(&table, &request).await["result"]["structuredContent"],
+        mcp(&table, &request).await["structuredContent"],
         serde_json::to_value(&expected).unwrap()
     );
     assert_eq!(active.load(Ordering::SeqCst), 0);

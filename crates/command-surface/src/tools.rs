@@ -20,9 +20,9 @@ pub struct RenderedAnswer {
 }
 use crate::operation::{Forms, terminal_text};
 use crate::{
-    Access, Answer, Caller, CancellationToken, Deadline, Failure, FailureKind, Format, LeftOut,
-    OperationDeclarations, OperationDescription, OperationTable, Outcome, RunnableRequest,
-    Suggestion, TextStyle, ToolFamily, Via, bad_request,
+    Access, Answer, Caller, Deadline, Failure, FailureKind, Format, LeftOut, OperationDeclarations,
+    OperationDescription, Outcome, RunnableRequest, Suggestion, TextStyle, ToolFamily, Via,
+    bad_request,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -564,72 +564,6 @@ impl OperationDeclarations {
     }
 }
 
-impl OperationTable {
-    /// The complete MCP JSON-RPC adapter for `tools/list` and `tools/call`,
-    /// suitable for stdio or streamable HTTP. The host owns initialization,
-    /// authentication and cancellation notifications.
-    pub async fn mcp(&self, message: Value, cancellation: CancellationToken) -> Value {
-        self.mcp_as(message, Caller::default(), cancellation).await
-    }
-    pub async fn mcp_as(
-        &self,
-        message: Value,
-        caller: Caller,
-        cancellation: CancellationToken,
-    ) -> Value {
-        let id = message.get("id").cloned().unwrap_or(Value::Null);
-        let result = match message["method"].as_str() {
-            Some("tools/list") => Ok(json!({ "tools": self.mcp_tools() })),
-            Some("tools/call") => {
-                let name = message["params"]["name"].as_str().unwrap_or_default();
-                match self.forms().tool_called(name) {
-                    Some(_) => {
-                        let metadata = message["params"].get("_meta").cloned();
-                        Ok(self
-                            .tool_result(
-                                name,
-                                message["params"]["arguments"].clone(),
-                                metadata,
-                                caller,
-                                cancellation,
-                            )
-                            .await)
-                    }
-                    None => Err((-32602, "unknown tool")),
-                }
-            }
-            _ => Err((-32601, "method not found")),
-        };
-        match result {
-            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err((code, message)) => {
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-            }
-        }
-    }
-    async fn tool_result(
-        &self,
-        tool: &str,
-        arguments: Value,
-        metadata: Option<Value>,
-        caller: Caller,
-        cancellation: CancellationToken,
-    ) -> Value {
-        let author = caller
-            .authorship()
-            .map(|a| &a.author)
-            .unwrap_or(&crate::Author::UnidentifiedAgent);
-        let request = match self.parse_mcp_call_as(tool, arguments.clone(), author) {
-            Ok(request) => request,
-            Err(failure) => return self.mcp_refusal(&arguments, failure),
-        };
-        let answer = self
-            .call_with(request.clone(), Via::Mcp, caller, metadata, cancellation)
-            .await;
-        self.mcp_result(Some(&request), answer)
-    }
-}
-
 /// The fixed sentences of a generated tool description, around the lines
 /// generated from the declarations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -645,7 +579,7 @@ pub struct ToolText {
 impl OperationDeclarations {
     /// `name(argument, optional?)`: the listed request fields of
     /// `operation` that `tool` offers, optional ones followed by `?`.
-    pub fn operation_signature(&self, operation: &str, tool: &str) -> Option<String> {
+    fn operation_signature(&self, operation: &str, tool: &str) -> Option<String> {
         let forms = self.forms();
         let row = forms.description(operation)?;
         let tool = forms.tool(tool)?;

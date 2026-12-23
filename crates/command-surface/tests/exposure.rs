@@ -269,8 +269,9 @@ fn surfaces() -> (OperationTable, Arc<AtomicUsize>) {
 fn request(operation: &str) -> RunnableRequest {
     RunnableRequest::new(operation, json!({"text":"value"}), "r")
 }
-fn mcp(operation: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"example_query","arguments":{"operation":operation,"arguments":{"text":"value"},"request_id":"r"}}})
+async fn mcp(table: &OperationTable, operation: &str) -> Value {
+    let arguments = json!({"operation":operation,"arguments":{"text":"value"},"request_id":"r"});
+    crate::mcp(table, "example_query", arguments).await
 }
 fn http(path: &str, operation: &str) -> http::Request<Vec<u8>> {
     http::Request::post(path)
@@ -334,11 +335,11 @@ fn absent_cli_and_mcp_are_capabilities_while_listed_only_controls_visibility() {
 #[tokio::test]
 async fn forged_mcp_endpoint_selection_is_denied_before_handler_execution() {
     let (table, effects) = surfaces();
-    let forged = table.mcp(mcp("endpoint"), CancellationToken::new()).await;
-    assert_eq!(forged["result"]["isError"], true);
+    let forged = mcp(&table, "endpoint").await;
+    assert_eq!(forged["isError"], true);
     assert_eq!(effects.load(Ordering::SeqCst), 0);
-    let hidden = table.mcp(mcp("hidden"), CancellationToken::new()).await;
-    assert_eq!(hidden["result"]["isError"], false);
+    let hidden = mcp(&table, "hidden").await;
+    assert_eq!(hidden["isError"], false);
     assert_eq!(effects.load(Ordering::SeqCst), 1);
 }
 
@@ -412,9 +413,9 @@ async fn one_renderer_receives_explicit_style_while_mcp_stays_plain() {
     );
     let cli = table.render_answer(Via::Cli, Some(&request("cli")), answer, TextStyle::Ansi);
     assert!(cli.value_text.contains('\u{1b}'));
-    let mcp = table.mcp(mcp("mcp"), CancellationToken::new()).await;
+    let mcp = mcp(&table, "mcp").await;
     assert!(
-        !mcp["result"]["content"][0]["text"]
+        !mcp["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains('\u{1b}')

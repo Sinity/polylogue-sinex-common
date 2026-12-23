@@ -892,30 +892,6 @@ impl TimeValue {
             }
         }
     }
-    /// A coarse observation establishes proximity only for a window wide
-    /// enough to contain its entire uncertainty period.
-    pub fn join_eligible(&self, window: SignedDuration) -> bool {
-        if window < SignedDuration::ZERO {
-            return false;
-        }
-        match self.period {
-            Time::Instant { .. } => true,
-            Time::Span { start, end } => start < end && end.duration_since(start) <= window,
-        }
-    }
-    /// Whole-period proximity: every possible pair must fit in the window.
-    pub fn joins(&self, other: &Self, window: SignedDuration) -> bool {
-        if !self.join_eligible(window) || !other.join_eligible(window) {
-            return false;
-        }
-        let endpoints = |time: Time| match time {
-            Time::Instant { at } => (at, at),
-            Time::Span { start, end } => (start, end),
-        };
-        let (a, b) = endpoints(self.period);
-        let (c, d) = endpoints(other.period);
-        b.duration_since(c) <= window && d.duration_since(a) <= window
-    }
 }
 fn classify(all: bool, none: bool) -> Truth {
     if all {
@@ -956,16 +932,4 @@ pub enum TimeCondition {
     Within {
         range: TimeRange,
     },
-}
-/// Unknown row times never satisfy a filter.
-pub fn compare(value: Option<&TimeValue>, condition: &TimeCondition) -> Truth {
-    value.map_or(Truth::Unknown, |value| value.compare(condition))
-}
-/// Inclusive date bounds use the upper expression's exclusive end.
-pub fn between(lower: &ResolvedTime, upper: &ResolvedTime) -> Result<TimeRange, Error> {
-    let end = match upper.value {
-        Time::Span { end, .. } => end,
-        Time::Instant { at } => at.checked_add(SignedDuration::from_nanos(1)).map_err(bad)?,
-    };
-    TimeRange::new(lower.value.start(), end)
 }
