@@ -259,7 +259,7 @@ With 6 rows true, 2 false and 2 unknown it is 0.75. `C` is a condition as in
 only: `exists`, `count(UNIT)`, `seq`, order relations, `in (QUERY)`, saved
 queries, references, ranking atoms, search terms and extensions are refused.
 It selects no rows and drops no default. Its column is `share`, so a second
-one needs `as NAME`. A product that shows how many rows were true, false or
+one needs `as NAME` and is refused without it. A product that shows how many rows were true, false or
 unknown adds those columns itself.
 
 **Coverage states for `fill`.** A bucket's state is one of `complete`,

@@ -2127,7 +2127,7 @@ impl Parser<'_> {
                 name,
             };
             self.check
-                .add_aggregate(scope, &rows, &aggregate, aggregates.len());
+                .add_aggregate(scope, &rows, &aggregate, &aggregates, t.span.start)?;
             aggregates.push(aggregate);
             if single || !self.take(",") {
                 break;

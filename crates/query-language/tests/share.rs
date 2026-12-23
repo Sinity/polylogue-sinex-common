@@ -135,6 +135,35 @@ fn a_share_condition_has_the_checks_of_where() {
 }
 
 #[test]
+fn a_share_cannot_take_the_column_of_another_aggregate() {
+    let catalog = support::polylogue();
+    for (first, second) in [
+        ("share(errors = 0)", "share(cost > 1)"),
+        ("count() as share", "share(cost > 1)"),
+        ("share(cost > 1)", "count() as share"),
+        ("share(errors = 0) as x", "share(cost > 1) as x"),
+    ] {
+        let text = format!("sessions | agg {first}, {second}");
+        let error = refusal(&text);
+        assert_eq!(error.kind, ErrorKind::InvalidQuery, "{text}: {error}");
+        assert_eq!(error.position, text.rfind(second).unwrap(), "{text}");
+    }
+    let mut query = parse(
+        "sessions | agg share(errors = 0) as a, share(cost > 1) as b",
+        &catalog,
+    )
+    .unwrap();
+    let TransformKind::Aggregate { aggregates } = &mut query.transforms[0].kind else {
+        panic!()
+    };
+    for aggregate in aggregates {
+        aggregate.name = None;
+    }
+    let error = bind(&query, &catalog).unwrap_err();
+    assert!(error.message.contains("both called `share`"), "{error}");
+}
+
+#[test]
 fn a_built_tree_is_refused_by_the_same_rule() {
     let catalog = support::polylogue();
     let mut query = parse("sessions | agg share(errors = 0)", &catalog).unwrap();

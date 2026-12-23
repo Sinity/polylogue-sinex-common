@@ -1308,8 +1308,10 @@ impl<'a> Checker<'a> {
         scope: &mut Scope,
         rows: &Scope,
         aggregate: &Aggregate,
-        index: usize,
-    ) {
+        earlier: &[Aggregate],
+        at: usize,
+    ) -> Result<(), Error> {
+        check_share_column(aggregate, earlier, at)?;
         let inputs = aggregate
             .arguments
             .iter()
@@ -1318,9 +1320,12 @@ impl<'a> Checker<'a> {
         let info = self.aggregate_info(
             aggregate,
             inputs,
-            self.transform_path().field("aggregates").index(index),
+            self.transform_path()
+                .field("aggregates")
+                .index(earlier.len()),
         );
         scope.insert(aggregate.column(), info);
+        Ok(())
     }
     /// What every transform leaves: grouping and aggregation have no native
     /// row domain, and only they keep the rows a grouping was built from.
@@ -1347,6 +1352,28 @@ impl<'a> Checker<'a> {
             scope.group_input = None;
         }
     }
+}
+/// The column of a share does not name its condition, so two shares, or a
+/// share and an aggregate called `share`, could take each other's place.
+fn check_share_column(
+    aggregate: &Aggregate,
+    earlier: &[Aggregate],
+    at: usize,
+) -> Result<(), Error> {
+    let is_share = |a: &Aggregate| matches!(a.function, AggregateFunction::Share(_));
+    let column = aggregate.column();
+    if earlier
+        .iter()
+        .any(|other| other.column() == column && (is_share(aggregate) || is_share(other)))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidQuery,
+            format!("a share and another aggregate are both called `{column}`"),
+            at,
+        )
+        .hint("name each one, as in share(errors = 0) as clean"));
+    }
+    Ok(())
 }
 /// `share(C)` tests each input row by its own fields. A condition that reads
 /// other rows, searches or ranks is refused where it stands.
