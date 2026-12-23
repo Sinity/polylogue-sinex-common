@@ -55,28 +55,6 @@ development shell and local overrides.
   conversation stays private: no quotation, session identifier or locator
   appears in this repository. Everything unlabelled is the design.
 
-- Words the repository replaced live in
-  [`dev/plain-words.txt`](dev/plain-words.txt), one `word -> replacement`
-  per line. `cargo xtask check` fails on any tracked file that still uses one
-  (whole word, any case) and lists each `file:line`. A line containing
-  `plain-words: allow` is skipped, for a name an outside format fixes. A
-  line `exclude: <path>` skips one tracked generated file that cannot carry
-  that marker; the check fails if the path is no longer tracked.
-
-A product runs the same check on its own list from its xtask, with the
-devkit `runner` feature:
-
-```rust
-run.step("plain-words", |_| {
-    devkit::vocabulary::check(std::path::Path::new("."), "dev/plain-words.txt")
-})?;
-```
-
-`check(root, list)` reads `list` relative to `root`, checks the files
-`git ls-files` reports there except the list itself, and returns
-`Err` with the findings. Paths named by `exclude:` lines are not read.
-`parse` and `scan` are public for tests.
-
 ## Depending on this repository
 
 Both products follow this repository's `master` branch; each workspace's

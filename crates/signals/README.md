@@ -37,7 +37,7 @@ A rule is an authored record, written through each product's own surface:
 - Polylogue stores a rule as a `notice_rule` annotation. `save NAME --watch`
   writes a watch, `note RULE-JSON --as notice_rule` on the watched selection
   writes any rule, and `edit` and `withdraw` revise and take it back.
-- Sinex stores a rule as a `signal.rule` event, written and inspected today <!-- plain-words: allow (Sinex event kind) -->
+- Sinex stores a rule as a `signal.rule` event, written and inspected today
   with `sinexctl watch add|list|enable|disable|remove`.
 
 How a product waits on a query, replays a rule over history, and lets the

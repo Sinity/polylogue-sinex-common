@@ -24,7 +24,7 @@ enum Cli {
     },
     /// Measure test coverage.
     Coverage(devkit::coverage::Coverage),
-    /// Formatting, vocabulary and strict Clippy without running tests.
+    /// Formatting and strict Clippy without running tests.
     Lint,
     /// Run a workspace binary or example.
     Run {
@@ -92,9 +92,6 @@ fn lint(run: &mut Run) -> devkit::Result {
         "fmt",
         devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
     )?;
-    run.step("plain-words", |_| {
-        devkit::vocabulary::check(std::path::Path::new("."), "dev/plain-words.txt")
-    })?;
     run.clippy(&["--all-features"], &[])
 }
 

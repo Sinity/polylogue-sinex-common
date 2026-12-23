@@ -6,10 +6,6 @@ local variables, comments, docs, error text and tests. Each product's own
 vocabulary page names its own concepts; a word listed here means this
 mechanic and nothing else in the shared crates.
 
-Words the shared crates stopped using are listed in
-[`dev/plain-words.txt`](../dev/plain-words.txt) with their plain
-replacement; `cargo xtask check` refuses them in tracked files.
-
 ## Stored bytes
 
 | Name | Meaning |

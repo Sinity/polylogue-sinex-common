@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct InterruptBudget {
     pub per_hour: usize,
     /// Stored under its earlier name; archived checkpoints keep that spelling.
-    #[serde(rename = "handoffs")] // plain-words: allow (stored field name)
+    #[serde(rename = "handoffs")]
     pub charged: Vec<Instant>,
 }
 impl Default for InterruptBudget {
@@ -295,7 +295,7 @@ struct OpenNotice {
     inhibitor: bool,
     shipped: Shipped,
     // The stored field name, kept for archived checkpoints:
-    #[serde(rename = "handed_off")] // plain-words: allow
+    #[serde(rename = "handed_off")]
     dispatched: bool,
 }
 

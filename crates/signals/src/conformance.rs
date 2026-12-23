@@ -633,7 +633,7 @@ pub fn sig_own_notifications_excluded(make: MakeHost) {
 /// Archived checkpoints store the budget's charges under their first field
 /// name; reading one back must keep working.
 pub fn stored_budget_keeps_its_field_name() {
-    let stored = serde_json::json!({"per_hour": 4, "handoffs": [7]}); // plain-words: allow (stored field name)
+    let stored = serde_json::json!({"per_hour": 4, "handoffs": [7]});
     let budget: InterruptBudget = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(budget.charged, vec![7]);
     assert_eq!(serde_json::to_value(&budget).unwrap(), stored);
@@ -654,7 +654,7 @@ pub fn stored_open_notice_keeps_its_dispatched_field_name(make: MakeHost) {
     assert_eq!(host.advance(fired_at + MINUTE, &Utc).deliveries.len(), 1);
     let stored = serde_json::to_value(&host).unwrap();
     let open = &stored["open"][&fired.id];
-    assert_eq!(open["handed_off"], true); // plain-words: allow (stored field name)
+    assert_eq!(open["handed_off"], true);
     assert_eq!(open.get("dispatched"), None);
     let read: HostPolicy = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), stored);
