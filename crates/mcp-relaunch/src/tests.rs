@@ -251,3 +251,60 @@ fn a_refusal_is_recognized_in_both_reply_forms_and_never_written() {
         "an unmarked error is not a refusal"
     );
 }
+
+/// A relaunched server is the installed program until another file is
+/// installed under that name, by a link to another build or by writing the
+/// file again; only a server that is not may relaunch.
+#[test]
+fn a_relaunched_server_is_the_installed_program_until_another_is_installed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let build = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let installed = dir.path().join("product");
+    let install = |build: &std::path::Path| {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(build, &link).unwrap();
+        std::fs::rename(&link, &installed).unwrap();
+    };
+    let started = |previous: Option<&str>| {
+        let relaunch = Relaunch {
+            command: Some(installed.clone().into()),
+            previous: previous.map(Into::into),
+            ..Relaunch::default()
+        };
+        Relaunching {
+            started_as: relaunch.target().and_then(|target| Program::at(&target)),
+            relaunch,
+            continuation: "socket".into(),
+            session: Arc::default(),
+            writes: Arc::default(),
+        }
+    };
+    let (first, second) = (build("first"), build("second"));
+    install(&first);
+    assert!(
+        !started(None).is_installed_program(),
+        "the client may have started any program"
+    );
+    let server = started(Some("socket"));
+    assert!(server.is_installed_program());
+    install(&first);
+    assert!(server.is_installed_program(), "the same build again");
+    install(&second);
+    assert!(!server.is_installed_program());
+    let next = started(Some("socket"));
+    assert!(next.is_installed_program());
+    std::fs::remove_file(&second).unwrap();
+    assert!(!next.is_installed_program(), "nothing is installed");
+    build("replacement");
+    std::fs::rename(dir.path().join("replacement"), &second).unwrap();
+    assert!(
+        !next.is_installed_program(),
+        "another file at the same path"
+    );
+}

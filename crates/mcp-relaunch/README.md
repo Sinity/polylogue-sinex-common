@@ -17,11 +17,16 @@ A product:
 3. calls `mark_refused(&mut result)` on a tool result the daemon refused by
    protocol, in any reply format, or `mark_refused_error(&mut error)` on an
    error reply that carries the same refusal (completion and other requests
-   that answer with a JSON-RPC error), unless `Relaunching::relaunched()`: a
-   server already relaunched is the installed program, so it says the daemon
-   is not the installed build instead.
+   that answer with a JSON-RPC error), unless
+   `Relaunching::is_installed_program()`, asked at that refusal: such a
+   server was relaunched as the program still installed, so it says the
+   daemon is not the installed build instead.
 
-The server relaunches at most once. When no program is found, or the
+A relaunched server relaunches again once the program it finds is another
+file, so a session outlives any number of activations and cannot loop. A
+custom launcher that stays the same file while it starts newer programs is
+followed only the first time; replace the launcher with each installation,
+or reconnect the client. When no program is found, or the
 relaunch fails, it writes the refusal. The handover is an anonymous file
 (`memfd` on Linux; elsewhere an unlinked file in `Relaunch::scratch`) given
 to the new image by descriptor. It holds the client's `initialize`, then the

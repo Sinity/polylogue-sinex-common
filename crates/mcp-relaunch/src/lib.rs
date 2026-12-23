@@ -12,10 +12,12 @@
 //! anonymous file. Unanswered requests keep their original bytes, including
 //! inline protocol metadata. If the client initialized the session, its
 //! handshake is replayed first and the duplicate reply replaced with a
-//! tool-list notification. The server relaunches at most once: a server
-//! that cannot relaunch writes the refusal, and one already relaunched,
-//! being the installed program, says so in its own words
-//! ([`Relaunching::relaunched`]). A relaunched process that cannot read what
+//! tool-list notification. A relaunched server relaunches again only once
+//! the program its environment names is another file: a server that cannot
+//! relaunch writes the refusal, and one relaunched as the program that is
+//! still installed says so in its own words
+//! ([`Relaunching::is_installed_program`]). A custom launcher that stays the
+//! same file while what it starts changes counts as the same program. A relaunched process that cannot read what
 //! was handed over fails to start ([`open`]), so the client reports a
 //! stopped server rather than waiting on its requests.
 //!
@@ -77,7 +79,8 @@ pub struct Relaunch {
     pub path: Option<OsString>,
     /// The file a previous process handed over, by descriptor.
     pub handover: Option<i32>,
-    /// A prior process handed this session to us. Never relaunch twice.
+    /// A prior process handed this session to us: this process is a
+    /// relaunched one.
     pub previous: Option<OsString>,
     /// The explicitly configured private runtime directory for a handover
     /// on systems without an anonymous memory file.
@@ -118,6 +121,27 @@ impl Relaunch {
         std::env::split_paths(self.path.as_deref()?)
             .map(|directory| directory.join(&program))
             .find(|candidate| executable(candidate))
+    }
+}
+
+/// Which file a program is: another file under the same name, or the same
+/// path written again, is another program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Program {
+    path: PathBuf,
+    /// Device, inode, and time of the last change to the contents.
+    file: (u64, u64, i64, i64),
+}
+
+impl Program {
+    fn at(path: &std::path::Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let path = std::fs::canonicalize(path).ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        Some(Self {
+            path,
+            file: (meta.dev(), meta.ino(), meta.mtime(), meta.mtime_nsec()),
+        })
     }
 }
 
@@ -419,9 +443,6 @@ fn prepare_handover(relaunch: &Relaunch, session: &Session) -> io::Result<File> 
 /// refusal instead.
 fn replace(relaunch: &Relaunch, session: &Mutex<Session>, continuation: &OsStr) -> io::Error {
     use std::os::unix::process::CommandExt as _;
-    if relaunch.previous.is_some() {
-        return io::Error::other("this MCP server was relaunched already");
-    }
     let Some(program) = relaunch.target() else {
         return io::Error::other("no program to relaunch was found");
     };
@@ -465,8 +486,9 @@ const REFUSED: &str = "mcp-relaunch/refused";
 /// Marks a tool `result` as the daemon's refusal of this server's protocol, so
 /// [`Transport`] relaunches before writing it. The mark is in `_meta`, not
 /// in the answer, so it holds whichever format the reply is written in.
-/// A server already relaunched ([`Relaunching::relaunched`]) does not mark
-/// its replies; it says the daemon is not the installed build instead.
+/// A server relaunched as the installed program
+/// ([`Relaunching::is_installed_program`]) does not mark its replies; it
+/// says the daemon is not the installed build instead.
 pub fn mark_refused(result: &mut rmcp::model::CallToolResult) {
     result
         .meta
@@ -528,13 +550,24 @@ pub struct Relaunching {
     continuation: OsString,
     session: Arc<Mutex<Session>>,
     writes: Arc<Writes>,
+    /// The program found when this process started, which a relaunched
+    /// process was just started as.
+    started_as: Option<Program>,
 }
 
 impl Relaunching {
-    /// This process is the relaunched program: a daemon that still refuses
-    /// its protocol is not the installed build.
-    pub fn relaunched(&self) -> bool {
+    /// This process was relaunched as the program that is installed now: a
+    /// daemon that refuses its protocol is not the installed build, and
+    /// relaunching would run the same program again. Asked at each refusal,
+    /// since another program can be installed while a session lasts.
+    pub fn is_installed_program(&self) -> bool {
         self.relaunch.previous.is_some()
+            && self.started_as.is_some()
+            && self.started_as
+                == self
+                    .relaunch
+                    .target()
+                    .and_then(|target| Program::at(&target))
     }
 }
 
@@ -585,6 +618,7 @@ pub fn open(
         Ok((input, session)) => Ok((
             Stdin::Relaunching(input),
             Some(Relaunching {
+                started_as: relaunch.target().and_then(|target| Program::at(&target)),
                 relaunch,
                 continuation,
                 session,
@@ -628,7 +662,7 @@ impl<T: rmcp::transport::Transport<rmcp::RoleServer>> rmcp::transport::Transport
         let refused = refused
             && relaunching
                 .as_ref()
-                .is_some_and(|relaunching| !relaunching.relaunched());
+                .is_some_and(|relaunching| !relaunching.is_installed_program());
         let (id, initialized) = match &item {
             JsonRpcMessage::Response(reply) => (
                 serde_json::to_value(&reply.id).ok(),
