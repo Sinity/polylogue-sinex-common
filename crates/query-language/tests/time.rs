@@ -178,7 +178,7 @@ fn days_tile_time_and_instant_in_its_day_across_transition_tables() {
 }
 
 #[test]
-fn coarse_times_use_every_possible_instant_and_join_width() {
+fn coarse_times_use_every_possible_instant() {
     let c = clock();
     let range = c.day.day(date("2026-10-07")).unwrap();
     let value = TimeValue::new(range.into(), Precision::Day, Some(c.day)).unwrap();

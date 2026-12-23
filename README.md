@@ -14,7 +14,7 @@ Rust crates and development tooling shared by
 | [`web-shell`](crates/web-shell/README.md) | the rendering model, visual tokens, the shared key table with card layers, palette, copy, page frame, custom elements, live fragments over one connection per browser, windowed lists, the timeline element and its series, and the seen-mark display rule |
 | [`authored`](crates/authored/README.md) | the authored-record header, which revisions are current (the descendant rule), stale-base checks, atomic requests, uniqueness slots, order keys |
 | [`authored-generator`](crates/authored-generator/README.md) | generated revision and withdrawal histories for both products' conformance tests |
-| [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets, components and warm starts, and next-set selection under three rules (used by Sinex) |
+| [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets and components, and next-set selection under three rules (used by Sinex) |
 | [`references`](crates/references/README.md) | the reference grammar (global and local forms), selectors, locators with their versioned canonicalizer and catalog patterns, URL patterns, the catalog of each product's kinds |
 | [`signals`](crates/signals/README.md) | the watch rule schema, evaluator, decision function and host policy, outcomes, follow, wait and backtest, and desktop notification state |
 | [`signal-delivery`](crates/signal-delivery/README.md) | the one task that shows notices on the desktop or sends them to the away command |

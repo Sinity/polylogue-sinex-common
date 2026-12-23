@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Plackett-Luce fit with intervals, components, warm starts and next-set selection"
+description = "Plackett-Luce fit with intervals, components and next-set selection"
 autotests = false
 
 [dependencies]

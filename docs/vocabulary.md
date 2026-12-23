@@ -242,7 +242,6 @@ mechanic and nothing else in the shared crates.
 | interval | the 95 percent Laplace interval on a score |
 | rank range | the best and worst positions the intervals allow |
 | component | targets linked by counted judgments; scores compare across components only through the prior |
-| warm start | a previous fit's scores used as the starting point of the next fit |
 | proposal | a proposed set of targets to compare; each chosen target carries the reason it was chosen (`Choice` in code) |
 | uncompared | a target that no counted judgment names yet |
 

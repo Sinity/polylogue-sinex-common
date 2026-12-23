@@ -648,10 +648,9 @@ time condition.
 A cursor continues one query by key, never by offset. It holds the last
 row's order-key values with the row's identity as the final key, the
 resolved `now` and zone, the random seed, the product's read positions and
-version bindings (schema, definitions, grants, ranking data), the ranked
-lists' depths, and the query's hash. It is sealed with a key the product
-holds: opaque to the caller and checked on use. The seal authenticates; it
-does not encrypt.
+version bindings (schema, definitions, grants, ranking data), and the
+query's hash. It is sealed with a key the product holds: opaque to the
+caller and checked on use. The seal authenticates; it does not encrypt.
 
 - Only the page size may change between pages. The count is computed once
   per query and read position and carried in the cursor.
