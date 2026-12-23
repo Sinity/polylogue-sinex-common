@@ -327,6 +327,15 @@ impl Cycle<'_> {
                 .any(|q| q.number == members[i].number && q.head == members[i].head)
         }) && tip(self.branch)? == self.base)
     }
+
+    /// Refuse to publish onto a base or heads other than the checked ones.
+    fn validate(&self, members: &[Pull], indices: &[usize]) -> Result<(), String> {
+        if self.unchanged(members, indices)? {
+            Ok(())
+        } else {
+            Err("base or ready heads changed during staging".into())
+        }
+    }
 }
 
 fn protection(repo: &str, branch: &str) -> Result<(), String> {
