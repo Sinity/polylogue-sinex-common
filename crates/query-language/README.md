@@ -105,6 +105,8 @@ atom      := field ":" value | field cmp value | field "~" text | field "^" text
            | rankatom
 value     := word | "quoted" | "(" v "|" v … ")" | "*" | "unknown" | "known" | "$" param
 cmp       := "=" | "!=" | "<" | "<=" | ">" | ">="
+aggs      := agg { "," agg }
+agg       := (NAME ["(" [expr { "," expr }] ")"] | "share(" cond ")") ["as" NAME]
 order     := "near" | "before" | "after" | "during" | "containing"
 point     := "when" | "start" | "end" | "match.when" | "match.start" | "match.end"
 distance  := duration | N "steps"
@@ -236,7 +238,7 @@ Four operators, each with one meaning in both products:
 | `group by K, … \| first N` | the first N original input rows of each group in their input order; their original fields and provenance remain available |
 | `distinct [by F]` | deduplication over the declared identity or a field |
 | `group by K, …` | grouped relation; keys are fields, expressions or time buckets |
-| `agg A, …`, `count` | `count`, `sum(F)`, `avg(F)`, `min(F)`, `max(F)`, `pNN(F)`, `count_distinct(F)`, `histogram(F)`, `corr(F, G)` and `covered(start, end)`, the length of the union of the intervals, so overlapping intervals are not counted twice. Each reports `unknown_F` and `partial_F` |
+| `agg A, …`, `count` | `count`, `sum(F)`, `avg(F)`, `min(F)`, `max(F)`, `pNN(F)`, `count_distinct(F)`, `histogram(F)`, `corr(F, G)`, `covered(start, end)`, the length of the union of the intervals, so overlapping intervals are not counted twice, and `share(C)` (below). Those over a field report `unknown_F` and `partial_F` |
 | `fill` | after a time-bucketed group: every bucket of a finite range, each with the product's coverage state for it (below) |
 | `fields F [as N], E as N, …` | projection and computed columns |
 | `with CHILD(fields)[cond, first:k\|last:k]` | attached child lists; never changes the parents |
@@ -249,6 +251,16 @@ Four operators, each with one meaning in both products:
 | `as of POSITION\|TIME` | read at an earlier read position; a unit whose product keeps no history for it refuses with `not_yet_available` |
 | `segment by (Q)` | splits each order-scope instance at Q's rows into consecutive segments, one output row per segment, with its delimiting rows as `segment.start` and `segment.end` |
 | extensions | a product's own transforms, declared in its catalog, never in the shared syntax tree |
+
+**`share(C)`** answers what part of the rows satisfies a condition:
+true / (true + false), and unknown when the condition is known for no row.
+With 6 rows true, 2 false and 2 unknown it is 0.75. `C` is a condition as in
+`where C`, over the rows the aggregate reads, but on the row's own fields
+only: `exists`, `count(UNIT)`, `seq`, order relations, `in (QUERY)`, saved
+queries, references, ranking atoms, search terms and extensions are refused.
+It selects no rows and drops no default. Its column is `share`, so a second
+one needs `as NAME`. A product that shows how many rows were true, false or
+unknown adds those columns itself.
 
 **Coverage states for `fill`.** A bucket's state is one of `complete`,
 `gap(reason)`, `unknown`, `outside_span`, `not_yet`, `excluded` or

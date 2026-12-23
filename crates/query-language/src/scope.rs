@@ -296,7 +296,9 @@ pub(crate) fn aggregate_kind(
             },
             TypeRule::Fixed,
         ),
-        AggregateFunction::Correlation => (FieldKind::Number, TypeRule::Fixed),
+        AggregateFunction::Correlation | AggregateFunction::Share(_) => {
+            (FieldKind::Number, TypeRule::Fixed)
+        }
         AggregateFunction::Histogram => (FieldKind::Json, TypeRule::Fixed),
         _ => (
             input.cloned().unwrap_or(FieldKind::Number),

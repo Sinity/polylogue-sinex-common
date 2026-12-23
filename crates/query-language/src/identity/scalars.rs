@@ -420,6 +420,9 @@ fn canonicalize_into(query: &mut Query, catalog: &Catalog) -> Fields {
                         for argument in &mut aggregate.arguments {
                             expression(argument, &input, catalog);
                         }
+                        if let AggregateFunction::Share(c) = &mut aggregate.function {
+                            condition(c, &input, catalog);
+                        }
                         let name = aggregate.column();
                         scope.insert(
                             name.clone(),

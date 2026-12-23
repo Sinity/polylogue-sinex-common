@@ -695,6 +695,12 @@ impl Walker<'_, '_> {
             TransformKind::Aggregate { aggregates } => {
                 let rows = scope.group_input.as_deref().unwrap_or(scope);
                 for (index, aggregate) in aggregates.iter().enumerate() {
+                    if let AggregateFunction::Share(condition) = &aggregate.function {
+                        self.at(
+                            &[F("aggregates"), I(index), F("function"), F("share")],
+                            |w| w.condition(condition, rows),
+                        );
+                    }
                     for argument_index in 0..aggregate.arguments.len() {
                         self.at(
                             &[F("aggregates"), I(index), F("arguments"), I(argument_index)],

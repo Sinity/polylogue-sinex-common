@@ -30,6 +30,7 @@ mod schemas;
 mod scopes;
 #[cfg(feature = "conformance")]
 mod semantics;
+mod share;
 mod source_scopes;
 #[cfg(feature = "conformance")]
 mod text;

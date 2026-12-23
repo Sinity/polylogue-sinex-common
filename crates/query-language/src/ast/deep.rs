@@ -32,6 +32,8 @@ impl PartialEq for Query {
     }
 }
 
+impl Eq for Query {}
+
 impl fmt::Debug for Query {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         deeper(|| {
@@ -70,6 +72,8 @@ impl PartialEq for Condition {
         deeper(|| self.span == other.span && self.kind == other.kind)
     }
 }
+
+impl Eq for Condition {}
 
 impl fmt::Debug for Condition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

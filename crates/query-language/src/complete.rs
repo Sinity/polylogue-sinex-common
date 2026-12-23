@@ -632,11 +632,26 @@ fn context(text: &str, catalog: &Catalog) -> CompletionScope {
             }
         }
     }
-    let transform = pipes
-        .iter()
-        .rev()
-        .find(|(at, _)| *at >= start)
-        .and_then(|(_, index)| words.get(index + 1));
+    let pipe = pipes.iter().rev().find(|(at, _)| *at >= start);
+    let transform = pipe.and_then(|(_, index)| words.get(index + 1));
+    // Aggregates read the rows entering them, or entering the grouping just
+    // before them, not the columns of that grouping or of an earlier aggregate.
+    if let Some((at, _)) = pipe
+        && transform.is_some_and(|word| word == "agg")
+        && !inherited_unknown
+        && let Ok(parsed) =
+            crate::parse::parse_typed(&current[..current.len() - (text.len() - at)], catalog)
+        && let Some(typed) = parsed.typing.query(&crate::scope::NodePath::default())
+    {
+        let rows = match (parsed.query.transforms.last(), typed.transforms.last()) {
+            (Some(last), Some(stage)) if matches!(last.kind, TransformKind::Group { .. }) => {
+                &stage.before
+            }
+            (_, Some(stage)) => &stage.after,
+            _ => &typed.source,
+        };
+        scope.fields = rows.fields.iter().map(|info| info.field.clone()).collect();
+    }
     let last = words.last().map(String::as_str).unwrap_or("");
     let non_condition_transform =
         transform.is_some_and(|word| word != "where" && catalog.unit(word).is_none());

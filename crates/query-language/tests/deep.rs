@@ -54,6 +54,10 @@ fn deep_nesting_parses_and_walks_on_a_small_stack() {
         repeat("origin:(", "a", ")"),
         format!("words > 1{}", " + 1".repeat(DEPTH)),
         repeat("exists(messages where ", "\"x\"", ")"),
+        format!(
+            "sessions | agg share({})",
+            repeat("NOT (", "words > 1", ")")
+        ),
     ];
     on_small_stack(move || {
         for text in &texts {

@@ -1729,6 +1729,21 @@ impl<'a> ReferenceEvaluator<'a> {
                     Scalar::Number(covered(&intervals) as f64)
                 }
             }
+            AggregateFunction::Share(ref condition) => {
+                let (mut yes, mut no) = (0usize, 0usize);
+                for row in rows {
+                    match self.condition(row, condition)? {
+                        Truth::True => yes += 1,
+                        Truth::False => no += 1,
+                        Truth::Unknown => {}
+                    }
+                }
+                if yes + no == 0 {
+                    Scalar::Unknown
+                } else {
+                    Scalar::Number(yes as f64 / (yes + no) as f64)
+                }
+            }
             AggregateFunction::Histogram | AggregateFunction::Correlation => {
                 return Err(unsupported(
                     "histogram/correlation product representation",
@@ -1984,6 +1999,9 @@ fn validate_query(query: &Query) -> Result<(), Error> {
                                 "histogram/correlation product representation",
                                 at,
                             ));
+                        }
+                        if let AggregateFunction::Share(condition) = &aggregate.function {
+                            validate_condition(condition)?;
                         }
                         for argument in &aggregate.arguments {
                             validate_expression(argument, at)?;

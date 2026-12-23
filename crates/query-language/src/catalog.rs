@@ -514,6 +514,7 @@ pub const AGGREGATES: &[&str] = &[
     "histogram",
     "corr",
     "covered",
+    "share",
 ];
 
 fn arguments_equal(a: &[Argument], b: &[Argument]) -> bool {

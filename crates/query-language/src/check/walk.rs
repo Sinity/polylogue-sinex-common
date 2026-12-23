@@ -132,6 +132,9 @@ impl Checker<'_> {
                     for argument in &mut aggregate.arguments {
                         self.expression(argument, &rows, Place::Column, at)?;
                     }
+                    if let AggregateFunction::Share(condition) = &mut aggregate.function {
+                        self.condition(condition, &rows)?;
+                    }
                     self.check_aggregate_arguments(
                         &rows,
                         &aggregate.function,

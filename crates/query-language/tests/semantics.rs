@@ -351,6 +351,7 @@ fn case_harness_detects_a_backend_that_ignores_filters_and_paging() {
         "ql.filter.three-valued",
         "ql.group.relation",
         "ql.aggregate.nearest-rank",
+        "ql.aggregate.share",
         "ql.page-not-answer",
         "ql.match-order",
         "ql.order.join-grain",

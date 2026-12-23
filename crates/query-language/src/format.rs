@@ -107,6 +107,9 @@ impl Canonical<'_> {
                     }
                     TransformKind::Aggregate { aggregates } => {
                         for aggregate in aggregates {
+                            if let AggregateFunction::Share(condition) = &mut aggregate.function {
+                                self.condition(condition)?;
+                            }
                             for argument in &mut aggregate.arguments {
                                 self.expression(argument)?;
                             }
@@ -826,6 +829,9 @@ impl Renderer<'_> {
             )));
         }
         let mut text = aggregate.function.name();
+        if let AggregateFunction::Share(condition) = &aggregate.function {
+            text = format!("{text}({})", self.condition(condition)?);
+        }
         if !aggregate.arguments.is_empty() {
             text = format!(
                 "{text}({})",

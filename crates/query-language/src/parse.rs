@@ -1008,7 +1008,7 @@ impl Parser<'_> {
             "limit" | "offset" | "first" => {
                 next.is_some_and(|t| t.text.chars().all(|c| c.is_ascii_digit()))
             }
-            "agg" => next.is_some_and(|t| AggregateFunction::parse(&t.text).is_some()),
+            "agg" => next.is_some_and(|t| AggregateFunction::is_name(&t.text)),
             "as" => next.is_some_and(|t| t.text == "of"),
             "fill" => self.peek().is_none_or(|t| !t.quoted && t.text == "|"),
             _ => false,
@@ -1982,8 +1982,7 @@ impl Parser<'_> {
                         unit: scope.unit.clone(),
                         condition,
                     }
-                } else if AggregateFunction::parse(t.text.split(':').next().unwrap_or("")).is_some()
-                {
+                } else if AggregateFunction::is_name(t.text.split(':').next().unwrap_or("")) {
                     return Err(Error::new(
                         ErrorKind::InvalidQuery,
                         "aggregates follow agg",
@@ -2069,7 +2068,7 @@ impl Parser<'_> {
         loop {
             let t = self.name()?;
             if let Some((name, field)) = t.text.split_once(':')
-                && AggregateFunction::parse(name).is_some()
+                && AggregateFunction::is_name(name)
             {
                 let mut error = Error::new(
                     ErrorKind::InvalidQuery,
@@ -2081,21 +2080,30 @@ impl Parser<'_> {
                 }
                 return Err(error);
             }
-            let function = AggregateFunction::parse(&t.text).ok_or_else(|| {
-                Error::new(
-                    ErrorKind::InvalidQuery,
-                    format!("`{}` is not an aggregate", t.text),
-                    t.span.start,
-                )
-                .candidates(
-                    crate::catalog::AGGREGATES
-                        .iter()
-                        .map(|a| a.to_string())
-                        .collect(),
-                )
-            })?;
             let mut arguments = Vec::new();
-            if self.take("(") {
+            let function = if t.text.eq_ignore_ascii_case("share") {
+                if !self.take("(") {
+                    return Err(self.error("share takes a condition in parentheses"));
+                }
+                let condition = self.condition(&rows)?;
+                self.expect(")")?;
+                AggregateFunction::Share(Box::new(condition))
+            } else {
+                AggregateFunction::parse(&t.text).ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::InvalidQuery,
+                        format!("`{}` is not an aggregate", t.text),
+                        t.span.start,
+                    )
+                    .candidates(
+                        crate::catalog::AGGREGATES
+                            .iter()
+                            .map(|a| a.to_string())
+                            .collect(),
+                    )
+                })?
+            };
+            if !matches!(function, AggregateFunction::Share(_)) && self.take("(") {
                 if !self.is(")") {
                     loop {
                         arguments.push(self.expression(&rows, Place::Column)?);

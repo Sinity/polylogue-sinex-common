@@ -527,6 +527,52 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
                 ),
         ],
     ));
+    // Over 1 and 3 one row of two is above 1; over 5 and unknown the known one
+    // is, and the unknown row is left out. With no known row it is unknown.
+    let share = Aggregate {
+        function: AggregateFunction::Share(Box::new(comparison(&v.number, Op::Gt, "1"))),
+        arguments: vec![],
+        name: None,
+    };
+    let shared = |name: &str, part: f64| {
+        Row::new(format!("group:[Text({name:?})]"))
+            .with(&category, name)
+            .with("count", 2.)
+            .with("share", part)
+    };
+    output.push(case(
+        "ql.aggregate.share",
+        query(
+            v,
+            &v.outer,
+            None,
+            vec![
+                t(TransformKind::Group {
+                    keys: vec![Column::field(&v.category)],
+                }),
+                t(TransformKind::Aggregate {
+                    aggregates: vec![share.clone()],
+                }),
+                sort(&category, false),
+            ],
+        ),
+        vec![shared("east", 0.5), shared("west", 1.)],
+    ));
+    output.push(case(
+        "ql.aggregate.share",
+        query(
+            v,
+            &v.outer,
+            Some(c(ConditionKind::Match {
+                field: v.number.clone(),
+                value: Value::Unknown,
+            })),
+            vec![t(TransformKind::Aggregate {
+                aggregates: vec![share],
+            })],
+        ),
+        vec![Row::new("aggregate").with("share", Scalar::Unknown)],
+    ));
     output.push(case(
         "ql.filter.three-valued",
         query(

@@ -22,7 +22,7 @@ pub struct Query {
     pub attach: Vec<Attachment>,
     pub transforms: Vec<Transform>,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
     Unit {
@@ -64,7 +64,7 @@ pub struct Condition {
     pub span: Span,
     pub kind: ConditionKind,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConditionKind {
     And {
@@ -399,14 +399,14 @@ pub enum Distance {
     Time { duration: Value },
     Steps { count: u64 },
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Attachment {
     pub span: Span,
     pub unit: String,
     pub fields: Vec<String>,
     pub windows: Vec<Window>,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Window {
     First(u64),
@@ -414,12 +414,12 @@ pub enum Window {
     Where(Condition),
 }
 /// One step after `|`: a relation in, a relation out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Transform {
     pub span: Span,
     pub kind: TransformKind,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TransformKind {
     Where {
@@ -595,6 +595,10 @@ pub enum AggregateFunction {
     Correlation,
     /// `covered(start, end)`: the length of the union of the intervals.
     Covered,
+    /// `share(CONDITION)`: of the rows for which the condition is known, the
+    /// part for which it is true. Its operand is this condition over the
+    /// input row, not an entry of [`Aggregate::arguments`].
+    Share(Box<Condition>),
 }
 impl AggregateFunction {
     pub fn name(&self) -> String {
@@ -609,8 +613,14 @@ impl AggregateFunction {
             Self::Histogram => "histogram".into(),
             Self::Correlation => "corr".into(),
             Self::Covered => "covered".into(),
+            Self::Share(_) => "share".into(),
         }
     }
+    /// Whether `name` names an aggregate, including `share`.
+    pub(crate) fn is_name(name: &str) -> bool {
+        name.eq_ignore_ascii_case("share") || Self::parse(name).is_some()
+    }
+    /// The function a name alone determines; `share` also needs its condition.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name.to_ascii_lowercase().as_str() {
             "count" => Self::Count,
@@ -631,10 +641,12 @@ impl AggregateFunction {
             }
         })
     }
-    /// The number of arguments the function takes; `count` takes zero or one.
+    /// The number of expressions the function takes; `count` takes zero or
+    /// one, and `share` none, since it carries its condition.
     pub fn arguments(&self) -> std::ops::RangeInclusive<usize> {
         match self {
             Self::Count => 0..=1,
+            Self::Share(_) => 0..=0,
             Self::Correlation | Self::Covered => 2..=2,
             _ => 1..=1,
         }
@@ -660,7 +672,7 @@ impl Aggregate {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionArgument {
     Value(Value),

@@ -1253,8 +1253,8 @@ impl<'a> Checker<'a> {
         }
         rows
     }
-    /// An aggregate's arguments: how many it takes, and for `covered` an
-    /// interval of one kind.
+    /// An aggregate's operands: how many expressions it takes, for `covered`
+    /// an interval of one kind, and for `share` a condition on the row alone.
     pub(crate) fn check_aggregate_arguments(
         &self,
         rows: &Scope,
@@ -1274,6 +1274,9 @@ impl<'a> Checker<'a> {
                 ),
                 at,
             ));
+        }
+        if let AggregateFunction::Share(condition) = function {
+            check_row_condition(condition)?;
         }
         if *function == AggregateFunction::Covered {
             let mut kinds = arguments.iter().filter_map(|a| self.declared_kind(rows, a));
@@ -1344,4 +1347,39 @@ impl<'a> Checker<'a> {
             scope.group_input = None;
         }
     }
+}
+/// `share(C)` tests each input row by its own fields. A condition that reads
+/// other rows, searches or ranks is refused where it stands.
+fn check_row_condition(condition: &Condition) -> Result<(), Error> {
+    crate::depth::deeper(|| {
+        let refused = match &condition.kind {
+            ConditionKind::And { conditions } | ConditionKind::Or { conditions } => {
+                return conditions.iter().try_for_each(check_row_condition);
+            }
+            ConditionKind::Not { condition } => return check_row_condition(condition),
+            ConditionKind::Match { .. }
+            | ConditionKind::Compare { .. }
+            | ConditionKind::Since { .. }
+            | ConditionKind::Until { .. }
+            | ConditionKind::Between { .. }
+            | ConditionKind::TimeRange { .. } => return Ok(()),
+            ConditionKind::In { .. } => "`in (QUERY)`",
+            ConditionKind::Text { .. } => "a search term",
+            ConditionKind::Reference { .. } => "a reference",
+            ConditionKind::Rank { list, .. } => list.name(),
+            ConditionKind::Exists { .. } => "`exists`",
+            ConditionKind::Count { .. } => "`count(UNIT)`",
+            ConditionKind::Saved { .. } => "a saved query",
+            ConditionKind::Sequence { .. } => "`seq`",
+            ConditionKind::Order { relation, .. } => relation.name(),
+            ConditionKind::Extension { name, .. } => name,
+        };
+        Err(Error::new(
+            ErrorKind::InvalidQuery,
+            format!("share tests fields of the row itself and cannot hold {refused}"),
+            condition.span.start,
+        )
+        .length(condition.span.end.saturating_sub(condition.span.start))
+        .hint("compare fields, as in share(cost > 1 AND errors = 0)"))
+    })
 }

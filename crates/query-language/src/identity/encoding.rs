@@ -214,6 +214,7 @@ fn aggregate_function(f: &AggregateFunction) -> Json {
         AggregateFunction::Histogram => json!("histogram"),
         AggregateFunction::Correlation => json!("correlation"),
         AggregateFunction::Covered => json!("covered"),
+        AggregateFunction::Share(c) => json!({"share":condition(c)}),
     }
 }
 
