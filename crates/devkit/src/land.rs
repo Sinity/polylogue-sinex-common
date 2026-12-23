@@ -317,18 +317,15 @@ impl Cycle<'_> {
         Ok(message)
     }
 
-    fn validate(&self, members: &[Pull], indices: &[usize]) -> Result<(), String> {
+    /// Whether the checked base and heads are still the current ones.
+    fn unchanged(&self, members: &[Pull], indices: &[usize]) -> Result<bool, String> {
         let numbers: Vec<_> = indices.iter().map(|&i| members[i].number).collect();
         let current = pulls::ready(self.repo, self.branch, &numbers, self.verify)?;
-        if !indices.iter().all(|&i| {
+        Ok(indices.iter().all(|&i| {
             current
                 .iter()
                 .any(|q| q.number == members[i].number && q.head == members[i].head)
-        }) || tip(self.branch)? != self.base
-        {
-            return Err("base or ready heads changed during staging".into());
-        }
-        Ok(())
+        }) && tip(self.branch)? == self.base)
     }
 }
 
@@ -469,7 +466,12 @@ impl Cycle<'_> {
                 .map(|r| (r.batch.indices.as_slice(), r.check.digest.is_some())),
         );
         if let Some(indices) = best {
-            self.validate(members, indices)?;
+            // Someone pushed during the check. Nothing is published yet, so
+            // the next cycle starts over from the new commits.
+            if !self.unchanged(members, indices)? {
+                failures.push("base or ready heads changed during staging".into());
+                return Ok(());
+            }
             for &i in indices {
                 gate::publish(self.repo, &members[i].head, &proofs[i])?
             }

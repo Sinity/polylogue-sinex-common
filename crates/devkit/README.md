@@ -250,8 +250,9 @@ status on the checked batch tip, revalidates its heads and base, then
 fast-forwards the protected branch to that exact commit in one atomic push.
 If the server refuses the push, no part of the batch lands. The queue
 closes each included PR with a link to the landed commit because the linear
-squashes do not include the original commits as parents. A publication or
-confirmation error stops the controller.
+squashes do not include the original commits as parents. If a head or the
+base changed during the check, nothing is published and the next cycle checks
+the new commits. A publication or confirmation error stops the controller.
 
 ## History
 
