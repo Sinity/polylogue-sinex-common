@@ -115,8 +115,7 @@ pub struct ArgumentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_delimiter: Option<char>,
     /// Named in the MCP tool list. An unlisted field is still accepted and
-    /// checked by its row at dispatch; a product's explain answer lists it
-    /// (`OperationDeclarations::family_schemas`).
+    /// checked by its row at dispatch, and the row's `input_schema` holds it.
     #[serde(default = "listed", skip_serializing_if = "is_listed")]
     pub listed: bool,
 }
@@ -329,7 +328,6 @@ pub struct Caller {
     scope: String,
     identity: Option<Arc<dyn Any + Send + Sync>>,
     authorship: Option<Authorship>,
-    evidence: Option<crate::CallerEvidence>,
     access: Access,
 }
 impl Default for Caller {
@@ -338,7 +336,6 @@ impl Default for Caller {
             scope: String::new(),
             identity: None,
             authorship: None,
-            evidence: None,
             access: Access::Read,
         }
     }
@@ -355,32 +352,6 @@ impl Caller {
     pub fn with_authorship(mut self, authorship: Authorship) -> Self {
         self.authorship = Some(authorship);
         self
-    }
-    /// What the transport observed about the caller. An MCP call through
-    /// `mcp_as` computes its author from this and the call's own `_meta`.
-    pub fn with_evidence(mut self, evidence: crate::CallerEvidence) -> Self {
-        self.evidence = Some(evidence);
-        self
-    }
-    pub fn evidence(&self) -> Option<&crate::CallerEvidence> {
-        self.evidence.as_ref()
-    }
-    /// The caller of one MCP call: with evidence, its author is computed by
-    /// `author_of` over that evidence and the session the call names in
-    /// `_meta.session` (`harness:native`). Without evidence the server's
-    /// authorship stands.
-    pub(crate) fn for_mcp_call(&self, metadata: Option<&Value>) -> Self {
-        let mut caller = self.clone();
-        if let Some(evidence) = &self.evidence {
-            let mut evidence = evidence.clone();
-            evidence.call_session = metadata
-                .and_then(|meta| meta.get("session"))
-                .and_then(Value::as_str)
-                .and_then(crate::AgentSession::parse);
-            caller.authorship = Some(crate::author_of(&evidence, Via::Mcp, None));
-            caller.evidence = Some(evidence);
-        }
-        caller
     }
     /// The highest access the caller's credential grants. A caller grants
     /// read access until the server says more.
@@ -691,11 +662,6 @@ pub struct OperationDeclarations {
     renderers: Vec<Option<Renderer>>,
     deadlines: Deadlines,
     failure_codes: BTreeMap<String, FailureKind>,
-    default_operation: Option<DefaultOperation>,
-}
-struct DefaultOperation {
-    name: String,
-    accepts_first: fn(&str) -> bool,
 }
 type Renderer =
     Box<dyn Fn(Value, Option<TextStyle>) -> Result<Option<String>, Failure> + Send + Sync>;
@@ -729,7 +695,6 @@ impl OperationDeclarations {
                     crate::DEADLINE_EXCEEDED.to_owned(),
                     FailureKind::Timeout,
                 )]),
-                default_operation: None,
             },
         }
     }
@@ -752,16 +717,6 @@ impl OperationDeclarations {
     /// The named operation's spec, borrowed from the declarations without cloning.
     pub fn spec_named(&self, name: &str) -> Option<&OperationSpec> {
         self.forms.description(name).map(|d| &d.spec)
-    }
-    pub(crate) fn default_operation(&self) -> Option<&OperationDescription> {
-        self.default_operation
-            .as_ref()
-            .and_then(|operation| self.forms.description(&operation.name))
-    }
-    pub(crate) fn accepts_default_first(&self, word: &str) -> bool {
-        self.default_operation
-            .as_ref()
-            .is_some_and(|operation| (operation.accepts_first)(word))
     }
     fn index(&self, name: &str) -> Option<usize> {
         self.forms
@@ -978,30 +933,6 @@ impl DeclarationsBuilder {
             options.push(option);
             options.sort();
         }
-    }
-    /// The row a command line runs when its first words name no command
-    /// (`polylogue QUERY`). The product predicate checks the first lexical
-    /// operand before positional words are joined. Empty input and explicit
-    /// structured `--request` input have no first operand to check.
-    pub fn set_default_operation(
-        &mut self,
-        name: impl Into<String>,
-        accepts_first: fn(&str) -> bool,
-    ) -> Result<(), Failure> {
-        let name = name.into();
-        let spec = self
-            .spec_named(&name)
-            .ok_or_else(|| bad_request(format!("unknown operation {name}")))?;
-        if spec.command.is_empty() {
-            return Err(bad_request(
-                "the default operation needs a command-line surface",
-            ));
-        }
-        self.declarations.default_operation = Some(DefaultOperation {
-            name,
-            accepts_first,
-        });
-        Ok(())
     }
     /// Register each precise product code once, at table construction.
     pub fn register_failure_code(

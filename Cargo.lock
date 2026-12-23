@@ -2162,7 +2162,6 @@ dependencies = [
  "jiff",
  "maud",
  "percent-encoding",
- "schemars",
  "serde",
  "serde_json",
  "ts-rs",

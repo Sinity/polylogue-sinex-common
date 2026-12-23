@@ -322,9 +322,8 @@ job, even a killed one), otherwise a child of `/dev/shm`. Tests of real
 filesystem durability use `TEST_DURABLE_TMPDIR`. Nextest 0.9.143 or newer is
 required.
 
-`devkit::wait::until(what, ready)` blocks until `ready` holds and
-`wait::until_async` (feature `tokio`) awaits it on the tokio timer. Both fail
-after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set (a
+`devkit::wait::until(what, ready)` blocks until `ready` holds. Every
+wait fails after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set (a
 positive number, at most 2880; anything else panics), so
 tests do not each choose their own limit.
 

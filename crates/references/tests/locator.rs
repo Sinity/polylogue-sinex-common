@@ -131,42 +131,51 @@ fn locator_catalog_folds() {
 }
 
 #[test]
-fn catalog_web_address_folds_back() {
-    for text in [
-        "youtube:dQw4w9WgXcQ",
-        "youtube:dQw4w9WgXcQ#t=30",
-        "spotify:episode:4rOoJ6Egrf8K2IrywzwOMk",
-        "doi:10.1002/(sici)1097-4571(199806)49:8<693::aid-asi4>3.0.co;2-o",
-        "arxiv:hep-th/9901001v3",
-        "booru:danbooru/1",
-        "booru:gelbooru/2",
-        "booru:safebooru/3",
-        "booru:e621/4",
-        "booru:yandere/5",
-        "booru:konachan/6",
-        "github:rust-lang/rust",
-        "wikipedia:de/Ärger",
-        "wikipedia:en/AC/DC",
-        "wikipedia:en/What?#id=History",
+fn catalog_web_addresses_fold_into_their_locator() {
+    for (address, text) in [
+        (
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=30",
+            "youtube:dQw4w9WgXcQ#t=30",
+        ),
+        (
+            "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk",
+            "spotify:episode:4rOoJ6Egrf8K2IrywzwOMk",
+        ),
+        (
+            "https://doi.org/10.1002/(sici)1097-4571(199806)49:8%3C693::aid-asi4%3E3.0.co;2-o",
+            "doi:10.1002/(sici)1097-4571(199806)49:8<693::aid-asi4>3.0.co;2-o",
+        ),
+        (
+            "https://arxiv.org/abs/hep-th/9901001v3",
+            "arxiv:hep-th/9901001v3",
+        ),
+        ("https://danbooru.donmai.us/posts/1", "booru:danbooru/1"),
+        (
+            "https://gelbooru.com/index.php?id=2&page=post&s=view",
+            "booru:gelbooru/2",
+        ),
+        (
+            "https://safebooru.org/index.php?id=3&page=post&s=view",
+            "booru:safebooru/3",
+        ),
+        ("https://e621.net/posts/4", "booru:e621/4"),
+        ("https://yande.re/post/show/5", "booru:yandere/5"),
+        ("https://konachan.com/post/show/6", "booru:konachan/6"),
+        ("https://github.com/rust-lang/rust", "github:rust-lang/rust"),
+        (
+            "https://de.wikipedia.org/wiki/%C3%84rger",
+            "wikipedia:de/Ärger",
+        ),
+        ("https://en.wikipedia.org/wiki/AC/DC", "wikipedia:en/AC/DC"),
+        (
+            "https://en.wikipedia.org/wiki/What%3F#History",
+            "wikipedia:en/What?#id=History",
+        ),
     ] {
         let located = Locator::parse(text).unwrap();
         assert_eq!(located.to_string(), text);
-        let address = located.locator.web_url(located.selector.as_ref()).unwrap();
-        assert_eq!(Locator::from_url(&address).unwrap(), located, "{address}");
+        assert_eq!(Locator::from_url(address).unwrap(), located, "{address}");
     }
-    for no_address in ["isbn:9780306406157", "file:h/r/p", "part:gmail/m/1"] {
-        assert_eq!(
-            Locator::parse(no_address).unwrap().locator.web_url(None),
-            None
-        );
-    }
-    assert_eq!(
-        Locator::parse("url:https://example.com/a#id=x%20y")
-            .unwrap()
-            .locator
-            .web_url(Some(&Selector::parse("id=x%20y").unwrap())),
-        Some("https://example.com/a#x%20y".into())
-    );
 }
 
 #[test]
@@ -187,7 +196,6 @@ fn file_and_part_constructors() {
     );
     assert!(Locator::part("chatgpt", "", "x").is_err());
     assert_eq!(LocatorKind::from_name("booru"), Some(LocatorKind::Booru));
-    assert!(LocatorKind::Youtube.is_catalog() && !LocatorKind::File.is_catalog());
 }
 
 #[test]
@@ -225,25 +233,26 @@ fn a_url_locator_never_drops_its_fragment() {
 }
 
 #[test]
-fn a_named_fragment_shaped_like_a_selector_stays_named() {
+fn an_escaped_fragment_shaped_like_a_selector_stays_named() {
     // An element id that reads as selector text (a line, a time, a range)
-    // keeps its meaning through the web address a person opens.
-    for (id, written) in [
-        ("L4", "L4"),
-        ("L3-4", "L3-4"),
-        ("t=30", "t%3D30"),
-        ("xywh=1,2,3,4", "xywh%3D1%2C2%2C3%2C4"),
-        ("1", "1"),
+    // is named by a URL that escapes its first character.
+    for (fragment, id, written) in [
+        ("%4C4", "L4", "L4"),
+        ("%4C3-4", "L3-4", "L3-4"),
+        ("%74=30", "t=30", "t%3D30"),
+        ("%78ywh=1,2,3,4", "xywh=1,2,3,4", "xywh%3D1%2C2%2C3%2C4"),
+        ("1", "1", "1"),
     ] {
-        let text = format!("url:https://example.org/a#id={written}");
-        let located = Locator::parse(&text).unwrap();
+        let located = Locator::from_url(&format!("https://example.org/a#{fragment}")).unwrap();
         assert_eq!(
             located.selector.as_ref().unwrap().id.as_deref(),
             Some(id),
-            "{text}"
+            "{fragment}"
         );
-        let address = located.locator.web_url(located.selector.as_ref()).unwrap();
-        assert_eq!(Locator::from_url(&address).unwrap(), located, "{address}");
+        assert_eq!(
+            Locator::parse(&format!("url:https://example.org/a#id={written}")).unwrap(),
+            located
+        );
     }
 }
 

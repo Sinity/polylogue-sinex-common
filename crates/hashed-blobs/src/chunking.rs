@@ -1,8 +1,8 @@
-//! Content-defined chunking: FastCDC normalised cut points over a stream, and
-//! the planner that stores a rewritten stream as chunk blobs, reusing every
-//! chunk the product already holds.
-use crate::{codec, DataKey, Error, Extent, GroupEntry, Hash, Kind, Preparation, Result};
-use std::io::{Cursor, Read};
+//! Content-defined chunking: FastCDC normalised cut points over a stream, so
+//! that a rewritten stream is stored as chunk blobs and every chunk the
+//! product already holds is reused.
+use crate::{Error, Result};
+use std::io::Read;
 
 /// Chunk length bounds. Every chunk but a stream's last lies in `min..=max`;
 /// cut points are about `target` apart. Changing them moves every boundary, so
@@ -45,9 +45,8 @@ impl ChunkSizes {
     }
 }
 
-/// Finds cut points with a gear rolling hash. Plain chunking uses one public
-/// gear table; sealed chunking derives the table from the data key, so chunk
-/// lengths reveal nothing about content to someone without the key.
+/// Finds cut points with a gear rolling hash. The gear table is public
+/// and fixed.
 #[derive(Clone)]
 pub struct Chunker {
     gear: Box<[u64; 256]>,
@@ -59,12 +58,7 @@ pub struct Chunker {
 }
 impl Chunker {
     pub fn plain(sizes: ChunkSizes) -> Self {
-        Self::with_seed(sizes, blake3::derive_key("hashed-blobs chunk gear v1", b""))
-    }
-    pub fn sealed(sizes: ChunkSizes, key: &DataKey) -> Self {
-        Self::with_seed(sizes, codec::chunk_key(key))
-    }
-    fn with_seed(sizes: ChunkSizes, seed: [u8; 32]) -> Self {
+        let seed = blake3::derive_key("hashed-blobs chunk gear v1", b"");
         let mut bytes = [0u8; 256 * 8];
         blake3::Hasher::new_keyed(&seed)
             .finalize_xof()
@@ -186,98 +180,6 @@ impl<R: Read> Iterator for Chunks<'_, R> {
         self.start += n;
         self.emitted = true;
         Some(Ok(chunk))
-    }
-}
-
-/// A stream planned as chunks: its entries, in order, are appended as part of
-/// a group, and the extents the group returns for them read back as the stream.
-pub struct Chunked {
-    pub entries: Vec<GroupEntry>,
-    /// The name of the whole stream, computed like a blob's name (plain or
-    /// keyed), so a product can tell an unchanged revision without its chunks.
-    pub hash: Hash,
-    pub len: u64,
-}
-impl Chunked {
-    /// Chunks that must be appended, and the bytes they hold before encoding.
-    pub fn new_chunks(&self) -> (usize, u64) {
-        self.entries
-            .iter()
-            .filter_map(|entry| match entry {
-                GroupEntry::Prepared(prepared) => Some(prepared.decoded_len),
-                GroupEntry::Stored(_) => None,
-            })
-            .fold((0, 0), |(count, bytes), len| (count + 1, bytes + len))
-    }
-}
-
-impl Preparation {
-    /// Plan a stream as content-defined chunks. `key` seals every chunk and
-    /// keys the cut points; `None` stores plain chunks. `lookup` answers from
-    /// the product's index (and, if wanted, `SegmentWriter::uncommitted`); a
-    /// chunk it knows becomes `Stored` and is neither compressed nor written.
-    /// `check` runs before each chunk and inside each chunk's preparation;
-    /// its error abandons the plan.
-    pub fn chunked_checked<E: From<Error>>(
-        &self,
-        reader: impl Read,
-        level: i32,
-        sizes: ChunkSizes,
-        key: Option<&DataKey>,
-        mut lookup: impl FnMut(&Hash) -> Result<Option<Extent>>,
-        mut check: impl FnMut() -> std::result::Result<(), E>,
-    ) -> std::result::Result<Chunked, E> {
-        let (chunker, naming_key, kind) = match key {
-            None => (Chunker::plain(sizes), None, Kind::Plain),
-            Some(key) => (
-                Chunker::sealed(sizes, key),
-                Some(codec::name_key(key)),
-                Kind::Sealed {
-                    key_ref: key.key_ref.clone(),
-                },
-            ),
-        };
-        let name = |bytes: &[u8]| match &naming_key {
-            None => Hash::of(bytes),
-            Some(naming) => Hash(*blake3::keyed_hash(naming, bytes).as_bytes()),
-        };
-        let mut whole = match &naming_key {
-            None => blake3::Hasher::new(),
-            Some(naming) => blake3::Hasher::new_keyed(naming),
-        };
-        let mut len = 0u64;
-        let mut entries = Vec::new();
-        for chunk in chunker.chunks(reader) {
-            check()?;
-            let chunk = chunk?;
-            whole.update(&chunk);
-            len += chunk.len() as u64;
-            let hash = name(&chunk);
-            if let Some(extent) = lookup(&hash)? {
-                if extent.hash != hash
-                    || extent.decoded_len != chunk.len() as u64
-                    || extent.kind != kind
-                {
-                    return Err(Error::Refused(
-                        "hash index returned a different blob descriptor".into(),
-                    )
-                    .into());
-                }
-                entries.push(GroupEntry::Stored(extent));
-                continue;
-            }
-            let prepared = match key {
-                None => self.plain_checked(Cursor::new(&chunk), level, &mut check)?,
-                Some(key) => self.sealed_checked(Cursor::new(&chunk), level, key, &mut check)?,
-            };
-            entries.push(GroupEntry::Prepared(prepared));
-        }
-        check()?;
-        Ok(Chunked {
-            entries,
-            hash: Hash(*whole.finalize().as_bytes()),
-            len,
-        })
     }
 }
 

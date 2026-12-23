@@ -82,12 +82,6 @@ impl LocatorKind {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
-
-    /// Whether this is a catalog form: an identifier some outside catalog
-    /// assigns, which URLs of that catalog fold into.
-    pub fn is_catalog(self) -> bool {
-        !matches!(self, Self::Url | Self::File | Self::Part)
-    }
 }
 
 /// A canonical locator. Two locators are equal exactly when they name the
@@ -255,41 +249,6 @@ impl Locator {
         component(LocatorKind::Part, "message", message)?;
         Self::new(LocatorKind::Part, &format!("{source}/{message}/{path}"))
     }
-
-    /// The web address a person opens for this locator, with the selector as
-    /// its fragment. `None` for files, attachments and ISBNs, which have no
-    /// one web address.
-    pub fn web_url(&self, selector: Option<&Selector>) -> Option<String> {
-        let value = &self.value;
-        let address = match self.kind {
-            LocatorKind::Url => value.clone(),
-            LocatorKind::File | LocatorKind::Part | LocatorKind::Isbn => return None,
-            LocatorKind::Youtube => format!("https://www.youtube.com/watch?v={value}"),
-            LocatorKind::Spotify => {
-                let (kind, id) = value.split_once(':')?;
-                format!("https://open.spotify.com/{kind}/{id}")
-            }
-            LocatorKind::Doi => format!("https://doi.org/{}", encode_path(value)),
-            LocatorKind::Arxiv => format!("https://arxiv.org/abs/{value}"),
-            LocatorKind::Booru => {
-                let (site, id) = value.split_once('/')?;
-                let site = BOORU_SITES.iter().find(|known| known.name == site)?;
-                site.post_url.replace("{id}", id)
-            }
-            LocatorKind::Github => format!("https://github.com/{value}"),
-            LocatorKind::Wikipedia => {
-                let (language, title) = value.split_once('/')?;
-                format!(
-                    "https://{language}.wikipedia.org/wiki/{}",
-                    encode_path(title)
-                )
-            }
-        };
-        Some(match selector {
-            None => address,
-            Some(selector) => format!("{address}#{}", web_fragment(selector)),
-        })
-    }
 }
 
 impl fmt::Display for Locator {
@@ -328,45 +287,6 @@ fn component(kind: LocatorKind, component: &'static str, value: &str) -> Result<
         });
     }
     Ok(())
-}
-
-/// A selector as a web address's fragment: a kept element id as the
-/// page wrote it, otherwise the selector text (browsers read `t=` and
-/// `xywh=` as media fragments). An id that would itself read as selector
-/// text (`L4`) has its first character escaped (`%4C4`): browsers decode the
-/// escape to find the element, and reading the address back keeps the id.
-fn web_fragment(selector: &Selector) -> String {
-    match selector {
-        Selector {
-            ordinal: None,
-            id: Some(id),
-            lines: None,
-            time: None,
-            rectangle: None,
-            text_range: None,
-            quote: None,
-        } => {
-            let plain = |character| {
-                escape::plain_in_path_segment(character) || matches!(character, '/' | '?' | '@')
-            };
-            let fragment = escape::encode(id, plain);
-            if Selector::parse(&fragment).is_err() {
-                return fragment;
-            }
-            let mut first = id.chars();
-            let head = first.next().expect("a selector is never empty");
-            let mut escaped = escape::encode(&head.to_string(), |_| false);
-            escaped.push_str(&escape::encode(first.as_str(), plain));
-            escaped
-        }
-        _ => selector.to_string(),
-    }
-}
-
-fn encode_path(text: &str) -> String {
-    escape::encode(text, |character| {
-        escape::plain_in_path_segment(character) || character == '/'
-    })
 }
 
 /// Query parameters that only record how a link was shared. Removing them
@@ -529,7 +449,7 @@ fn canonical_value(kind: LocatorKind, value: &str) -> Option<String> {
         LocatorKind::Arxiv => arxiv_identifier(value).then(|| value.to_owned()),
         LocatorKind::Booru => {
             let (site, post) = value.split_once('/')?;
-            BOORU_SITES.iter().find(|known| known.name == site)?;
+            BOORU_SITES.iter().find(|known| **known == site)?;
             let post: u64 = post
                 .parse()
                 .ok()
@@ -714,36 +634,13 @@ const GITHUB_RESERVED: &[&str] = &[
     "trending",
 ];
 
-struct BooruSite {
-    name: &'static str,
-    post_url: &'static str,
-}
-
-const BOORU_SITES: &[BooruSite] = &[
-    BooruSite {
-        name: "danbooru",
-        post_url: "https://danbooru.donmai.us/posts/{id}",
-    },
-    BooruSite {
-        name: "e621",
-        post_url: "https://e621.net/posts/{id}",
-    },
-    BooruSite {
-        name: "gelbooru",
-        post_url: "https://gelbooru.com/index.php?id={id}&page=post&s=view",
-    },
-    BooruSite {
-        name: "safebooru",
-        post_url: "https://safebooru.org/index.php?id={id}&page=post&s=view",
-    },
-    BooruSite {
-        name: "yandere",
-        post_url: "https://yande.re/post/show/{id}",
-    },
-    BooruSite {
-        name: "konachan",
-        post_url: "https://konachan.com/post/show/{id}",
-    },
+const BOORU_SITES: &[&str] = &[
+    "danbooru",
+    "e621",
+    "gelbooru",
+    "safebooru",
+    "yandere",
+    "konachan",
 ];
 
 /// The shared catalog patterns, tried in order on a canonical `http(s)` URL.

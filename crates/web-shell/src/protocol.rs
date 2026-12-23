@@ -96,57 +96,6 @@ pub struct Action {
     pub href: Option<String>,
 }
 impl Action {
-    /// Build directly from the registered row and its request, including the
-    /// CLI and, for a read, the link the table parses back to this request.
-    pub fn from_table(
-        table: &command_surface::OperationDeclarations,
-        availability: &command_surface::Availability,
-        request: &command_surface::RunnableRequest,
-        key: Option<String>,
-    ) -> Result<Self, String> {
-        let spec = table
-            .spec_named(&request.operation)
-            .ok_or("action is absent from the operation table")?;
-        let route = spec
-            .http_route
-            .clone()
-            .ok_or("a local operation has no route to act on")?;
-        if !route.starts_with('/') || route.starts_with("//") || route.contains(['\r', '\n']) {
-            return Err("operation route must be an origin-relative path".into());
-        }
-        if key.as_deref().is_some_and(|key| {
-            crate::keys::KEYS
-                .iter()
-                .any(|binding| !binding.ctrl && binding.prefix.is_none() && binding.key == key)
-        }) {
-            return Err("product action cannot replace a shared key".into());
-        }
-        let cli = table
-            .cli_command(request)
-            .map_err(|error| error.to_string())?;
-        // The request's arguments may need more than its row (a setting's
-        // value writes), which only the table knows.
-        let write = table.request_access(request) != Some(command_surface::Access::Read);
-        let href = if write {
-            None
-        } else {
-            let pairs = table
-                .http_query(request)
-                .map_err(|error| error.to_string())?;
-            Some(with_query(&route, &pairs))
-        };
-        Ok(Self {
-            operation: spec.name.clone(),
-            label: spec.summary.clone(),
-            cli,
-            key,
-            route,
-            write,
-            availability: availability.clone(),
-            request: serde_json::to_string(request).map_err(|error| error.to_string())?,
-            href,
-        })
-    }
     pub fn render(&self) -> Markup {
         self.render_item(None)
     }
@@ -237,22 +186,6 @@ pub fn typescript() -> String {
     )
 }
 
-/// The link orders its parameters by name, so it does not depend on the
-/// order of the request's argument map (which follows whether serde_json's
-/// `preserve_order` is enabled anywhere in the binary). The sort is stable,
-/// so a repeated list parameter keeps its values in order.
-fn with_query(route: &str, pairs: &[(String, String)]) -> String {
-    let mut pairs: Vec<&(String, String)> = pairs.iter().collect();
-    pairs.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut out = route.to_owned();
-    for (name, value) in pairs {
-        out.push(if out.contains('?') { '&' } else { '?' });
-        out.push_str(&encode_url_component(name));
-        out.push('=');
-        out.push_str(&encode_url_component(value));
-    }
-    out
-}
 /// `value` as one URL path segment or query component: RFC 3986 unreserved
 /// characters stay, every other byte of its UTF-8 is `%XX`.
 pub fn encode_url_component(value: &str) -> String {

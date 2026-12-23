@@ -10,7 +10,6 @@
 
 use crate::escape;
 use std::fmt;
-use std::ops::Range;
 use std::str::FromStr;
 
 /// A place inside a referenced thing. At least one part is present in a
@@ -91,7 +90,7 @@ pub enum TextUnit {
 }
 
 /// The exact text a span held, with the text just before and after it, so the
-/// span can be found again after its container changes.
+/// span can be recognised after its container changes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextQuote {
     exact: String,
@@ -116,18 +115,6 @@ pub struct TextLength {
     pub bytes: u64,
     pub code_points: u64,
     pub utf16: u64,
-}
-
-/// Where a quoted span is in a container's current text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SpanState {
-    /// The stored text range still holds the quoted text.
-    Current(Range<usize>),
-    /// The quote, with its prefix and suffix, occurs exactly once, at this
-    /// byte range; the span is shown there, labelled re-anchored.
-    Moved(Range<usize>),
-    /// No unique exact match: the text the span named has changed.
-    ChangedSince,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -334,14 +321,6 @@ impl TextRange {
     pub fn end(&self) -> u64 {
         self.end
     }
-
-    /// The byte range this text range names in `text`, when both ends fall on
-    /// character boundaries inside it.
-    pub fn byte_range(&self, text: &str) -> Option<Range<usize>> {
-        let start = byte_offset(text, self.unit, self.start)?;
-        let end = byte_offset(text, self.unit, self.end)?;
-        Some(start..end)
-    }
 }
 
 impl serde::Serialize for TextUnit {
@@ -376,31 +355,6 @@ impl TextUnit {
     }
 }
 
-fn byte_offset(text: &str, unit: TextUnit, offset: u64) -> Option<usize> {
-    let offset = usize::try_from(offset).ok()?;
-    match unit {
-        TextUnit::Bytes => text.is_char_boundary(offset).then_some(offset),
-        TextUnit::CodePoints => text
-            .char_indices()
-            .map(|(index, _)| index)
-            .chain(std::iter::once(text.len()))
-            .nth(offset),
-        TextUnit::Utf16 => {
-            let mut counted = 0;
-            for (index, c) in text.char_indices() {
-                if counted == offset {
-                    return Some(index);
-                }
-                if counted > offset {
-                    return None;
-                }
-                counted += c.len_utf16();
-            }
-            (counted == offset).then_some(text.len())
-        }
-    }
-}
-
 impl TextQuote {
     /// A quote of `exact` with the text before and after it. `exact` is not
     /// empty.
@@ -415,30 +369,6 @@ impl TextQuote {
         })
     }
 
-    /// The quote of `text[range]` with up to `context` characters before
-    /// and after it. `None` when the range is empty or not on character
-    /// boundaries.
-    pub fn around(text: &str, range: Range<usize>, context: usize) -> Option<Self> {
-        let exact = text.get(range.clone()).filter(|exact| !exact.is_empty())?;
-        let before = &text[..range.start];
-        let after = &text[range.end..];
-        let prefix_start = before
-            .char_indices()
-            .rev()
-            .take(context)
-            .last()
-            .map_or(before.len(), |(index, _)| index);
-        let suffix_end = after
-            .char_indices()
-            .nth(context)
-            .map_or(after.len(), |(index, _)| index);
-        Some(Self {
-            exact: exact.to_owned(),
-            prefix: before[prefix_start..].to_owned(),
-            suffix: after[..suffix_end].to_owned(),
-        })
-    }
-
     pub fn exact(&self) -> &str {
         &self.exact
     }
@@ -447,50 +377,6 @@ impl TextQuote {
     }
     pub fn suffix(&self) -> &str {
         &self.suffix
-    }
-
-    /// The byte range of `exact` when prefix, exact and suffix together
-    /// occur exactly once in `text`.
-    pub(crate) fn find_unique(&self, text: &str) -> Option<Range<usize>> {
-        let whole = format!("{}{}{}", self.prefix, self.exact, self.suffix);
-        let mut found = None;
-        let mut from = 0;
-        while let Some(offset) = text[from..].find(&whole) {
-            let at = from + offset;
-            if found.is_some() {
-                return None;
-            }
-            found = Some(at);
-            // Overlapping occurrences count: continue one character later.
-            from = at + text[at..].chars().next().map_or(1, char::len_utf8);
-        }
-        let at = found? + self.prefix.len();
-        Some(at..at + self.exact.len())
-    }
-}
-
-impl Bounds {
-    /// The line count and text lengths of `text`. Lines are separated by
-    /// `\n`; a final newline ends the last line rather than starting another.
-    pub fn of_text(text: &str) -> Self {
-        let newlines = text.bytes().filter(|&b| b == b'\n').count() as u64;
-        let lines = match text {
-            "" => 0,
-            _ if text.ends_with('\n') => newlines,
-            _ => newlines + 1,
-        };
-        Self {
-            lines: Some(lines),
-            text: Some(TextLength {
-                bytes: text.len() as u64,
-                code_points: text.chars().count() as u64,
-                utf16: text
-                    .chars()
-                    .map(|character| character.len_utf16() as u64)
-                    .sum(),
-            }),
-            ..Self::default()
-        }
     }
 }
 
@@ -594,32 +480,6 @@ impl Selector {
             }
         }
         Ok(())
-    }
-
-    /// Finds the selected span in a container's current text: at the stored
-    /// text range when it still holds the quote, else by a unique quote match.
-    /// `None` when the selector has neither a quote nor a text range.
-    pub fn span_in(&self, text: &str) -> Option<SpanState> {
-        let at_range = self
-            .text_range
-            .as_ref()
-            .and_then(|range| range.byte_range(text));
-        Some(match (&self.quote, at_range) {
-            (None, None) if self.text_range.is_none() => return None,
-            (None, Some(range)) => SpanState::Current(range),
-            (None, None) => SpanState::ChangedSince,
-            (Some(quote), at_range) => {
-                if let Some(range) = at_range
-                    && text[range.clone()] == quote.exact
-                {
-                    SpanState::Current(range)
-                } else if let Some(range) = quote.find_unique(text) {
-                    SpanState::Moved(range)
-                } else {
-                    SpanState::ChangedSince
-                }
-            }
-        })
     }
 
     /// Parses selector text (without the `#`).

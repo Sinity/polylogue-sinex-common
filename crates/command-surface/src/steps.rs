@@ -111,10 +111,6 @@ impl StepDeclarations {
         }
         self
     }
-    /// The declared line options.
-    pub fn declared_line_options(&self) -> &[LineOption] {
-        &self.line_options
-    }
     /// The declarations in help and schema order.
     pub fn verbs(&self) -> &[StepDeclaration] {
         &self.verbs

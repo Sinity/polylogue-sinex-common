@@ -1,47 +1,24 @@
-//! Cards, seen marks, the frame's notices and counterpart, the key table and
-//! its product checks, and the no-script document under every element.
-use command_surface::{Access, Availability, Deadline, OperationSpec, Request};
-use serde_json::json;
+//! Cards, seen marks, the frame's notices and counterpart, the key table
+//! and the no-script document under every element.
+use command_surface::Availability;
 use web_shell::card::CardError;
-use web_shell::keys::{self, KEYS, KeyAction, KeyConflict, Place, ProductKey};
+use web_shell::keys::{KEYS, KeyAction, Place};
 use web_shell::protocol::Action;
 use web_shell::{Card, CardAction, Counterpart, Feed, Frame, Product, Seen, html};
 
 fn action(name: &str, write: bool) -> Action {
-    let mut declarations = command_surface::OperationDeclarations::builder(
-        "app",
-        command_surface::Deadlines::default(),
-    );
-    let access = if write { Access::Write } else { Access::Read };
-    declarations
-        .declare_tool(command_surface::ToolFamily {
-            name: name.into(),
-            access,
-            description: format!("Do {name}"),
-            open_world: false,
-            idempotent: true,
-            destructive: write,
-        })
-        .unwrap();
-    let spec = OperationSpec {
-        access,
-        ..OperationSpec::request(name, &[name], name, format!("Do {name}"), "test")
-    };
-    declarations
-        .declare::<serde_json::Value, serde_json::Value>(spec, |value, _style| value.to_string())
-        .unwrap();
-    let table = declarations.finish();
-    let request = Request {
+    let route = format!("/v1/{name}");
+    Action {
         operation: name.into(),
-        arguments: json!({"target": "session:a"}),
-        request_id: format!("{name}-1"),
-        deadline: Deadline::Default,
-        budget_tokens: command_surface::TokenBudget::Default,
-        cursor: None,
-        fresh: false,
-        format: command_surface::Format::Text,
-    };
-    Action::from_table(&table, &Availability::Enabled, &request, None).unwrap()
+        label: format!("Do {name}"),
+        cli: format!("app {name}"),
+        key: None,
+        href: (!write).then(|| route.clone()),
+        route,
+        write,
+        availability: Availability::Enabled,
+        request: "{}".into(),
+    }
 }
 
 #[test]
@@ -214,12 +191,6 @@ fn frame_renders_notices_counterpart_and_feeds() {
 
 #[test]
 fn same_key_same_act() {
-    // Web and picker agree for every shared binding a picker offers.
-    for binding in KEYS {
-        if let Some(picker) = binding.picker {
-            assert_eq!(picker, keys::picker_form(binding.key), "{}", binding.label);
-        }
-    }
     for (letter, terminal, expected) in [
         ("j", "Ctrl-j", KeyAction::Next),
         ("k", "Ctrl-k", KeyAction::Previous),
@@ -232,7 +203,7 @@ fn same_key_same_act() {
             .find(|binding| binding.key == letter && !binding.ctrl && binding.prefix.is_none())
             .unwrap();
         assert_eq!(binding.action, expected);
-        assert!(keys::picker_bindings().any(|(key, action)| key == terminal && action == expected));
+        assert_eq!(binding.picker, Some(terminal));
     }
     // The shared table itself binds each key sequence once.
     for (index, binding) in KEYS.iter().enumerate() {
@@ -255,94 +226,6 @@ fn same_key_same_act() {
         KEYS.iter()
             .filter(|binding| binding.place == Place::Timeline)
             .all(|binding| binding.picker.is_none())
-    );
-}
-
-const fn key(key: &'static str, act: &'static str) -> ProductKey {
-    ProductKey {
-        key,
-        prefix: None,
-        ctrl: false,
-        act,
-        picker: None,
-    }
-}
-const fn go(key: &'static str, act: &'static str) -> ProductKey {
-    ProductKey {
-        key,
-        prefix: Some("g"),
-        ctrl: false,
-        act,
-        picker: None,
-    }
-}
-
-#[test]
-fn same_key_same_act_within_a_product() {
-    let polylogue = [
-        key("a", "add note"),
-        key("c", "compare"),
-        go("t", "timeline"),
-        go("h", "home"),
-    ];
-    assert_eq!(keys::check_product(&polylogue), Ok(()));
-    // The reserved go letters and every shared key are refused.
-    let taken = [go("n", "next page"), key("j", "jump"), go("o", "overview")];
-    let conflicts = keys::check_product(&taken).unwrap_err();
-    assert_eq!(conflicts.len(), 3);
-    assert!(
-        conflicts
-            .iter()
-            .all(|conflict| matches!(conflict, KeyConflict::Shared { .. }))
-    );
-    // One key, one act; the picker takes the Ctrl form.
-    let mixed = [key("a", "add note"), key("a", "approve")];
-    assert!(matches!(
-        keys::check_product(&mixed).unwrap_err()[0],
-        KeyConflict::TwoActs { .. }
-    ));
-    let picker = [ProductKey {
-        picker: Some("Alt-a"),
-        ..key("a", "add note")
-    }];
-    assert!(matches!(
-        keys::check_product(&picker).unwrap_err()[0],
-        KeyConflict::Picker { .. }
-    ));
-    let picker = [ProductKey {
-        picker: Some("Ctrl-Shift-s"),
-        ..key("S", "save")
-    }];
-    assert_eq!(keys::check_product(&picker), Ok(()));
-}
-
-#[test]
-fn same_key_same_act_between_products() {
-    let polylogue = [
-        key("a", "add note"),
-        key("c", "compare"),
-        go("s", "status"),
-        go("t", "timeline"),
-    ];
-    let sinex = [
-        key("a", "add note"),
-        key("c", "compare"),
-        go("s", "sources"),
-        go("t", "timeline"),
-    ];
-    // Navigation letters name each product's own sections.
-    assert_eq!(keys::check_between(&polylogue, &sinex), Ok(()));
-    let renamed = [key("n", "add note"), key("c", "copy")];
-    let conflicts = keys::check_between(&polylogue, &renamed).unwrap_err();
-    assert!(
-        conflicts.iter().any(
-            |conflict| matches!(conflict, KeyConflict::TwoKeys { act, .. } if act == "add note")
-        )
-    );
-    assert!(
-        conflicts
-            .iter()
-            .any(|conflict| matches!(conflict, KeyConflict::TwoActs { key, .. } if key == "c"))
     );
 }
 

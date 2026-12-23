@@ -1000,19 +1000,6 @@ impl<'a> ReferenceEvaluator<'a> {
                 .collect(),
         ))
     }
-    /// Select a matched row independently of input enumeration. Unknown children do
-    /// not become matched rows; existence itself still preserves their truth value.
-    pub fn exists_match(
-        &self,
-        row: &Row,
-        unit: &str,
-        condition: Option<&Condition>,
-    ) -> Result<Option<String>, Error> {
-        Ok(self
-            .exists_matches(row, unit, condition)?
-            .into_iter()
-            .next())
-    }
     fn exists_matches(
         &self,
         row: &Row,

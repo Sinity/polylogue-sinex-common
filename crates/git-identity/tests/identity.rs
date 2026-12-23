@@ -3,11 +3,16 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use git_identity::{
-    KnownRoots, Unavailable, observe_reusing, observe_within, remote, root_commits, root_set,
+    Identity, KnownRoots, Unavailable, observe_reusing, remote, root_commits, root_set,
     without_credentials,
 };
 
 const BUDGET: Duration = Duration::from_secs(20);
+
+/// An observation without remembered roots.
+fn observe_for(dir: &Path, budget: Duration) -> Result<Identity, Unavailable> {
+    observe_reusing(dir, Instant::now() + budget, None).map(|(identity, _)| identity)
+}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -72,7 +77,7 @@ fn git_identity_strips_url_credentials() {
             "https://user:secret@example.invalid/x.git",
         ],
     );
-    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    let identity = observe_for(dir.path(), BUDGET).unwrap();
     assert_eq!(
         identity.remote.as_deref(),
         Some("https://example.invalid/x.git")
@@ -85,7 +90,7 @@ fn git_identity_reads_a_plain_repository() {
     repo(dir.path());
     let root = commit(dir.path(), "a");
     let head = commit(dir.path(), "b");
-    let identity = observe_within(&dir.path().join("."), BUDGET).unwrap();
+    let identity = observe_for(&dir.path().join("."), BUDGET).unwrap();
     assert_eq!(identity.root_commits, vec![root]);
     assert_eq!(identity.head, head);
     assert_eq!(identity.branch.as_deref(), Some("main"));
@@ -115,7 +120,7 @@ fn git_identity_roots_are_every_root_sorted() {
     );
     let mut expected = vec![first, second];
     expected.sort();
-    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    let identity = observe_for(dir.path(), BUDGET).unwrap();
     assert_eq!(identity.root_commits, expected);
 }
 
@@ -126,20 +131,20 @@ fn git_identity_roots_exclude_shallow_boundary() {
     let root = commit(origin.path(), "a");
     commit(origin.path(), "b");
     commit(origin.path(), "c");
-    let full = observe_within(origin.path(), BUDGET).unwrap();
+    let full = observe_for(origin.path(), BUDGET).unwrap();
     assert_eq!(full.root_commits, vec![root.clone()]);
 
     let clone = tempfile::tempdir().unwrap();
     let url = format!("file://{}", origin.path().display());
     git(clone.path(), &["clone", "-q", "--depth", "1", &url, "."]);
-    let shallow = observe_within(clone.path(), BUDGET).unwrap();
+    let shallow = observe_for(clone.path(), BUDGET).unwrap();
     assert!(
         shallow.root_commits.is_empty(),
         "a boundary commit is not a root: {:?}",
         shallow.root_commits
     );
     git(clone.path(), &["fetch", "-q", "--unshallow"]);
-    let unshallowed = observe_within(clone.path(), BUDGET).unwrap();
+    let unshallowed = observe_for(clone.path(), BUDGET).unwrap();
     assert_eq!(unshallowed.root_commits, vec![root]);
 }
 
@@ -152,7 +157,7 @@ fn root_set_drops_boundaries_and_repeats() {
 #[test]
 fn outside_a_repository_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    let observed = observe_within(dir.path(), BUDGET);
+    let observed = observe_for(dir.path(), BUDGET);
     assert!(
         matches!(observed, Err(Unavailable::NotARepository)),
         "{observed:?}"
@@ -164,7 +169,7 @@ fn a_passed_deadline_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     repo(dir.path());
     commit(dir.path(), "a");
-    let observed = observe_within(dir.path(), Duration::ZERO);
+    let observed = observe_for(dir.path(), Duration::ZERO);
     assert!(
         matches!(observed, Err(Unavailable::DeadlinePassed)),
         "{observed:?}"
@@ -341,7 +346,7 @@ fn legacy_grafts_do_not_change_original_roots_or_the_reused_answer() {
         git(dir.path(), &["rev-list", "--max-parents=0", "HEAD"]),
         head
     );
-    let full = observe_within(dir.path(), BUDGET).unwrap();
+    let full = observe_for(dir.path(), BUDGET).unwrap();
     let (reused, _) = observe_reusing(dir.path(), Instant::now() + BUDGET, Some(&known)).unwrap();
     assert_eq!(full.root_commits, [root]);
     assert_eq!(reused, full);
@@ -370,7 +375,7 @@ fn an_incomplete_walk_is_unavailable_instead_of_an_empty_known_set() {
 fn a_repository_without_a_commit_is_not_a_repository() {
     let dir = tempfile::tempdir().unwrap();
     repo(dir.path());
-    let observed = observe_within(dir.path(), BUDGET);
+    let observed = observe_for(dir.path(), BUDGET);
     assert!(
         matches!(observed, Err(Unavailable::NotARepository)),
         "{observed:?}"
@@ -388,7 +393,7 @@ fn a_broken_configuration_is_reported_as_git_failing() {
     commit(dir.path(), "a");
     std::fs::write(dir.path().join(".git/config"), "[core\nbroken").unwrap();
     for observed in [
-        observe_within(dir.path(), BUDGET).map(drop),
+        observe_for(dir.path(), BUDGET).map(drop),
         remote(dir.path(), Instant::now() + BUDGET).map(drop),
         root_commits(dir.path(), Instant::now() + BUDGET).map(drop),
     ] {
@@ -408,7 +413,7 @@ fn expected_negative_answers_are_not_failures() {
     let root = commit(dir.path(), "a");
     let head = commit(dir.path(), "b");
     git(dir.path(), &["checkout", "-q", "--detach"]);
-    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    let identity = observe_for(dir.path(), BUDGET).unwrap();
     assert_eq!(identity.branch, None);
     assert_eq!(identity.remote, None);
     assert_eq!(remote(dir.path(), Instant::now() + BUDGET).unwrap(), None);
@@ -469,7 +474,7 @@ fn a_remote_git_refuses_to_show_leaves_the_rest_of_the_identity() {
         &["remote", "add", "origin", "https://u:p@example.invalid/r"],
     );
     git(dir.path(), &["config", "transfer.credentialsInUrl", "die"]);
-    let identity = observe_within(dir.path(), BUDGET).unwrap();
+    let identity = observe_for(dir.path(), BUDGET).unwrap();
     assert_eq!(identity.root_commits, [root]);
     assert_eq!(identity.branch.as_deref(), Some("main"));
     assert_eq!(identity.remote, None);
@@ -488,7 +493,7 @@ fn a_failure_keeps_only_the_last_lines_of_stderr_without_trace_output() {
     // SAFETY: only this test's own Git children read the variable, and
     // nextest runs each test in its own process.
     unsafe { std::env::set_var("GIT_TRACE", "1") };
-    let observed = observe_within(dir.path(), BUDGET);
+    let observed = observe_for(dir.path(), BUDGET);
     unsafe { std::env::remove_var("GIT_TRACE") };
     let Err(Unavailable::GitFailed { stderr, .. }) = observed else {
         panic!("{observed:?}")
@@ -525,7 +530,7 @@ fn head_and_branch_are_observed_together_while_the_branch_switches() {
     };
     let mut mismatched = Vec::new();
     for _ in 0..60 {
-        let identity = observe_within(dir.path(), BUDGET).unwrap();
+        let identity = observe_for(dir.path(), BUDGET).unwrap();
         let expected = match identity.branch.as_deref() {
             Some("main") => &b,
             Some("other") => &a,

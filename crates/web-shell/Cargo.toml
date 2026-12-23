@@ -28,7 +28,6 @@ serde_json = "1"
 ts-rs = { version = "11", optional = true, features = ["serde-compat", "no-serde-warnings"] }
 
 [dev-dependencies]
-schemars = "1"
 
 # One integration-test binary per crate: each test file is a module of
 # tests/main.rs, so the crate and its dependencies link once.

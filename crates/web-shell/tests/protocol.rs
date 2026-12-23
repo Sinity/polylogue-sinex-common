@@ -1,6 +1,5 @@
-use command_surface::{Access, Availability, Deadline, OperationSpec, Request};
+use command_surface::Availability;
 use http::{Method, Request as HttpRequest, Response, StatusCode};
-use serde_json::json;
 use web_shell::protocol::{Action, CopyForm, CopyTarget};
 use web_shell::{FragmentUpdate, Frame, Product, ValueState, html, value_cell};
 
@@ -233,114 +232,31 @@ fn assets_validate_cache_and_font_identity() {
     }
 }
 
-fn operation(write: bool) -> OperationSpec {
-    OperationSpec {
-        access: if write { Access::Write } else { Access::Read },
-        ..OperationSpec::request(
-            "read",
-            &["read"],
-            "read",
-            "Read selected row",
-            "read one row",
-        )
+fn action(write: bool, availability: Availability) -> Action {
+    Action {
+        operation: "read".into(),
+        label: "Read selected row".into(),
+        cli: "app read".into(),
+        key: None,
+        route: "/v1/read".into(),
+        write,
+        availability,
+        request: r#"{"operation":"read"}"#.into(),
+        href: (!write).then(|| "/v1/read?ref=row".into()),
     }
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-#[allow(dead_code)]
-struct ReadRow {
-    #[serde(rename = "ref")]
-    reference: String,
-    #[serde(default)]
-    tags: Vec<String>,
-    limit: Option<u32>,
-}
-fn table(write: bool) -> std::sync::Arc<command_surface::OperationDeclarations> {
-    let mut declarations = command_surface::OperationDeclarations::builder(
-        "app",
-        command_surface::Deadlines::default(),
-    );
-    let access = if write { Access::Write } else { Access::Read };
-    declarations
-        .declare_tool(command_surface::ToolFamily {
-            name: "read".into(),
-            access,
-            description: "Read rows".into(),
-            open_world: false,
-            idempotent: true,
-            destructive: write,
-        })
-        .unwrap();
-    declarations
-        .declare::<ReadRow, serde_json::Value>(operation(write), |value, _style| value.to_string())
-        .unwrap();
-    declarations.finish()
 }
 #[test]
 fn actions_are_operation_requests_and_keep_unavailable_reasons() {
-    let request = Request {
-        operation: "read".into(),
-        arguments: json!({"ref": "row & <one>"}),
-        request_id: "request-1".into(),
-        deadline: Deadline::Default,
-        budget_tokens: command_surface::TokenBudget::Default,
-        cursor: None,
-        fresh: false,
-        format: command_surface::Format::Text,
+    let disabled = Availability::Disabled {
+        reason: "source unavailable".into(),
     };
-    let action = Action::from_table(
-        &table(true),
-        &Availability::Disabled {
-            reason: "source unavailable".into(),
-        },
-        &request,
-        None,
-    )
-    .unwrap();
-    assert_eq!(action.href, None);
-    let markup = action.render().into_string();
+    let markup = action(true, disabled).render().into_string();
     assert!(markup.contains("method=\"post\""));
     assert!(markup.contains("name=\"request\""));
     assert!(markup.contains("disabled"));
     assert!(markup.contains("source unavailable"));
-    let read = Action::from_table(&table(false), &Availability::Enabled, &request, None)
-        .unwrap()
-        .render()
-        .into_string();
-    assert!(read.contains("href=\"/v1/read?ref=row%20%26%20%3Cone%3E\""));
-    let mut wrong = request.clone();
-    wrong.operation = "different".into();
-    assert!(Action::from_table(&table(false), &Availability::Enabled, &wrong, None).is_err());
-    assert!(
-        Action::from_table(
-            &table(false),
-            &Availability::Enabled,
-            &request,
-            Some("j".into())
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn a_read_link_carries_the_envelope_and_repeats_list_items() {
-    let request = Request {
-        operation: "read".into(),
-        arguments: json!({"ref": "row", "tags": ["a b", "c"], "limit": 5}),
-        request_id: "request-1".into(),
-        deadline: Deadline::Milliseconds(2500),
-        budget_tokens: command_surface::TokenBudget::Unlimited,
-        cursor: Some("page:2".into()),
-        fresh: true,
-        format: command_surface::Format::Json,
-    };
-    let action = Action::from_table(&table(false), &Availability::Enabled, &request, None).unwrap();
-    assert_eq!(
-        action.href.as_deref(),
-        Some(
-            "/v1/read?budget_tokens=none&cursor=page%3A2&deadline=2500&format=json\
-             &fresh=true&limit=5&ref=row&tags=a%20b&tags=c"
-        )
-    );
+    let read = action(false, Availability::Enabled).render().into_string();
+    assert!(read.contains("href=\"/v1/read?ref=row\""));
 }
 
 #[test]
@@ -411,62 +327,6 @@ fn palette_accent_checked_for_its_own_product() {
 }
 
 #[test]
-fn palette_and_picker_share_matcher_vectors() {
-    let vectors: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("matcher.json")).unwrap();
-    for vector in vectors {
-        let score = web_shell::matching::match_score(
-            vector["query"].as_str().unwrap(),
-            vector["label"].as_str().unwrap(),
-        );
-        assert_eq!(score, vector["score"].as_f64(), "{vector}");
-    }
-}
-
-#[test]
-fn page_and_palette_cli_derive_from_registered_request() {
-    let mut declarations = command_surface::OperationDeclarations::builder(
-        "app",
-        command_surface::Deadlines::default(),
-    );
-    declarations
-        .declare_tool(command_surface::ToolFamily {
-            name: "read".into(),
-            access: command_surface::Access::Read,
-            description: "Read rows".into(),
-            open_world: false,
-            idempotent: true,
-            destructive: true,
-        })
-        .unwrap();
-    declarations
-        .declare::<serde_json::Value, serde_json::Value>(operation(false), |value, _style| {
-            value.to_string()
-        })
-        .unwrap();
-    let table = declarations.finish();
-    let request = Request {
-        operation: "read".into(),
-        arguments: json!({"ref":"row' & λ"}),
-        request_id: "r-1".into(),
-        deadline: Deadline::None,
-        budget_tokens: command_surface::TokenBudget::Default,
-        cursor: None,
-        fresh: false,
-        format: command_surface::Format::Text,
-    };
-    let action = Action::from_table(&table, &Availability::Enabled, &request, None).unwrap();
-    assert_eq!(action.cli, table.cli_command(&request).unwrap());
-    let frame = Frame::for_request(Product::Sinex, "Reader", "/find", &table, &request).unwrap();
-    assert_eq!(frame.command, action.cli);
-    let markup = frame
-        .render(&(), &|_: &()| html! { p { "row" } })
-        .into_string();
-    assert!(markup.contains("page-command"));
-    assert!(action.cli.contains("--deadline none"));
-}
-
-#[test]
 fn resume_reload_matches_browser_fixture() {
     let resume = command_surface::Resume::<serde_json::Value>::Reload {
         reason: "position no longer retained".into(),
@@ -480,43 +340,4 @@ fn url_components_keep_only_unreserved_characters() {
         web_shell::encode_url_component("a-b_c.d~e/f g?h#i%j@λ"),
         "a-b_c.d~e%2Ff%20g%3Fh%23i%25j%40%CE%BB"
     );
-}
-
-#[test]
-fn an_action_writes_when_its_arguments_need_write_access() {
-    #[derive(serde::Deserialize, schemars::JsonSchema)]
-    #[allow(dead_code)]
-    struct Setting {
-        key: Option<String>,
-        value: Option<String>,
-    }
-    let mut declarations = command_surface::OperationDeclarations::builder(
-        "app",
-        command_surface::Deadlines::default(),
-    );
-    declarations
-        .declare_tool(command_surface::ToolFamily {
-            name: "write".into(),
-            access: Access::Write,
-            description: "Write settings".into(),
-            open_world: false,
-            idempotent: true,
-            destructive: true,
-        })
-        .unwrap();
-    let mut spec = OperationSpec::request("set", &["set"], "write", "Setting", "settings");
-    spec.http_route = Some("/api/set".into());
-    declarations
-        .declare::<Setting, serde_json::Value>(spec, |value, _style| value.to_string())
-        .unwrap();
-    declarations
-        .declare_argument_access("set", "value", Access::Write, |value| !value.is_null())
-        .unwrap();
-    let table = declarations.finish();
-    let action = |arguments| {
-        let request = Request::new("set", arguments, "r-1");
-        Action::from_table(&table, &Availability::Enabled, &request, None).unwrap()
-    };
-    assert!(!action(json!({"key":"theme"})).write);
-    assert!(action(json!({"key":"theme","value":"dark"})).write);
 }

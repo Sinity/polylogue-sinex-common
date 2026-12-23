@@ -8,8 +8,8 @@
 //!   text ranges, quotes and named places.
 //! - [`Locator`]: canonical native addresses, from the versioned
 //!   canonicalizer and its catalog patterns.
-//! - [`Catalog`]: each product's kinds, web address and provider-URL
-//!   patterns; input normalisation, links and web addresses.
+//! - [`Catalog`]: each product's kinds and provider-URL patterns; input
+//!   normalisation.
 //!
 //! The crate's README states the design.
 
@@ -23,8 +23,7 @@ pub mod selector;
 pub mod shared_cases;
 
 pub use catalog::{
-    Catalog, CatalogError, ContextWord, Input, Kind, Link, LocalForm, ProductCatalog, RowPick,
-    RowSpan, Unlinked, WebAddress,
+    Catalog, CatalogError, ContextWord, Input, Kind, ProductCatalog, RowPick, RowSpan,
 };
 pub use locator::{Located, Locator, LocatorError, LocatorKind};
 pub use pattern::{PatternError, UrlPattern};

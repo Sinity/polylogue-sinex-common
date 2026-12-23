@@ -6,7 +6,7 @@
 //! below its access. Its input schema is generated small: `operation` names
 //! the row, `arguments` is the rows' fields merged into one flat object, and
 //! the request options follow. Its hints come from its access.
-//! Tools carry no output schema; `answer_schema` serves the answer's once.
+//! Tools carry no output schema.
 //! Local rows are not tools.
 use crate::RequestOption;
 
@@ -29,8 +29,8 @@ use serde_json::{Map, Value, json};
 
 /// The type of one request field as a tool list states it: a scalar keeps
 /// its type and its enum values; an object, a list or a choice among
-/// them is only its bare type. The full schema of each row is
-/// `OperationDeclarations::family_schemas`, for a product's explain answer.
+/// them is only its bare type. Each row's `input_schema`
+/// holds its full schema.
 fn shallow(schema: &Value, definitions: &Map<String, Value>) -> Value {
     let schema = match schema
         .get("$ref")
@@ -525,24 +525,6 @@ impl Forms {
 }
 
 impl OperationDeclarations {
-    /// Every row of a tool family with its full request schema, for a
-    /// product's explain or capabilities answer: the tool list states only
-    /// each field's shallow type.
-    pub fn family_schemas(&self, family: &str) -> Value {
-        Value::Object(
-            self.descriptions()
-                .iter()
-                .filter(|d| d.spec.tool() == Some(family))
-                .map(|d| (d.spec.name.clone(), d.input_schema.clone()))
-                .collect(),
-        )
-    }
-    /// The schema of an answer (`Answer<Value>`): the envelope every
-    /// operation's answer carries. MCP tools carry no output schema; a
-    /// product serves this once, from its explain or capabilities answer.
-    pub fn answer_schema() -> Value {
-        schemars::schema_for!(Answer<Value>).to_value()
-    }
     /// The command line that runs `request`, in its row's own argument forms
     /// when they can hold every field, else with `--request JSON`.
     pub fn cli_command(&self, request: &RunnableRequest) -> Result<String, Failure> {
@@ -603,7 +585,6 @@ impl OperationTable {
                 match self.forms().tool_called(name) {
                     Some(_) => {
                         let metadata = message["params"].get("_meta").cloned();
-                        let caller = caller.for_mcp_call(metadata.as_ref());
                         Ok(self
                             .tool_result(
                                 name,
@@ -973,12 +954,6 @@ impl OperationDeclarations {
             footer,
         } = self.render_answer(Via::Mcp, None, Answer::error(failure), TextStyle::Plain);
         crate::mcp_tool_result(format, format!("{value_text}{footer}"), &answer)
-    }
-    /// A failure as a program reports it: `failure_line(prefix, …)` and
-    /// the shared footer (caret, hint, suggestion, candidates) for `via`.
-    pub fn failure_text(&self, prefix: &str, via: Via, failure: &Failure) -> String {
-        crate::failure_line(prefix, failure)
-            + &self.render_footer(via, &Answer::error(failure.clone()))
     }
     /// The envelope's presentation, without decoding or rendering the response value.
     pub fn render_footer(&self, via: Via, answer: &Answer<Value>) -> String {

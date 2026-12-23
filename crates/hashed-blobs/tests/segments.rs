@@ -195,6 +195,10 @@ fn one_sync_per_group_and_dedup_across_uncommitted_groups() {
         .unwrap();
     let first = first.wait().unwrap();
     assert_eq!(first.extents[0], first.extents[1]);
+    // Synced but not acknowledged: still found among the uncommitted.
+    let name = Hash::of(b"same");
+    assert_eq!(writer.uncommitted(&name).as_ref(), Some(&first.extents[0]));
+    assert_eq!(writer.uncommitted(&Hash::of(b"other")), None);
     assert_eq!(second.extents[0], first.extents[0]);
     assert_eq!(first.metrics.syncs, 1);
     assert_eq!(first.metrics.appended_materials, 1);
@@ -204,6 +208,7 @@ fn one_sync_per_group_and_dedup_across_uncommitted_groups() {
     assert!(writer.acknowledge(&second).is_err());
     writer.acknowledge(&first).unwrap();
     writer.acknowledge(&second).unwrap();
+    assert_eq!(writer.uncommitted(&name), None);
     let committed = first.extents[0].clone();
     let third = writer
         .append_group(
@@ -299,7 +304,7 @@ fn sealed_no_plaintext_on_disk_sealed_tamper_fails_sealed_check_without_key() {
             Ok::<_, hashed_blobs::Error>(())
         })
         .unwrap();
-    assert_eq!(prepared.hash(), Preparation::sealed_name(&key, body));
+    assert_eq!(prepared.hash(), crate::sealed_name(&key, body));
     assert_eq!(
         std::fs::read_dir(dir.path().join("scratch"))
             .unwrap()

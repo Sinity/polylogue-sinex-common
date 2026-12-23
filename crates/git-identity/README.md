@@ -9,9 +9,9 @@ disagreed: one stored the `origin` URL with its credentials, one took only the
 first-parent root commit, and two counted shallow-clone boundaries as roots,
 so the products could name different repositories for one directory.
 
-## What `observe(dir, deadline)` returns
+## What `observe_reusing(dir, deadline, known)` returns
 
-An `Identity`:
+The current `Identity`:
 
 - `common_dir`: the repository's common directory, the same for every
   worktree of one repository;
@@ -58,8 +58,8 @@ seen on.
 `without_credentials`, `root_set` and `repository_of` are the pieces callers
 that already hold Git's output use.
 
-`observe_reusing(dir, deadline, known)` returns the current `Identity` and
-`KnownRoots` to keep for another observation. With the same HEAD and shallow
+It also returns the `KnownRoots` to keep for another observation; `known` is
+none for the first. With the same HEAD and shallow
 file contents, the roots are reused without walking history. A fast-forward
 adds roots from the new history; an unrelated HEAD or changed shallow state
 reads the full root set. Branch and remote remain fresh on every observation.

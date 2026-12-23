@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use references::{
-    Catalog, Input, Kind, LocalForm, Locator, Object, Product, ProductCatalog, Reference, Selector,
-    Target, UrlPattern,
+    Catalog, Input, Kind, Locator, Object, Product, ProductCatalog, Reference, Selector, Target,
+    UrlPattern,
 };
 
 fn catalog() -> Catalog {
@@ -11,12 +11,11 @@ fn catalog() -> Catalog {
             ProductCatalog::new(
                 Product::Polylogue,
                 vec![
-                    Kind::new("block", &[]).with_local_form(LocalForm::Ordinal),
-                    Kind::new("result", &[]).with_local_form(LocalForm::OptionalOrdinal),
-                    Kind::new("variant", &[]).with_local_form(LocalForm::RevisionOrdinal),
+                    Kind::new("block"),
+                    Kind::new("result"),
+                    Kind::new("variant"),
                 ],
             )
-            .with_web("https://polylogue.example")
             .with_patterns(vec![
                 UrlPattern::new(
                     "results.example",
@@ -41,149 +40,30 @@ fn catalog() -> Catalog {
 }
 
 #[test]
-fn old_local_ordinals_keep_their_exact_identity_fields() {
-    let catalog = catalog();
-    for (local, kind, id, revision, ordinal, global) in [
-        (
-            "block:codex:m#2",
-            "block",
-            "codex:m",
-            None,
-            Some(2),
-            "polylogue:block/codex:m#ordinal=2",
-        ),
-        (
-            "result:kept#0",
-            "result",
-            "kept",
-            None,
-            Some(0),
-            "polylogue:result/kept#ordinal=0",
-        ),
-        (
-            "result:kept",
-            "result",
-            "kept",
-            None,
-            None,
-            "polylogue:result/kept",
-        ),
-        (
-            "result:k%40raw#0",
-            "result",
-            "k%40raw",
-            None,
-            Some(0),
-            "polylogue:result/k%2540raw#ordinal=0",
-        ),
-        (
-            "result:k@raw#0",
-            "result",
-            "k@raw",
-            None,
-            Some(0),
-            "polylogue:result/k%40raw#ordinal=0",
-        ),
-        (
-            "variant:root@v1#3",
-            "variant",
-            "root",
-            Some("v1"),
-            Some(3),
-            "polylogue:variant/root@v1#ordinal=3",
-        ),
-        (
-            "variant:root@v1",
-            "variant",
-            "root",
-            Some("v1"),
-            None,
-            "polylogue:variant/root@v1",
-        ),
-        (
-            "variant:root",
-            "variant",
-            "root",
-            None,
-            None,
-            "polylogue:variant/root",
-        ),
-        (
-            "variant:root@part@v1#0",
-            "variant",
-            "root@part",
-            Some("v1"),
-            Some(0),
-            "polylogue:variant/root%40part@v1#ordinal=0",
-        ),
-    ] {
-        let parsed = catalog.parse(local).unwrap();
-        let Target::Object(object) = parsed.target() else {
-            panic!("object expected")
-        };
-        assert_eq!(
-            (
-                object.product(),
-                object.kind(),
-                object.id(),
-                object.revision()
-            ),
-            (Product::Polylogue, kind, id, revision)
-        );
-        assert_eq!(parsed.selector().and_then(|s| s.ordinal), ordinal);
-        assert_eq!(parsed.global(), global);
-        assert_eq!(catalog.written(&parsed), local);
-        assert_eq!(Reference::parse(global).unwrap(), parsed);
-        assert_eq!(
-            serde_json::from_str::<Reference>(&serde_json::to_string(&parsed).unwrap()).unwrap(),
-            parsed
-        );
-    }
-}
-
-#[test]
-fn local_and_global_bad_ordinals_are_refused() {
+fn bad_ordinals_are_refused_in_local_and_global_forms() {
     let catalog = catalog();
     for bad in ["", "01", "+1", "-1", "x", "18446744073709551616"] {
-        assert!(catalog.parse(&format!("block:codex:m#{bad}")).is_err());
-        assert!(catalog.parse(&format!("result:k#{bad}")).is_err());
-        assert!(catalog.parse(&format!("variant:r@v#{bad}")).is_err());
+        assert!(
+            catalog
+                .parse(&format!("block:codex:m#ordinal={bad}"))
+                .is_err()
+        );
         assert!(Reference::parse(&format!("polylogue:block/codex:m#ordinal={bad}")).is_err());
-    }
-    for bad in ["block:codex:m", "block:#0", "variant:r@#0", "variant:@v#0"] {
-        assert!(catalog.parse(bad).is_err(), "{bad}");
     }
     assert!(Selector::parse("ordinal=0&ordinal=0").is_err());
 }
 
 #[test]
-fn an_ordinal_and_text_range_survive_real_catalog_routes() {
+fn an_ordinal_stands_beside_a_text_range() {
     let catalog = catalog();
-    let global = "polylogue:block/codex:m#ordinal=2&b=0-4";
-    let reference = Reference::parse(global).unwrap();
+    let reference = Reference::parse("polylogue:block/codex:m#ordinal=2&b=0-4").unwrap();
     let selector = reference.selector().unwrap();
     assert_eq!(selector.ordinal, Some(2));
-    assert_eq!(
-        (
-            selector.text_range.as_ref().unwrap().start(),
-            selector.text_range.as_ref().unwrap().end()
-        ),
-        (0, 4)
-    );
-    let url = catalog.web_address(&reference, None).unwrap();
-    assert_eq!(
-        url,
-        "https://polylogue.example/block/codex:m#ordinal=2&b=0-4"
-    );
-    assert_eq!(
-        catalog.read_input(&url).unwrap(),
-        Input::Reference(reference.clone())
-    );
-    assert_eq!(catalog.written(&reference), format!("<{global}>"));
-    assert_eq!(
-        catalog.parse(&catalog.written(&reference)).unwrap(),
-        reference
-    );
+    let range = selector.text_range.as_ref().unwrap();
+    assert_eq!((range.start(), range.end()), (0, 4));
+    let local = "block:codex:m#ordinal=2&b=0-4";
+    assert_eq!(catalog.written(&reference), local);
+    assert_eq!(catalog.parse(local).unwrap(), reference);
 }
 
 #[test]
@@ -222,16 +102,8 @@ fn producer_patterns_keep_the_ordinal_when_fragments_add_text_ranges() {
 }
 
 #[test]
-fn locator_web_addresses_keep_ordinals_beside_named_places() {
-    let address = "https://docs.example/a#ordinal=2&id=section";
-    let located = Locator::from_url(address).unwrap();
-    assert_eq!(
-        located
-            .locator
-            .web_url(located.selector.as_ref())
-            .as_deref(),
-        Some(address)
-    );
+fn locator_addresses_keep_ordinals_beside_named_places() {
+    let located = Locator::from_url("https://docs.example/a#ordinal=2&id=section").unwrap();
     let selected = located.selector.unwrap();
     assert_eq!(selected.ordinal, Some(2));
     assert_eq!(selected.id.as_deref(), Some("section"));

@@ -3,11 +3,11 @@
 One grammar for anything Polylogue or Sinex can address: the reference
 forms, the selectors that name a place inside a thing, the locators that name
 things outside both products, the canonicalizer that makes locators
-byte-identical in both products, and the route catalog that turns any
-reference into a link to its owner's web view and back.
+byte-identical in both products, and the catalog that reads what a person
+types or pastes as a reference.
 
-Each product supplies its own [catalog](#the-catalog): its kinds, their web
-sub-views, its web address and its provider-URL patterns. What an identity or
+Each product supplies its own [catalog](#the-catalog): its kinds and
+its provider-URL patterns. What an identity or
 a revision means stays the product's; this crate fixes where each part of a
 reference begins and ends, how it is written, and how it travels.
 
@@ -48,22 +48,6 @@ A `%` that does not start an escape is a literal `%`; printing encodes it as
 `%25`. Every input therefore has one printed form, and nothing is refused for
 holding a `%`.
 
-A kind can declare its local ordinal form with `Kind::with_local_form`:
-`Ordinal` reads a literal identity followed by required `#<n>`;
-`OptionalOrdinal` permits that suffix; `RevisionOrdinal` also permits
-`@<revision>` before it. These local identity and revision fields are literal,
-including `%`, `@` and `#` where they are not the form's final delimiters.
-Ordinals are zero-based unsigned integers without leading zeros. For example,
-`block:codex:m#2` becomes `polylogue:block/codex:m#ordinal=2`, and
-`variant:root@v1#3` keeps root `root`, revision `v1` and ordinal `3` separately.
-The default `Object` local form keeps the escaped grammar above.
-
-An ordinal may accompany a text range. Human printing uses the explicitly
-qualified global form when a declared local spelling cannot express the full
-selection or would reinterpret an opaque identity. Products still validate
-which kinds and member selections their domain supports; the catalog neither
-looks up members nor invents identities.
-
 ### Stored local addresses
 
 Products with existing stored local references can declare a
@@ -92,7 +76,7 @@ of the result with the literal ID `source.matches`.
 | `@3`, `@3.2`, `@2-5`, `@1,4`, `@*`, `@last` | a row pick from the last list printed for this terminal or session (rows and hits count from 1) |
 | a reference in any written form | that reference, normalised to global |
 | a local form of the other product's kind (`ev:e1` in Polylogue) | refused, with the global form (`sinex:ev/e1`) as the suggestion |
-| an absolute URL | a product's own web address read back; else a product's provider-URL pattern (the reading product's first); else the canonical locator |
+| an absolute URL | a product's provider-URL pattern (the reading product's first); else the canonical locator |
 | anything else | bare text: a native identity or prefix the product resolves against its data |
 
 `<global-reference>` is an input qualification. Whitespace outside the brackets
@@ -130,13 +114,9 @@ selectors print equal text:
 - **Out of range is invalid, never clamped.** `Selector::check` compares
   every part with the bounds a product knows (duration, size, line count,
   text length in each unit); an unknown bound is not checked.
-- **A span is kept by its range and its quote.** A text range with a quote
-  is found again in a container's current text by `Selector::span_in`:
-  `Current` when the stored range still holds the quote, `Moved` when prefix, quote and suffix occur
-  exactly once elsewhere, `ChangedSince` otherwise. Nothing is rewritten; the
-  stored reference stays as written. `TextQuote::around` builds the quote
-  with the context a writer chooses (Polylogue's assertions use 32
-  characters).
+- **A span is kept by its range and its quote.** The quote holds the exact
+  text and its context, so a product can tell whether the range still names
+  the same text. Nothing is rewritten; the stored reference stays as written.
 
 ## Locators
 
@@ -175,12 +155,6 @@ their locators are equal under the current canonicalizer.
   (`medium.com/@name`, `node_modules/@types`).
 - **The original address is kept by the product** beside the locator; the
   canonical form decides identity only.
-- **Catalog web addresses.** `Locator::web_url` gives the address a person
-  opens (`https://www.youtube.com/watch?v=X`), with the selector as its
-  fragment; files, attachments and ISBNs have none. An element id that would
-  read as selector text (`#id=L4`) is written with its first character
-  escaped (`#%4C4`), which browsers decode to find the element and which
-  reads back as the same id.
 - **Constructors.** `Locator::new(Url, …)` refuses a URL with a fragment,
   which only `Locator::from_url` can keep, as the selector.
   `Locator::file(host, root, path)` and `Locator::part(source, message, path)`
@@ -210,8 +184,7 @@ parameters are named; others are ignored. The scheme is not part of the
 shape. Captures enter the output still percent-encoded, and the output is
 parsed as ordinary reference text, which decodes and checks it. A malformed
 pattern is refused when declared. Output templates use the escaped object
-grammar (`result:{id}#ordinal={row}`), independently of a kind's human local
-form. `Catalog::new` refuses a product pattern whose output does not start
+grammar (`result:{id}#ordinal={row}`). `Catalog::new` refuses a product pattern whose output does not start
 with a fixed kind that product declares, since it could never match. A pattern's selector and the URL fragment's distinct selector parts are
 combined; a repeated part is refused rather than replacing either selection.
 
@@ -230,24 +203,7 @@ canonical URL. A URL fragment stays the reference's separate selector.
 
 ## The catalog
 
-`ProductCatalog` is what one product declares: its kinds with their web
-sub-views, its web base URL from deployment configuration, and its
+`ProductCatalog` is what one product declares: its kinds and its
 provider-URL patterns. `Catalog` holds the declarations of both products as
 read from one of them (`home`). A product whose declarations are absent is
-not checked: its kinds are accepted as written, and its references render as
-text.
-
-### The route catalog
-
-An object's web address follows from its reference:
-`<base>/<kind>/<id>[@<revision>][/<sub-view>][#<selector>]`, with the
-identity and revision percent-encoded once as one path segment. Read views
-and toggles are query parameters, outside the reference.
-
-- `Catalog::link` gives the owner's address, or text with the reason:
-  `Sinex not configured` (no base URL here), no web view (a file, an
-  attachment, an ISBN). A locator links to its catalog web address.
-- `Catalog::url` adds a sub-view, refused when the kind does not declare it.
-- `Catalog::route` reads an address back: a full URL under a configured
-  base, or a path in the home product. Collection, status and other
-  non-object routes are the product's own and read back as `None`.
+not checked: its kinds are accepted as written.

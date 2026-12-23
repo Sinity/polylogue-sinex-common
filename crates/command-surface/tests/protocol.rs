@@ -127,21 +127,11 @@ fn resume_from_last_event_id_or_reload() {
         events.iter().map(|e| &e.value).collect::<Vec<_>>(),
         vec!["2", "3"]
     );
-    log.retain_after(&positions[2]).unwrap();
-    assert!(matches!(
-        log.resume(Some(&positions[1].event_id())),
-        Resume::Reload { .. }
-    ));
-    let Resume::Events(events) = log.resume(Some(&positions[2].event_id())) else {
-        panic!()
-    };
-    assert_eq!(events.len(), 1);
+    assert!(matches!(log.resume(Some("g:1:9")), Resume::Reload { .. }));
     let old = Position::new("old", 3);
     assert_eq!(positions[2].event_id(), "g:1:2");
     assert_eq!(Position::parse("g:1:2").unwrap(), positions[2]);
     assert!(Position::parse("g1").is_err());
-    assert_eq!(positions[2].is_after(&positions[1]), Some(true));
-    assert_eq!(old.is_after(&positions[1]), None);
     assert!(
         log.resume(Some(&old.event_id()))
             .encode()
@@ -149,36 +139,6 @@ fn resume_from_last_event_id_or_reload() {
             .starts_with("event: reload\n")
     );
     assert!(SseEvent::json("id\ninjection", "message", &0).is_err());
-}
-#[test]
-fn a_log_started_at_the_daemons_position_resumes_from_it_without_reload() {
-    let start = Position::new("g:2", 40);
-    let mut log = EventLog::starting_at(start.clone());
-    let Resume::Events(events) = log.resume(Some(&start.event_id())) else {
-        panic!("a subscriber at the starting position is followed")
-    };
-    assert!(events.is_empty());
-    log.append(CommittedEvent {
-        position: Position::new("g:2", 41),
-        event: "append".into(),
-        value: "41",
-    })
-    .unwrap();
-    assert!(
-        log.append(CommittedEvent {
-            position: start.clone(),
-            event: "append".into(),
-            value: "again",
-        })
-        .is_err()
-    );
-    let Resume::Events(events) = log.resume(Some("g:2:40")) else {
-        panic!()
-    };
-    assert_eq!(events.iter().map(|e| e.value).collect::<Vec<_>>(), ["41"]);
-    for earlier in ["g:2:39", "g:1:40"] {
-        assert!(matches!(log.resume(Some(earlier)), Resume::Reload { .. }));
-    }
 }
 #[test]
 fn sse_comments_multiline_crlf_and_persistent_ids() {

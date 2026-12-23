@@ -158,9 +158,6 @@ fn leading_globals_leave_rest_arguments_and_literal_separator_untouched() {
     declarations
         .declare::<Script, String>(spec, |text, _| text.clone())
         .unwrap();
-    declarations
-        .set_default_operation("exec", |_| true)
-        .unwrap();
     let declarations = declarations.finish();
     let explicit = declarations
         .parse_cli(
@@ -175,7 +172,10 @@ fn leading_globals_leave_rest_arguments_and_literal_separator_untouched() {
     );
     assert_eq!(explicit.request.deadline, Deadline::Default);
     let literal = declarations
-        .parse_cli(&words(&["--json", "--", "--deadline", "100", "exec"]), "r")
+        .parse_cli(
+            &words(&["--json", "exec", "--", "--deadline", "100", "exec"]),
+            "r",
+        )
         .unwrap();
     assert!(literal.json);
     assert_eq!(
@@ -259,11 +259,6 @@ fn surfaces() -> (OperationTable, Arc<AtomicUsize>) {
             .declare::<Text, String>(spec, |text, style| styled(text, style))
             .unwrap();
     }
-    assert!(
-        declarations
-            .set_default_operation("endpoint", |_| true)
-            .is_err()
-    );
     let mut table = OperationTable::new(declarations.finish());
     let effects = Arc::new(AtomicUsize::new(0));
     for name in ["endpoint", "native", "mcp", "cli", "hidden"] {

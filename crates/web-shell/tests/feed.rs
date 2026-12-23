@@ -75,11 +75,10 @@ fn union_stream_resumes_each_subscription_from_its_own_position() {
 }
 
 #[test]
-fn a_lost_position_reloads_only_its_subscription() {
-    let mut log = log();
-    log.retain_after(&position("2")).unwrap();
+fn an_unknown_position_reloads_only_its_subscription() {
+    let log = log();
     let subscriptions = [
-        subscription("0.s0", "session:a", "1"),
+        subscription("0.s0", "session:a", "9"),
         subscription("0.s1", "session:a", "3"),
     ];
     let events = decode(&feed::catch_up(&log, &subscriptions, updates).unwrap());

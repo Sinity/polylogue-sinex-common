@@ -168,14 +168,8 @@ arguments retain their literal meaning. `--` ends the flags. Every row also take
 `--fresh` and `--request JSON` (the whole value, for any request type).
 Line parsers use `Deadline` and `TokenBudget` directly through `FromStr`.
 An omitted flag keeps the operation default. Zero is an explicit limit and
-`none` lifts it. A product may name one **default operation** with
-`set_default_operation(name, accepts_first)`, run when a command line's first
-words name no command (`polylogue QUERY`). The product's pure `accepts_first`
-predicate receives the first lexical operand before Words or Rest joins it
-with later words. Known options and `--` are handled by the same parser.
-Explicit command words bypass this default-selection predicate; empty input
-and `--request JSON` have no first operand to check. A product that accepts
-any default operand supplies `|_| true`.
+`none` lifts it. A command line whose first words
+name no command is refused.
 
 A repeated list argument may explicitly declare `delimiter(',')`, stored as
 `value_delimiter`, to split one CLI flag value into several items. This does
@@ -225,8 +219,7 @@ small schema and are checked against their verb at parsing and dispatch.
 `StepDeclaration::input_schema` exposes each verb's complete typed schema.
 
 `set_tool_default(tool, operation)` selects an already declared member of a
-family. It changes MCP parsing only; the CLI's `set_default_operation` retains
-its separate first-word rule. Without an explicit family default, a call to
+family. It changes MCP parsing only. Without an explicit family default, a call to
 a family with several operations still has to name its operation.
 
 ### MCP tools
@@ -265,10 +258,8 @@ differently is a choice of its types, described by the rows that use each;
 nothing else is described, the names saying what they are. Each row's own
 schema checks the arguments at dispatch, so a field of another row or a
 mistyped value is refused there. Tools carry no `outputSchema`, since a
-text-format result has no `structuredContent`; a product serves the answer's schema
-(`OperationTable::answer_schema`) and each family's full row schemas
-(`OperationDeclarations::family_schemas`) once, from its explain or capabilities
-answer. Hints: read-only follows from the read tier; open-world, idempotent (a
+text-format result has no `structuredContent`; a row's full request schema is the
+`input_schema` of its description. Hints: read-only follows from the read tier; open-world, idempotent (a
 retried `request_id` is applied once) and destructive (a call may delete or
 overwrite) are what the family declares. Idempotent and destructive are sent
 only for a tool that writes, and only where they differ from the protocol's
@@ -401,11 +392,9 @@ not retryable.
 
 A failure teaches: an unknown name carries the nearest known names as
 `candidates`, and `explain` as `next`. Empty and degraded are outcomes,
-never failure kinds. Language errors become failures in one conversion,
-`Failure::from_query_error(error, query)`, which keeps the kind, message,
-hint, suggestion, candidates and retryability and places the failure in the
-query with its span and caret; command-surface depends on the query language
-for its coverage states, so the conversion lives on this side.
+never failure kinds. A language error's kind becomes the failure kind of
+the same name (`FailureKind::from`), and `Failure::at` places the failure in
+the query with its span and caret.
 `not_yet_available` is temporary (the product is still opening, and says how
 far; retrying succeeds); `not_built` is a state (an index or derived product
 the request needs does not exist, and will not until it is built; the
@@ -612,11 +601,7 @@ as the CLI: repeated text-list keys remain whole items, structured values
 are JSON, and the existing flat HTTP boolean spellings (``, `true`, `1`)
 mean true. `request_id`, `cursor`, `deadline`, `budget_tokens` and `fresh`
 are envelope fields; a declared argument called `format` remains an argument.
-Repeated non-list keys are refused. `http_query(request)` is its inverse:
-the flat pairs that parse back to the request (each text-list item its own
-pair, envelope options included, `request_id` left to the serving daemon),
-or the canonical `operation` and JSON `arguments` pairs when an argument
-cannot be written flat.
+Repeated non-list keys are refused.
 
 A GET route that accepts a single step chooses the allowed verb and passes
 only its fields to `StepDeclarations::parse_http_step(verb, pairs)`.
@@ -665,10 +650,7 @@ The server supplies `Caller::authenticated(scope, identity)` with its
 granted access and computed authorship; the identity stays a typed Rust
 value (`RequestContext::caller().identity::<T>()`). Products use a stable
 authenticated scope for retry identity across surfaces.
-An MCP call through `mcp_as` computes its caller the same way: from the evidence the server attached
-(`Caller::with_evidence`) and the session the call names in
-`_meta.session` (`harness:native`), by `author_of` with `via` mcp, so the
-shared-server rule holds on every path. `RequestContext::budget` resolves
+`mcp_as` runs an MCP call for the caller the server supplies. `RequestContext::budget` resolves
 the answer's budget and
 `RequestContext::fit` fits sections, counting left-out lines and the
 envelope's lines as the request's surface prints them. `RequestContext::via`
@@ -681,11 +663,7 @@ for it.
 UTF-8, multiline data and CRLF. A `Position` is a product's generation and
 commit counter, written `generation:counter`; counters compare only within a
 generation. Events, a read's positions and seen marks all use it. `EventLog`
-accepts committed product events; a missing or obsolete resume position, or
-one from another generation, produces one reload event.
-`EventLog::starting_at(position)` begins at the product's current position,
-so a subscriber resuming from where the daemon started is followed rather
-than reloaded.
+accepts committed product events; an unknown resume position, or one from another generation, produces one reload event.
 
 The tests send a typed sample table's requests through CLI parsing,
 HTTP and MCP; check retries against an independent
@@ -715,13 +693,7 @@ A line answers with `StepReport<R>` per step, `R` being the product's reply:
 `done` (reply and undo lines), `failed`, `stopped_early` (the part that took
 effect, its undo lines and the failure), `not_run` after a failure, and
 `would_do` for a dry run (what it would do and the refusal it would meet, which
-is not a failure). `steps_outcome(reports, merged, line_failure, value)`
-decides the line's outcome. The first failed step decides, then a failure of
-the line itself after its steps (an undelivered report), then `merged`, the
-`Ok`, `Empty` or `Degraded` outcome the completed steps merged to. A failure
-is `ErrorAfter` when the failing step stopped early or a step before it
-committed, so what completed reaches the caller beside the failure, and a
-plain `Error` when nothing took effect. These types are wire
+is not a failure). These types are wire
 vocabulary and need no `runtime` feature.
 
 ## Generated declarations
@@ -748,8 +720,8 @@ the rows and steps are declared.
 `failure_line(prefix, failure)` is the first line of a failure:
 `PREFIX (KIND: CODE): MESSAGE`, without the code when it only repeats the
 kind's name. Answers use the prefix `error`; a program reporting its own
-failure passes its name. `OperationDeclarations::failure_text(prefix, via,
-failure)` adds the shared footer (caret, hint, suggestion, candidates).
+failure passes its name. `OperationDeclarations::render_footer(via, answer)`
+gives the shared footer (caret, hint, suggestion, candidates).
 
 `mcp_tool_result(format, text, answer)` is the `tools/call` result every MCP
 server returns: `isError`, and with `format: text` the text alone, with

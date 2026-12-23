@@ -215,15 +215,6 @@ fn checked_preparation_returns_the_callers_cancellation() {
     let sealed_into =
         preparation.sealed_into_checked(file, std::io::Cursor::new(&body), 3, &key, after(3));
     assert!(matches!(sealed_into, Err(Stop::Cancelled)));
-    let chunked = preparation.chunked_checked(
-        body.as_slice(),
-        3,
-        hashed_blobs::ChunkSizes::default(),
-        None,
-        |_| Ok(None),
-        after(0),
-    );
-    assert!(matches!(chunked, Err(Stop::Cancelled)));
     let done = preparation
         .plain_checked(body.as_slice(), 3, after(usize::MAX))
         .unwrap();

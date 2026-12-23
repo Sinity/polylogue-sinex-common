@@ -5,8 +5,7 @@ use jiff::{
 };
 use query_language::semantics::Truth;
 use query_language::time::{
-    self, Clock, DaySetting, MatchRank, Precision, ResolutionNote, TimeCondition, TimeRange,
-    TimeValue,
+    self, Clock, DaySetting, Precision, ResolutionNote, TimeCondition, TimeRange, TimeValue,
 };
 
 fn ts(text: &str) -> Timestamp {
@@ -204,8 +203,6 @@ fn coarse_times_use_every_possible_instant_and_join_width() {
     assert_eq!(value.compare(&TimeCondition::Within { range }), Truth::True);
     assert!(!value.join_eligible(SignedDuration::from_secs(60)));
     assert!(value.join_eligible(SignedDuration::from_hours(24)));
-    assert!(TimeValue::instant(range.start).match_rank() < value.match_rank());
-    assert_eq!(value.match_rank(), MatchRank::Coarse);
     assert_eq!(
         time::compare(None, &TimeCondition::AtOrAfter { at: range.start }),
         Truth::Unknown
@@ -292,28 +289,13 @@ fn exact_relative_days_differ_from_calendar_days_at_dst() {
 }
 
 #[test]
-fn bounds_include_both_dates_and_overlap_without_boundary_touching() {
+fn bounds_include_both_dates() {
     let c = clock();
     let lower = time::resolve("2026-10-05", &c).unwrap();
     let upper = time::resolve("2026-10-07", &c).unwrap();
     let inclusive = time::between(&lower, &upper).unwrap();
     assert_eq!(inclusive.start, ts("2026-10-05T02:00Z"));
     assert_eq!(inclusive.end, ts("2026-10-08T02:00Z"));
-    assert!(time::overlaps_bounds(
-        inclusive.into(),
-        Some(ts("2026-10-07T12:00Z")),
-        None
-    ));
-    assert!(!time::overlaps_bounds(
-        inclusive.into(),
-        Some(inclusive.end),
-        None
-    ));
-    assert!(!time::overlaps_bounds(
-        inclusive.into(),
-        None,
-        Some(inclusive.start)
-    ));
 }
 
 #[test]

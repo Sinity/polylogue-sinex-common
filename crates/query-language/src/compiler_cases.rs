@@ -987,23 +987,3 @@ where
     }
     failures
 }
-
-/// Exercise each actual transport adapter against the same independent cases.
-/// Product Tier 1 tests supply their CLI, socket, HTTP, MCP and brief adapters;
-/// naming reference adapters here does not establish product transport parity.
-pub fn check_modes<C: Compiler>(
-    compiler: &C,
-    executors: &mut [(&str, &mut dyn Executor<C::Plan>)],
-    cases: &[Case],
-) -> Vec<Violation> {
-    let mut failures = vec![];
-    for (mode, executor) in executors {
-        for failure in check(compiler, *executor, cases) {
-            failures.push(Violation {
-                name: "ql.mode-parity".into(),
-                detail: format!("{mode}: {}: {}", failure.name, failure.detail),
-            });
-        }
-    }
-    failures
-}

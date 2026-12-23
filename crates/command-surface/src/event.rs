@@ -24,11 +24,6 @@ impl Position {
             counter,
         }
     }
-    /// Whether this position comes after `other`; `None` across generations,
-    /// whose counters do not compare.
-    pub fn is_after(&self, other: &Self) -> Option<bool> {
-        (self.generation == other.generation).then_some(self.counter > other.counter)
-    }
     pub fn event_id(&self) -> String {
         self.to_string()
     }
@@ -219,54 +214,26 @@ pub enum Resume<'a, T> {
     Events(Vec<&'a CommittedEvent<T>>),
     Reload { reason: String },
 }
-/// Retention is a product policy, independent of framing. No event is evicted
-/// implicitly; the product explicitly advances its retained boundary.
+/// The committed events of one generation, in commit order. None is evicted.
 pub struct EventLog<T> {
     generation: String,
     events: VecDeque<CommittedEvent<T>>,
-    base: Option<Position>,
 }
 impl<T> EventLog<T> {
     pub fn new(generation: impl Into<String>) -> Self {
         Self {
             generation: generation.into(),
             events: VecDeque::new(),
-            base: None,
-        }
-    }
-    /// A log that begins at the product's current `position`, typically
-    /// the daemon's position when it starts serving. A subscriber resuming
-    /// from that position receives the events committed after it instead of
-    /// a reload; earlier positions of the same generation still reload.
-    pub fn starting_at(position: Position) -> Self {
-        Self {
-            generation: position.generation.clone(),
-            events: VecDeque::new(),
-            base: Some(position),
         }
     }
     pub fn append(&mut self, event: CommittedEvent<T>) -> Result<(), Failure> {
         if event.position.generation != self.generation {
             return Err(bad_request("event belongs to a different generation"));
         }
-        if self.base.as_ref() == Some(&event.position)
-            || self.events.iter().any(|e| e.position == event.position)
-        {
+        if self.events.iter().any(|e| e.position == event.position) {
             return Err(bad_request("duplicate event position"));
         }
         self.events.push_back(event);
-        Ok(())
-    }
-    /// Drop committed events through this position, retaining it as the
-    /// oldest resumable boundary. An absent position cannot advance retention.
-    pub fn retain_after(&mut self, position: &Position) -> Result<(), Failure> {
-        let index = self
-            .events
-            .iter()
-            .position(|e| e.position == *position)
-            .ok_or_else(|| bad_request("retention position not found"))?;
-        self.events.drain(..=index);
-        self.base = Some(position.clone());
         Ok(())
     }
     pub fn resume(&self, last_event_id: Option<&str>) -> Resume<'_, T> {
@@ -282,9 +249,6 @@ impl<T> EventLog<T> {
             return Resume::Reload {
                 reason: "generation changed".into(),
             };
-        }
-        if self.base.as_ref() == Some(&position) {
-            return Resume::Events(self.events.iter().collect());
         }
         match self.events.iter().position(|e| e.position == position) {
             Some(i) => Resume::Events(self.events.iter().skip(i + 1).collect()),

@@ -271,25 +271,6 @@ impl Failure {
         self.code = Some(code.into());
         self
     }
-    /// The one conversion of a query-language refusal: the same kind, its
-    /// message, hint, suggestion, candidates and retryability, and its place
-    /// in `query` with its exact byte span and caret.
-    pub fn from_query_error(error: query_language::Error, query: &str) -> Self {
-        let kind = FailureKind::from(error.kind);
-        let span = InputSpan {
-            offset: error.position,
-            length: error.length,
-        };
-        let mut failure = Self::new(kind, error.message)
-            .at(query, span)
-            .with_candidates(error.candidates);
-        failure.hint = error.hint;
-        failure.retryable = error.retryable;
-        match error.suggestion {
-            Some(corrected) => failure.with_suggestion(Suggestion::Query(corrected)),
-            None => failure,
-        }
-    }
 }
 
 impl std::fmt::Display for Failure {

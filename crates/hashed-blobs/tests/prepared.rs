@@ -145,7 +145,7 @@ fn owner_sealing_reads_encoded_bytes_without_writing_decoded_bytes() {
         .unwrap();
     let descriptor = sealed.descriptor();
     assert_eq!(sealed.into_file().metadata().unwrap().ino(), inode);
-    assert_eq!(descriptor.hash, Preparation::sealed_name(&key, &input));
+    assert_eq!(descriptor.hash, crate::sealed_name(&key, &input));
     assert!(Prepared::from_encoded(
         target.reopen().unwrap(),
         descriptor.clone(),
@@ -780,7 +780,7 @@ fn cancellation_during_finalization_preserves_the_callers_error_and_exact_retry(
             Ok::<_, hashed_blobs::Error>(())
         })
         .unwrap();
-    assert_eq!(retry.hash(), Preparation::sealed_name(&key, &body));
+    assert_eq!(retry.hash(), crate::sealed_name(&key, &body));
     let mut decoded = Vec::new();
     retry
         .reader(Some(&key), ReadLimits::default())

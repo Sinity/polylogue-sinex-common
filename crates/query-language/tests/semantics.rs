@@ -422,10 +422,6 @@ fn exists_has_three_values_while_count_is_always_known() {
         count: 0,
     });
     assert_eq!(evaluator.condition(&parent, &count).unwrap(), Truth::True);
-    assert_eq!(
-        evaluator.exists_match(&parent, "children", None).unwrap(),
-        Some("u".into())
-    );
 }
 #[test]
 fn sequence_all_and_next_use_occurrence_order_not_provider_time() {
@@ -531,39 +527,6 @@ fn membership_ignores_unknown_right_and_keeps_unknown_left_unknown() {
     assert_eq!(
         evaluator.condition(&Row::new("unknown"), &c).unwrap(),
         Truth::Unknown
-    );
-}
-
-#[test]
-fn execution_mode_parity_checks_each_supplied_adapter() {
-    struct Corrupt;
-    impl Executor<Query> for Corrupt {
-        fn execute(
-            &mut self,
-            query: &Query,
-            data: &Dataset,
-            page: &PageRequest,
-        ) -> Result<Page, Error> {
-            let mut result = Reference.execute(query, data, page)?;
-            result.answer.total += 1;
-            Ok(result)
-        }
-    }
-    let mut reference = Reference;
-    let mut corrupt = Corrupt;
-    let failures = compiler_cases::check_modes(
-        &Reference,
-        &mut [
-            ("fixture-cli", &mut reference as &mut dyn Executor<Query>),
-            ("fixture-http", &mut corrupt as &mut dyn Executor<Query>),
-        ],
-        &compiler_cases::cases(&Vocabulary::default()),
-    );
-    assert!(!failures.is_empty());
-    assert!(
-        failures
-            .iter()
-            .all(|v| v.name == "ql.mode-parity" && v.detail.starts_with("fixture-http:"))
     );
 }
 

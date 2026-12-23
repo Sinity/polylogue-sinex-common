@@ -80,18 +80,21 @@ impl Operation for Search {
                         .map(|n| format!("row {n} of a long answer"))
                         .collect(),
                 }),
-                "unknown" => {
-                    let query = "sessions where reop:sinex";
-                    let error = query_language::Error::new(
-                        query_language::ErrorKind::UnknownField,
+                "unknown" => Answer::error(
+                    Failure::new(
+                        FailureKind::UnknownField,
                         "unknown field \"reop\" for sessions",
-                        15,
                     )
-                    .length(10)
-                    .suggestion("sessions where repo:sinex")
-                    .candidates(vec!["repo".into(), "role".into()]);
-                    Answer::error(Failure::from_query_error(error, query))
-                }
+                    .at(
+                        "sessions where reop:sinex",
+                        InputSpan {
+                            offset: 15,
+                            length: 10,
+                        },
+                    )
+                    .with_suggestion(Suggestion::Query("sessions where repo:sinex".into()))
+                    .with_candidates(vec!["repo".into(), "role".into()]),
+                ),
                 _ => {
                     let mut answer = Answer::ok(rows);
                     answer.envelope.count = Some(Count::exact(3));
@@ -289,38 +292,6 @@ async fn error_teaches() {
         json!({"query": "sessions where repo:sinex"})
     );
     assert_eq!(error["candidates"], json!(["repo", "role"]));
-}
-
-#[test]
-fn query_error_converts_once() {
-    use query_language::{Error, ErrorKind};
-    for (kind, expected) in [
-        (ErrorKind::InvalidQuery, FailureKind::InvalidQuery),
-        (ErrorKind::UnknownField, FailureKind::UnknownField),
-        (ErrorKind::BadValue, FailureKind::BadValue),
-        (ErrorKind::NotAQuery, FailureKind::NotAQuery),
-        (ErrorKind::Ambiguous, FailureKind::Ambiguous),
-        (ErrorKind::StaleCursor, FailureKind::StaleCursor),
-    ] {
-        let error = Error::new(kind, "synthetic", 4)
-            .length(6)
-            .hint("a hint")
-            .candidates(vec!["near".into()]);
-        let failure = Failure::from_query_error(error, "abc reop:x more");
-        assert_eq!(failure.kind, expected);
-        assert_eq!(failure.kind.name(), kind.code());
-        assert_eq!(
-            failure.position,
-            Some(InputSpan {
-                offset: 4,
-                length: 6
-            })
-        );
-        assert_eq!(failure.caret(), Some("abc reop:x more\n    ^^^^^^"));
-        assert_eq!(failure.candidates(), ["near"]);
-        assert_eq!(failure.hint.as_deref(), Some("a hint"));
-        assert_eq!(failure.suggestion(), None);
-    }
 }
 
 #[tokio::test]

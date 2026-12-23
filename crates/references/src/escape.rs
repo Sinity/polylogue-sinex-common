@@ -30,17 +30,6 @@ pub(crate) fn unreserved(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~')
 }
 
-/// Characters a URL path segment keeps: unreserved, sub-delimiters and `:`.
-/// `/`, `@`, `?`, `#` and `%` are encoded, so an identity is one segment and
-/// a revision starts at the first literal `@`.
-pub(crate) fn plain_in_path_segment(c: char) -> bool {
-    unreserved(c)
-        || matches!(
-            c,
-            '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | ':'
-        )
-}
-
 pub(crate) fn encode(text: &str, plain: fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     write_encoded(&mut out, text, |_, c| !plain(c)).expect("writing to a String cannot fail");

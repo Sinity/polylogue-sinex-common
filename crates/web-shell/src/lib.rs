@@ -6,7 +6,6 @@ pub mod card;
 pub mod feed;
 pub mod frame;
 pub mod keys;
-pub mod matching;
 pub mod protocol;
 pub mod seen;
 pub mod theme;

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "One reference grammar for Polylogue and Sinex: global and local forms, selectors, locators with their canonicalizer, URL patterns and the route catalog"
+description = "One reference grammar for Polylogue and Sinex: global and local forms, selectors, locators with their canonicalizer, and URL patterns"
 autotests = false
 
 [dependencies]

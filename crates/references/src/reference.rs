@@ -91,8 +91,6 @@ pub enum ReferenceError {
     EmptyId(String),
     #[error("`{0}` has `@` with no revision after it")]
     EmptyRevision(String),
-    #[error("`{0}` needs a recorded member ordinal after #")]
-    MissingOrdinal(String),
     #[error("`{text}` is a {product} reference without its kind; write {product}:<kind>/<id>")]
     NoKindAfterProduct { text: String, product: Product },
     #[error(

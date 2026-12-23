@@ -47,24 +47,17 @@ stored for an earlier revision.
 USENIX ATC 2016): a gear rolling hash over the bytes after the minimum length,
 a stricter mask (two more bits than the target's) before the target length and
 a looser one (two fewer) after it, and a cut at the maximum length if none
-came sooner. The defaults are a 16 KiB minimum, 64 KiB target and 256 KiB
+came sooner. The gear table is public, derived from the context
+`hashed-blobs chunk gear v1`. The defaults are a 16 KiB minimum, 64 KiB target and 256 KiB
 maximum. A cut depends only on the bytes from its chunk's start to the cut, so
 an edit changes the chunk it falls in and, until the cuts realign, the next
 one or two; every chunk before it, and the chunks after realignment, keep
 their names. The same bytes always cut the same way, however they are read.
 
-**Sealed chunks.** Plain chunking uses one public gear table, derived from the
-context `hashed-blobs chunk gear v1`. Sealed chunking derives the table from
-the data key (HKDF-SHA256 with the same context), so the chunk lengths visible
-in extents say nothing about the content to someone without the key, and
-equal content under one key still cuts and deduplicates the same way.
-
 **Nothing above the extent changes.** A revision reads back as the exact bytes
 of that revision through the ordinary reader over its extents in order; chunk
-names deduplicate like any blob's; every revision stays readable. The planner
-returns the whole stream's name (plain or keyed, as a blob's would be) and
-length, so a product can recognise an unchanged revision without comparing
-chunks. Whether a location is stored this way is the product's declaration;
+names deduplicate like any blob's; every revision stays readable. Whether
+a location is stored this way is the product's declaration;
 the crate never detects it.
 
 ## The segment container
@@ -242,21 +235,13 @@ requiring keys. It returns all mismatches and opens files read only.
 `scan_checked` checks cancellation before each extent and each 64 KiB scan
 read. The product excludes recorded punched extents from the live scan list.
 
-`Preparation::chunked_checked(reader, level, ChunkSizes, key, lookup, check)` plans a stream
-as chunks, reading it once with at most twice the maximum chunk length in
-memory. `key` seals every chunk and keys the cut points; `None` stores plain
-chunks. Each chunk's name is passed to `lookup` (the product's committed hash
-index, and `SegmentWriter::uncommitted` for groups awaiting commit): a known
-chunk becomes `GroupEntry::Stored(extent)` and is neither compressed nor
-written, any other becomes `GroupEntry::Prepared`. A lookup answer whose name,
-length or kind differs from the chunk is refused. `check` runs before each
-chunk and within each chunk's preparation. The returned `Chunked` holds the entries, the stream's
-name and its length. `append_group` takes any items convertible to
-`GroupEntry`, a `Prepared` included; a stored entry is returned unchanged in
-its place, so the group's extents for a revision's entries, in order, are that
-revision. `Chunker` exposes the cut points alone (`cut`, `chunks`) for products
-that need boundaries without storage. `ChunkSizes::new` requires
-`0 < min <= target <= max` with the target a power of two of at least 8.
+`Chunker::plain(sizes)` places the cut points: `chunks(reader)` yields a
+stream's chunks in order, holding at most twice the maximum chunk length in
+memory, and `cut(bytes)` gives the length of the first one. The product names
+each chunk with `Hash::of`, prepares the ones neither its committed hash index
+nor `SegmentWriter::uncommitted` knows, and keeps the chunks' extents in order
+as the revision. `ChunkSizes::new` requires `0 < min <= target <= max` with the
+target a power of two of at least 8.
 
 `cargo run --release -p hashed-blobs --example rewrite_metrics -- 200 3000`
 stores a synthetic session snapshot rewritten 200 times, gaining a user and an

@@ -1,8 +1,8 @@
-//! Selectors: round trips, accepted spellings, bounds and finding moved spans.
+//! Selectors: round trips, accepted spellings and bounds.
 
 use proptest::prelude::*;
 use references::selector::{
-    Bounds, LineRange, Rectangle, RectangleUnit, Seconds, SpanState, TextQuote, TextRange,
+    Bounds, LineRange, Rectangle, RectangleUnit, Seconds, TextLength, TextQuote, TextRange,
     TextUnit, TimeRange,
 };
 use references::{Selector, SelectorError};
@@ -66,14 +66,17 @@ fn malformed_selectors_are_refused() {
 
 #[test]
 fn selector_out_of_range_is_invalid_not_clamped() {
-    let text = "one\ntwo\nthree\n";
     let bounds = Bounds {
         duration: Some(Seconds::new(60, "").unwrap()),
         width: Some(100),
         height: Some(50),
-        ..Bounds::of_text(text)
+        lines: Some(3),
+        text: Some(TextLength {
+            bytes: 14,
+            code_points: 14,
+            utf16: 14,
+        }),
     };
-    assert_eq!(bounds.lines, Some(3));
     for inside in [
         "L1-3",
         "t=0,60",
@@ -104,56 +107,6 @@ fn selector_out_of_range_is_invalid_not_clamped() {
     }
     // An unknown bound is not checked.
     assert_eq!(parse("L900&t=9999").check(&Bounds::default()), Ok(()));
-}
-
-#[test]
-fn text_ranges_convert_between_units() {
-    let text = "a😀b";
-    let at = |unit, start, end| TextRange::new(unit, start, end).unwrap().byte_range(text);
-    assert_eq!(at(TextUnit::Bytes, 1, 5), Some(1..5));
-    assert_eq!(at(TextUnit::Bytes, 2, 5), None);
-    assert_eq!(at(TextUnit::CodePoints, 1, 2), Some(1..5));
-    assert_eq!(at(TextUnit::Utf16, 1, 3), Some(1..5));
-    assert_eq!(at(TextUnit::Utf16, 2, 3), None);
-    assert_eq!(at(TextUnit::CodePoints, 3, 3), Some(6..6));
-    assert_eq!(at(TextUnit::CodePoints, 3, 4), None);
-}
-
-#[test]
-fn quote_follows_moved_text() {
-    let original = "The writer syncs once per group. Then it commits.";
-    let start = original.find("syncs once").unwrap();
-    let range = start..start + "syncs once".len();
-    let quote = TextQuote::around(original, range.clone(), 8).unwrap();
-    assert_eq!(quote.prefix(), " writer ");
-    assert_eq!(quote.suffix(), " per gro");
-    let selector = Selector {
-        text_range: Some(
-            TextRange::new(TextUnit::Bytes, range.start as u64, range.end as u64).unwrap(),
-        ),
-        quote: Some(quote),
-        ..Selector::default()
-    };
-    let printed = parse(&selector.to_string());
-    assert_eq!(printed, selector);
-    assert_eq!(
-        selector.span_in(original),
-        Some(SpanState::Current(range.clone()))
-    );
-    let edited = format!("Note. {original}");
-    assert_eq!(
-        selector.span_in(&edited),
-        Some(SpanState::Moved(range.start + 6..range.end + 6))
-    );
-    let changed = original.replace("syncs once", "syncs twice");
-    assert_eq!(selector.span_in(&changed), Some(SpanState::ChangedSince));
-    let twice = format!("{original} {original}");
-    let shifted = Selector {
-        text_range: Some(TextRange::new(TextUnit::Bytes, 0, 3).unwrap()),
-        ..selector.clone()
-    };
-    assert_eq!(shifted.span_in(&twice), Some(SpanState::ChangedSince));
-    assert_eq!(Selector::default().span_in(original), None);
 }
 
 #[test]
@@ -252,38 +205,5 @@ proptest! {
         let parsed = Selector::parse(&printed).unwrap();
         prop_assert_eq!(&parsed, &selector);
         prop_assert_eq!(parsed.to_string(), printed);
-    }
-
-    #[test]
-    fn quote_follows_moved_text_after_insertions(
-        before in "[a-z ]{0,30}",
-        span in "[A-Z]{1,8}",
-        after in "[a-z ]{0,30}",
-        inserted in "[a-z ]{0,30}",
-    ) {
-        let text = format!("{before}{span}{after}");
-        let range = before.len()..before.len() + span.len();
-        let selector = Selector {
-            text_range: Some(TextRange::new(TextUnit::Bytes, range.start as u64, range.end as u64).unwrap()),
-            quote: TextQuote::around(&text, range.clone(), 32),
-            ..Selector::default()
-        };
-        prop_assert_eq!(selector.span_in(&text), Some(SpanState::Current(range.clone())));
-        let edited = format!("{inserted}{text}");
-        let expected = if inserted.is_empty() {
-            SpanState::Current(range.clone())
-        } else {
-            let shifted = range.start + inserted.len()..range.end + inserted.len();
-            // The quote's whole context names one place: the upper-case span
-            // occurs once, so the match is unique.
-            SpanState::Moved(shifted)
-        };
-        // Inserting text can leave the stored text range on the same letters by
-        // chance; then the text range still holds the quote.
-        let found = selector.span_in(&edited).unwrap();
-        match found {
-            SpanState::Current(range) => prop_assert_eq!(&edited[range], span.as_str()),
-            other => prop_assert_eq!(other, expected),
-        }
     }
 }

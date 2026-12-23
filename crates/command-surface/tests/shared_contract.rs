@@ -251,7 +251,7 @@ fn arguments_come_from_a_request_types_doc_comments() {
 }
 
 #[test]
-fn step_reports_round_trip_and_decide_the_outcome() {
+fn step_reports_round_trip() {
     let done = StepReport {
         verb: "note".into(),
         request_id: Some("line:0".into()),
@@ -278,83 +278,7 @@ fn step_reports_round_trip_and_decide_the_outcome() {
         ])
     );
     let back: Vec<StepReport<Value>> = serde_json::from_value(wire).unwrap();
-    assert_eq!(back, vec![done.clone(), failed.clone(), rest.clone()]);
-
-    // After a committed step the failure travels with what completed.
-    let reports = vec![done.clone(), failed.clone(), rest.clone()];
-    assert!(matches!(
-        steps_outcome(&reports, Outcome::Ok(()), None, "value"),
-        Outcome::ErrorAfter { value: "value", ref error } if error.message == "changed"
-    ));
-    // Nothing took effect: a plain error.
-    let first = vec![failed.clone(), rest];
-    assert!(matches!(
-        steps_outcome(&first, Outcome::Ok(()), None, ()),
-        Outcome::Error(_)
-    ));
-    // A step that stopped early kept part of its effects.
-    let partial = vec![StepReport {
-        verb: "archive".into(),
-        request_id: None,
-        outcome: StepOutcome::StoppedEarly {
-            error: Failure::new(FailureKind::StoppedEarly, "writer stopped"),
-            reply: json!({"archived": 2}),
-            undo: vec![],
-        },
-    }];
-    assert!(matches!(
-        steps_outcome(&partial, Outcome::Ok(()), None, ()),
-        Outcome::ErrorAfter { .. }
-    ));
-    // A dry run's refusal is not a failure.
-    let dry = vec![StepReport {
-        verb: "note".into(),
-        request_id: None,
-        outcome: StepOutcome::<Value>::WouldDo {
-            would: "note 3 rows".into(),
-            refusal: Some(Failure::new(FailureKind::Refused, "needs all")),
-        },
-    }];
-    assert!(matches!(
-        steps_outcome(&dry, Outcome::Ok(()), None, ()),
-        Outcome::Ok(())
-    ));
-    // Completed steps keep what they merged to.
-    let done_only = vec![done.clone()];
-    assert_eq!(
-        steps_outcome(
-            &done_only,
-            Outcome::Degraded {
-                value: (),
-                missing: vec!["index".into()]
-            },
-            None,
-            1
-        ),
-        Outcome::Degraded {
-            value: 1,
-            missing: vec!["index".into()]
-        }
-    );
-    assert_eq!(
-        steps_outcome::<Value, _>(&[], Outcome::Empty(()), None, 1),
-        Outcome::Empty(1)
-    );
-    // A failure of the line after every step was done keeps their effects.
-    let delivery = Failure::new(FailureKind::Io, "report not delivered");
-    assert_eq!(
-        steps_outcome(&done_only, Outcome::Ok(()), Some(delivery.clone()), 1),
-        Outcome::ErrorAfter {
-            value: 1,
-            error: delivery.clone()
-        }
-    );
-    let read_only = vec![StepReport::<Value>::not_run("read")];
-    assert_eq!(
-        steps_outcome(&read_only, Outcome::Ok(()), Some(delivery.clone()), 1),
-        Outcome::Error(delivery)
-    );
-    assert_eq!(steps_failure(&[done, failed]).unwrap().message, "changed");
+    assert_eq!(back, vec![done, failed, rest]);
 }
 
 struct Remember(Mutex<BTreeMap<String, usize>>);

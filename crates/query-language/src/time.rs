@@ -903,13 +903,6 @@ impl TimeValue {
             Time::Span { start, end } => start < end && end.duration_since(start) <= window,
         }
     }
-    pub fn match_rank(&self) -> MatchRank {
-        if self.precision == Precision::Instant {
-            MatchRank::Precise
-        } else {
-            MatchRank::Coarse
-        }
-    }
     /// Whole-period proximity: every possible pair must fit in the window.
     pub fn joins(&self, other: &Self, window: SignedDuration) -> bool {
         if !self.join_eligible(window) || !other.join_eligible(window) {
@@ -964,30 +957,9 @@ pub enum TimeCondition {
         range: TimeRange,
     },
 }
-/// Derived order puts precise matches first, independently of enumeration.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchRank {
-    Precise,
-    Coarse,
-}
 /// Unknown row times never satisfy a filter.
 pub fn compare(value: Option<&TimeValue>, condition: &TimeCondition) -> Truth {
     value.map_or(Truth::Unknown, |value| value.compare(condition))
-}
-/// Since and until constrain overlap of spans, including open-ended bounds.
-pub fn overlaps_bounds(value: Time, since: Option<Timestamp>, until: Option<Timestamp>) -> bool {
-    if since.zip(until).is_some_and(|(a, b)| a >= b) {
-        return false;
-    }
-    match value {
-        Time::Instant { at } => since.is_none_or(|s| at >= s) && until.is_none_or(|u| at < u),
-        Time::Span { start, end } => {
-            start < end && since.is_none_or(|s| end > s) && until.is_none_or(|u| start < u)
-        }
-    }
 }
 /// Inclusive date bounds use the upper expression's exclusive end.
 pub fn between(lower: &ResolvedTime, upper: &ResolvedTime) -> Result<TimeRange, Error> {

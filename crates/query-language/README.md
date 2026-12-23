@@ -508,10 +508,8 @@ with a caret line), `suggestion` (a corrected query that parses, binds and
 runs as given, whenever one can be formed), `candidates`, `hint` and
 `retryable`. The language's kinds are `invalid_query`, `unknown_field`,
 `bad_value`, `not_a_query`, `ambiguous` and `stale_cursor`; a compiler adds
-its own (`not_built`, `not_configured`) at its own boundary. A language error becomes a
-command-surface failure in one conversion, `Failure::from_query_error(error, query)`
-in command-surface (this crate stays pure and depends on neither), with one
-
+its own (`not_built`, `not_configured`) at its own boundary. Each kind becomes the
+command-surface failure kind of the same name (`FailureKind::from`), with one
 exit code and HTTP status per kind
 ([failure table](../command-surface/README.md#failures-and-exit-codes)).
 

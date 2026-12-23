@@ -46,23 +46,14 @@ fn rolling_cut_matches_the_direct_definition() {
         (ChunkSizes::new(256, 256, 256).unwrap(), 3),
         (ChunkSizes::default(), 4),
     ] {
-        let plain = Chunker::plain(sizes);
-        let sealed = Chunker::sealed(
-            sizes,
-            &DataKey {
-                key_ref: "k".into(),
-                key: [seed as u8; 32],
-            },
-        );
-        for chunker in [plain, sealed] {
-            let bytes = noise(sizes.max * 40, seed);
-            let mut rest = &bytes[..];
-            while !rest.is_empty() {
-                let window = &rest[..rest.len().min(sizes.max)];
-                let cut = chunker.cut(rest);
-                assert_eq!(cut, direct_cut(&chunker, window));
-                rest = &rest[cut..];
-            }
+        let chunker = Chunker::plain(sizes);
+        let bytes = noise(sizes.max * 40, seed);
+        let mut rest = &bytes[..];
+        while !rest.is_empty() {
+            let window = &rest[..rest.len().min(sizes.max)];
+            let cut = chunker.cut(rest);
+            assert_eq!(cut, direct_cut(&chunker, window));
+            rest = &rest[cut..];
         }
     }
 }

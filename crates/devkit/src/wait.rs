@@ -58,19 +58,5 @@ fn until_within(what: &str, within: Duration, mut ready: impl FnMut() -> bool) {
     }
 }
 
-/// [`until`] for async tests: awaits `ready` and sleeps on the tokio timer
-/// between attempts, so the runtime keeps driving other tasks.
-#[cfg(feature = "tokio")]
-pub async fn until_async<F>(what: &str, mut ready: impl FnMut() -> F)
-where
-    F: std::future::Future<Output = bool>,
-{
-    let limit = Instant::now() + deadline();
-    while !ready().await {
-        assert!(Instant::now() < limit, "timed out waiting for {what}");
-        tokio::time::sleep(POLL).await;
-    }
-}
-
 #[cfg(test)]
 mod tests;

@@ -317,9 +317,6 @@ impl Preparation {
         check()?;
         finish(file, hash, total, index, check)
     }
-    pub fn sealed_name(key: &DataKey, bytes: &[u8]) -> Hash {
-        Hash(*blake3::keyed_hash(&codec::name_key(key), bytes).as_bytes())
-    }
 }
 /// A bounded plain frame encoder implementing `Write` for streaming serializers.
 /// Dropping it abandons the incomplete encoding. Call `finish` before persistence.

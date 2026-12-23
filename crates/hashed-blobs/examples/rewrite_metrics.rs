@@ -6,7 +6,9 @@
 //! The workload is a synthetic conversation file in the shape of a session
 //! snapshot: a JSON document with an update time near its start and a messages
 //! array that gains one user and one assistant turn per revision.
-use hashed_blobs::{ChunkSizes, Extent, GroupEntry, Hash, Preparation, Reader, SegmentWriter};
+use hashed_blobs::{
+    ChunkSizes, Chunker, Extent, Hash, Preparation, Prepared, Reader, SegmentWriter,
+};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -84,11 +86,11 @@ impl Store {
             appended_blobs: 0,
         })
     }
-    fn commit(&mut self, entries: Vec<GroupEntry>) -> Result<Vec<Extent>, hashed_blobs::Error> {
+    fn commit(&mut self, prepared: Vec<Prepared>) -> Result<(), hashed_blobs::Error> {
         let index = &self.index;
         let group = self
             .writer
-            .append_group(entries.into_iter().map(Ok), |hash| {
+            .append_group(prepared.into_iter().map(Ok), |hash| {
                 Ok(index.get(hash).cloned())
             })?
             .wait()?;
@@ -98,7 +100,7 @@ impl Store {
         for extent in &group.extents {
             self.index.insert(extent.hash, extent.clone());
         }
-        Ok(group.extents)
+        Ok(())
     }
 }
 
@@ -107,6 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let revisions: usize = args.next().map(|s| s.parse()).transpose()?.unwrap_or(200);
     let turn_bytes: usize = args.next().map(|s| s.parse()).transpose()?.unwrap_or(3000);
     let sizes = ChunkSizes::default();
+    let chunker = Chunker::plain(sizes);
 
     let mut turns = Vec::new();
     let mut files = Vec::with_capacity(revisions);
@@ -138,30 +141,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut new_chunk_bytes = 0u64;
         for bytes in &files {
             let started = Instant::now();
-            let entries = if chunked {
-                let index = &store.index;
-                let planned = preparation.chunked_checked(
-                    &bytes[..],
-                    3,
-                    sizes,
-                    None,
-                    |hash| Ok(index.get(hash).cloned()),
-                    || Ok::<_, hashed_blobs::Error>(()),
-                )?;
-                new_chunk_bytes += planned.new_chunks().1;
-                planned.entries
+            let pieces = if chunked {
+                chunker.chunks(&bytes[..]).collect::<Result<Vec<_>, _>>()?
             } else {
-                new_chunk_bytes += bytes.len() as u64;
-                vec![preparation
-                    .plain_checked(&bytes[..], 3, || Ok::<_, hashed_blobs::Error>(()))?
-                    .into()]
+                vec![bytes.clone()]
             };
+            let names: Vec<Hash> = pieces.iter().map(|piece| Hash::of(piece)).collect();
+            let mut prepared = Vec::new();
+            for (piece, name) in pieces.iter().zip(&names) {
+                if !store.index.contains_key(name) {
+                    new_chunk_bytes += piece.len() as u64;
+                    prepared.push(
+                        preparation
+                            .plain_checked(&piece[..], 3, || Ok::<_, hashed_blobs::Error>(()))?,
+                    );
+                }
+            }
             prepare_time += started.elapsed();
             // Each revision is its own group: one append and one data sync.
             let started = Instant::now();
-            let extents = store.commit(entries)?;
+            store.commit(prepared)?;
             commit_time += started.elapsed();
-            stored.push(extents);
+            stored.push(
+                names
+                    .iter()
+                    .map(|name| store.index[name].clone())
+                    .collect::<Vec<_>>(),
+            );
         }
         let reader = Reader::new(dir.path());
         let started = Instant::now();

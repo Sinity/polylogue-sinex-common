@@ -1,6 +1,5 @@
 use hashed_blobs::{
-    ChunkSizes, Chunked, Chunker, DataKey, Extent, GroupEntry, Hash, Preparation, Reader,
-    SegmentWriter,
+    ChunkSizes, Chunker, Extent, Hash, Preparation, Prepared, Reader, SegmentWriter,
 };
 use std::{collections::HashMap, io::Read, path::Path};
 
@@ -20,12 +19,6 @@ fn chunks(chunker: &Chunker, bytes: &[u8]) -> Vec<Vec<u8>> {
 fn small() -> ChunkSizes {
     ChunkSizes::new(64, 256, 1024).unwrap()
 }
-fn key(byte: u8) -> DataKey {
-    DataKey {
-        key_ref: format!("key-{byte}"),
-        key: [byte; 32],
-    }
-}
 
 /// A product stand-in: one segment, a committed hash index, commit per group.
 struct Store {
@@ -43,22 +36,10 @@ impl Store {
             appended_bytes: 0,
         }
     }
-    fn plan(&self, bytes: &[u8], sizes: ChunkSizes, key: Option<&DataKey>) -> Chunked {
-        self.preparation
-            .chunked_checked(
-                bytes,
-                3,
-                sizes,
-                key,
-                |hash| Ok(self.index.get(hash).cloned()),
-                || Ok::<_, hashed_blobs::Error>(()),
-            )
-            .unwrap()
-    }
-    fn commit(&mut self, entries: Vec<GroupEntry>) -> Vec<Extent> {
+    fn commit(&mut self, prepared: Vec<Prepared>) {
         let group = self
             .writer
-            .append_group(entries.into_iter().map(Ok), |hash| {
+            .append_group(prepared.into_iter().map(Ok), |hash| {
                 Ok(self.index.get(hash).cloned())
             })
             .unwrap()
@@ -69,11 +50,24 @@ impl Store {
         for extent in &group.extents {
             self.index.insert(extent.hash, extent.clone());
         }
-        group.extents
     }
-    fn store(&mut self, bytes: &[u8], sizes: ChunkSizes, key: Option<&DataKey>) -> Vec<Extent> {
-        let planned = self.plan(bytes, sizes, key);
-        self.commit(planned.entries)
+    /// Prepares only the chunks the index does not hold.
+    fn store(&mut self, bytes: &[u8], sizes: ChunkSizes) -> Vec<Extent> {
+        let mut names = Vec::new();
+        let mut prepared = Vec::new();
+        for chunk in chunks(&Chunker::plain(sizes), bytes) {
+            let name = Hash::of(&chunk);
+            names.push(name);
+            if !self.index.contains_key(&name) {
+                prepared.push(
+                    self.preparation
+                        .plain_checked(&chunk[..], 3, || Ok::<_, hashed_blobs::Error>(()))
+                        .unwrap(),
+                );
+            }
+        }
+        self.commit(prepared);
+        names.iter().map(|name| self.index[name].clone()).collect()
     }
 }
 
@@ -112,7 +106,7 @@ fn rewrite_costs_changes() {
     for revision in 0..300 {
         messages.push(message(512 + revision, 2048));
         let bytes = document(&messages);
-        let extents = store.store(&bytes, sizes, None);
+        let extents = store.store(&bytes, sizes);
         revisions.push((bytes, extents));
     }
     let final_size = revisions.last().unwrap().0.len() as u64;
@@ -228,102 +222,6 @@ fn an_edit_changes_only_nearby_chunks() {
             .count();
         assert!((1..=3).contains(&new), "{new} chunks changed");
     }
-}
-
-#[test]
-fn sealed_cut_points_are_keyed() {
-    let sizes = small();
-    let bytes = noise(50_000, 5);
-    let lengths = |chunker: &Chunker| -> Vec<usize> {
-        chunks(chunker, &bytes).iter().map(Vec::len).collect()
-    };
-    let first = lengths(&Chunker::sealed(sizes, &key(1)));
-    assert_eq!(first, lengths(&Chunker::sealed(sizes, &key(1))));
-    assert_ne!(first, lengths(&Chunker::sealed(sizes, &key(2))));
-    assert_ne!(first, lengths(&Chunker::plain(sizes)));
-}
-
-#[test]
-fn sealed_chunked_revisions_read_back_with_their_key() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::new(dir.path());
-    let data_key = key(9);
-    let first = noise(20_000, 21);
-    let second = [&first[..], &noise(500, 22)[..]].concat();
-    let one = store.store(&first, small(), Some(&data_key));
-    let planned = store.plan(&second, small(), Some(&data_key));
-    assert_eq!(planned.hash, Preparation::sealed_name(&data_key, &second));
-    let (new, _) = planned.new_chunks();
-    assert!(new < planned.entries.len());
-    let two = store.commit(planned.entries);
-    let reader = Reader::new(dir.path());
-    assert_eq!(reader.read(&one, Some(&data_key)).unwrap(), first);
-    assert_eq!(reader.read(&two, Some(&data_key)).unwrap(), second);
-    assert!(reader.read(&two, None).is_err());
-}
-
-#[test]
-fn stored_chunks_are_not_prepared_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::new(dir.path());
-    let bytes = noise(30_000, 31);
-    let first = store.plan(&bytes, small(), None);
-    assert_eq!(first.hash, Hash::of(&bytes));
-    assert_eq!(first.len, bytes.len() as u64);
-    assert_eq!(first.new_chunks().0, first.entries.len());
-    let extents = store.commit(first.entries);
-    let again = store.plan(&bytes, small(), None);
-    assert_eq!(again.new_chunks(), (0, 0));
-    let appended = store.appended_bytes;
-    assert_eq!(store.commit(again.entries), extents);
-    assert_eq!(store.appended_bytes, appended);
-
-    // Chunks of a group appended but not yet acknowledged are found through
-    // the writer, so a burst of revisions prepares each chunk once.
-    let other = noise(30_000, 32);
-    let planned = store.plan(&other, small(), None);
-    let pending = store
-        .writer
-        .append_group(planned.entries.into_iter().map(Ok), |_| Ok(None))
-        .unwrap()
-        .wait()
-        .unwrap();
-    let burst = store
-        .preparation
-        .chunked_checked(
-            &other[..],
-            3,
-            small(),
-            None,
-            |hash| Ok(store.writer.uncommitted(hash)),
-            || Ok::<_, hashed_blobs::Error>(()),
-        )
-        .unwrap();
-    assert_eq!(burst.new_chunks(), (0, 0));
-    let group = store
-        .writer
-        .append_group(burst.entries.into_iter().map(Ok), |_| Ok(None))
-        .unwrap()
-        .wait()
-        .unwrap();
-    assert_eq!(group.metrics.appended_bytes, 0);
-    assert_eq!(group.extents, pending.extents);
-}
-
-#[test]
-fn a_wrong_index_answer_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::new(dir.path());
-    let stored = store.store(b"some other blob", small(), None);
-    let result = store.preparation.chunked_checked(
-        &noise(5_000, 41)[..],
-        3,
-        small(),
-        None,
-        |_| Ok(Some(stored[0].clone())),
-        || Ok::<_, hashed_blobs::Error>(()),
-    );
-    assert!(result.is_err());
 }
 
 #[test]

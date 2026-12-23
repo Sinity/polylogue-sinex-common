@@ -6,7 +6,7 @@ use query_language::{
     format::format_query,
     identity::{normal_form, query_id},
     parse::parse,
-    time::{self, Clock, DaySetting, Time},
+    time::{self, Clock, DaySetting},
 };
 use std::collections::BTreeMap;
 
@@ -149,16 +149,6 @@ fn date_until_uses_complete_logical_day_and_instant_until_stays_exclusive() {
         .value;
     assert_eq!(instant.until_bound(), ts("2026-10-24T12:00Z"));
     assert_eq!(instant.start(), instant.until_bound());
-    let span = Time::Span {
-        start: ts("2026-10-24T01:00Z"),
-        end: ts("2026-10-24T05:00Z"),
-    };
-    assert!(time::overlaps_bounds(span, Some(day.start()), Some(until)));
-    assert!(!time::overlaps_bounds(
-        Time::Instant { at: until },
-        None,
-        Some(until)
-    ));
 }
 
 #[test]

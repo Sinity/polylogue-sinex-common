@@ -1,7 +1,7 @@
 //! What each step of a line did, in the wire vocabulary both products
-//! answer a line with. The reply type is the product's; the statuses, the
-//! undo lines and the rule that turns the reports into an outcome are shared.
-use crate::{Failure, Outcome};
+//! answer a line with. The reply type is the product's; the statuses and the
+//! undo lines are shared.
+use crate::Failure;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -48,27 +48,6 @@ pub enum StepOutcome<R> {
     },
 }
 
-impl<R> StepOutcome<R> {
-    /// The failure that stopped this step.
-    pub fn failure(&self) -> Option<&Failure> {
-        match self {
-            Self::Failed { error } | Self::StoppedEarly { error, .. } => Some(error),
-            Self::Done { .. } | Self::NotRun | Self::WouldDo { .. } => None,
-        }
-    }
-    /// The step's effects, all or part, were kept.
-    pub fn committed(&self) -> bool {
-        matches!(self, Self::Done { .. } | Self::StoppedEarly { .. })
-    }
-    /// The lines that take this step's kept writes back.
-    pub fn undo(&self) -> &[String] {
-        match self {
-            Self::Done { undo, .. } | Self::StoppedEarly { undo, .. } => undo,
-            Self::Failed { .. } | Self::NotRun | Self::WouldDo { .. } => &[],
-        }
-    }
-}
-
 impl<R> StepReport<R> {
     /// A step skipped because an earlier one failed.
     pub fn not_run(verb: impl Into<String>) -> Self {
@@ -77,48 +56,5 @@ impl<R> StepReport<R> {
             request_id: None,
             outcome: StepOutcome::NotRun,
         }
-    }
-}
-
-/// The failure that stopped a line: its first failed step's.
-pub fn steps_failure<R>(reports: &[StepReport<R>]) -> Option<&Failure> {
-    reports.iter().find_map(|report| report.outcome.failure())
-}
-
-/// The outcome of a line whose `value` holds `reports`.
-///
-/// `merged` is the outcome the completed steps merged to (`Ok`, `Empty` or
-/// `Degraded` with what is missing); `line_failure` is a failure of the line
-/// itself after its steps, such as an undelivered report. The first failed
-/// step decides first, then `line_failure`, then `merged`. A failure after
-/// committed steps, or in a step that stopped early, is `ErrorAfter`: the
-/// value travels beside the failure, so the completed steps' replies and
-/// undo lines reach the caller. A failure before anything took effect is a
-/// plain `Error`. An error `merged` is returned as it is.
-pub fn steps_outcome<R, V>(
-    reports: &[StepReport<R>],
-    merged: Outcome<()>,
-    line_failure: Option<Failure>,
-    value: V,
-) -> Outcome<V> {
-    let failed = reports
-        .iter()
-        .position(|report| report.outcome.failure().is_some());
-    let (error, before) = match (failed, line_failure) {
-        (Some(failed), _) => (
-            reports[failed]
-                .outcome
-                .failure()
-                .expect("found a failure")
-                .clone(),
-            &reports[..=failed],
-        ),
-        (None, Some(error)) => (error, reports),
-        (None, None) => return merged.map(|()| value),
-    };
-    if before.iter().any(|report| report.outcome.committed()) {
-        Outcome::ErrorAfter { value, error }
-    } else {
-        Outcome::Error(error)
     }
 }

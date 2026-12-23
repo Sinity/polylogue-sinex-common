@@ -454,88 +454,6 @@ fn query_boolean(key: &str, text: &str) -> Result<Value, Failure> {
     }
 }
 
-/// `request`'s arguments as the flat pairs [`http_argument`] reads back, or
-/// `None` when one of them cannot be written so.
-/// The value with every object's members in key order, whether or not the
-/// build's serde_json keeps insertion order, so a printed form is canonical.
-fn sorted_keys(value: &Value) -> Value {
-    match value {
-        Value::Object(members) => {
-            let mut sorted: Vec<_> = members.iter().collect();
-            sorted.sort_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
-            Value::Object(
-                sorted
-                    .into_iter()
-                    .map(|(key, value)| (key.clone(), sorted_keys(value)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.iter().map(sorted_keys).collect()),
-        other => other.clone(),
-    }
-}
-
-fn flat_arguments(
-    description: &OperationDescription,
-    request: &RunnableRequest,
-) -> Option<Vec<(String, String)>> {
-    let arguments = request.arguments.as_object()?;
-    // A `format` field takes the flat `format` pair from the envelope option.
-    if request.format != Format::Text && property(description, "format").is_some() {
-        return None;
-    }
-    let mut pairs = Vec::new();
-    for (name, value) in arguments {
-        let reserved = matches!(
-            name.as_str(),
-            "operation"
-                | "arguments"
-                | "request_id"
-                | "cursor"
-                | "deadline"
-                | "budget_tokens"
-                | "fresh"
-        );
-        if reserved {
-            return None;
-        }
-        let field = property(description, name)?;
-        let kind = value_kind(field, &description.input_schema);
-        if value.is_null() {
-            match (null_word(description, name), &kind) {
-                (None, _) => continue,
-                (Some(_), ValueKind::Text | ValueKind::List(_)) => return None,
-                (Some(word), _) => {
-                    pairs.push((name.clone(), word.to_owned()));
-                    continue;
-                }
-            }
-        }
-        match (&kind, value) {
-            (ValueKind::List(item), Value::Array(items)) if **item == ValueKind::Text => {
-                if items.is_empty() {
-                    return None;
-                }
-                for item in items {
-                    pairs.push((name.clone(), item.as_str()?.to_owned()));
-                }
-            }
-            (ValueKind::Text, Value::String(text)) => pairs.push((name.clone(), text.clone())),
-            (ValueKind::Text, _) => return None,
-            (ValueKind::Boolean, Value::Bool(flag)) => pairs.push((name.clone(), flag.to_string())),
-            (ValueKind::Boolean, _) => return None,
-            (_, value) => {
-                let text = value.to_string();
-                if null_word(description, name) == Some(text.as_str()) {
-                    return None;
-                }
-                pairs.push((name.clone(), text));
-            }
-        }
-    }
-    Some(pairs)
-}
-
 /// Decode one field from flat HTTP query pairs. Only the enclosing
 /// operation knows which pairs are envelope options. Step fields such
 /// as cursor and format are ordinary fields of the selected verb.
@@ -570,15 +488,13 @@ pub(crate) fn http_argument(
 }
 
 impl OperationDeclarations {
-    /// The row a command line names: the longest matching command, else the
-    /// default operation with every word its own.
+    /// The row a command line names: the longest matching command.
     fn command_row(&self, args: &[String]) -> Option<(&OperationDescription, usize)> {
         self.descriptions()
             .iter()
             .filter(|d| !d.spec.command.is_empty() && args.starts_with(&d.spec.command))
             .max_by_key(|d| d.spec.command.len())
             .map(|d| (d, d.spec.command.len()))
-            .or_else(|| self.default_operation().map(|d| (d, 0)))
     }
 
     pub fn cli_arguments(&self, operation: &str) -> Result<Vec<CliArgument>, Failure> {
@@ -660,62 +576,6 @@ impl OperationDeclarations {
         }
         self.validate_steps(&request.operation, &request.arguments)?;
         Ok(request)
-    }
-    /// The query pairs (not yet URL-encoded) that [`Self::parse_http_query`]
-    /// reads back as `request`, except its `request_id`: a link is a new
-    /// request, and the serving daemon assigns its identity. Arguments are
-    /// flat fields, a text list repeating its field, when each one can be
-    /// written that way; otherwise the request takes the canonical form,
-    /// `operation` and `arguments` as JSON beside the envelope options.
-    pub fn http_query(&self, request: &RunnableRequest) -> Result<Vec<(String, String)>, Failure> {
-        let description = self
-            .descriptions()
-            .iter()
-            .find(|description| description.spec.name == request.operation)
-            .ok_or_else(|| bad_request("unknown operation"))?;
-        if description.spec.http_route.is_none() {
-            return Err(bad_request(format!(
-                "{} has no HTTP surface",
-                request.operation
-            )));
-        }
-        let flat = flat_arguments(description, request);
-        let canonical = flat.is_none();
-        let mut pairs = flat.unwrap_or_else(|| {
-            vec![
-                ("operation".into(), request.operation.clone()),
-                (
-                    "arguments".into(),
-                    sorted_keys(&request.arguments).to_string(),
-                ),
-            ]
-        });
-        if let Some(cursor) = &request.cursor {
-            pairs.push(("cursor".into(), cursor.clone()));
-        }
-        let number_or_none = |value: Value| match value {
-            Value::Null if !canonical => "none".to_owned(),
-            value => value.to_string(),
-        };
-        if request.deadline != Deadline::Default {
-            pairs.push((
-                "deadline".into(),
-                number_or_none(serde_json::to_value(request.deadline).expect("deadline")),
-            ));
-        }
-        if !request.budget_tokens.is_default() {
-            pairs.push((
-                "budget_tokens".into(),
-                number_or_none(serde_json::to_value(request.budget_tokens).expect("budget")),
-            ));
-        }
-        if request.fresh {
-            pairs.push(("fresh".into(), "true".into()));
-        }
-        if request.format == Format::Json {
-            pairs.push(("format".into(), "json".into()));
-        }
-        Ok(pairs)
     }
     // Move recognized globals around command words behind the matched command.
     // Stop as soon as all command words match: Rest and `--` belong to the
@@ -848,7 +708,6 @@ pub(crate) fn parse_arguments(
     let mut options_done = false;
     let mut rest = false;
     let mut index = start;
-    let mut first_operand = true;
     let argument_named = |flag: &str| -> Option<ArgumentSpec> {
         if let Some(argument) = spec
             .arguments
@@ -901,19 +760,6 @@ pub(crate) fn parse_arguments(
                 .map(ArgumentSpec::flag)
         };
         let Some(flag) = flag else {
-            if start == 0
-                && first_operand
-                && command.is_some_and(|command| !command.accepts_default_first(word))
-            {
-                return Err(bad_request(format!(
-                    "unknown command {word:?}; use {} {} ...",
-                    command
-                        .expect("a command checks its first operand")
-                        .product(),
-                    spec.command.join(" ")
-                )));
-            }
-            first_operand = false;
             let argument = positionals
                 .get(positional)
                 .ok_or_else(|| bad_request(format!("unexpected word {word}")))?;

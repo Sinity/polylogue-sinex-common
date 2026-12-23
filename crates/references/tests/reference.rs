@@ -11,12 +11,12 @@ fn polylogue() -> ProductCatalog {
     ProductCatalog::new(
         Product::Polylogue,
         vec![
-            Kind::new("session", &["report", "share", "trace"]),
-            Kind::new("message", &[]),
-            Kind::new("assertion", &["history"]),
-            Kind::new("page", &["history"]),
-            Kind::new("result", &[]),
-            Kind::new("input", &[]),
+            Kind::new("session"),
+            Kind::new("message"),
+            Kind::new("assertion"),
+            Kind::new("page"),
+            Kind::new("result"),
+            Kind::new("input"),
         ],
     )
     .with_patterns(vec![
@@ -28,11 +28,11 @@ fn sinex() -> ProductCatalog {
     ProductCatalog::new(
         Product::Sinex,
         vec![
-            Kind::new("ev", &["trace"]),
-            Kind::new("record", &[]),
-            Kind::new("material", &[]),
-            Kind::new("input", &[]),
-            Kind::new("item", &[]),
+            Kind::new("ev"),
+            Kind::new("record"),
+            Kind::new("material"),
+            Kind::new("input"),
+            Kind::new("item"),
         ],
     )
 }
@@ -52,7 +52,7 @@ fn qualified_global_input_preserves_types_and_opaque_components() {
         vec![
             ProductCatalog::new(
                 Product::Polylogue,
-                vec![Kind::new("message", &[]), Kind::new("git-file", &[])],
+                vec![Kind::new("message"), Kind::new("git-file")],
             ),
             sinex(),
         ],
@@ -182,7 +182,7 @@ fn locator_remains_an_ordinary_object_kind() {
         Product::Polylogue,
         vec![ProductCatalog::new(
             Product::Polylogue,
-            vec![Kind::new("locator", &[])],
+            vec![Kind::new("locator")],
         )],
     )
     .unwrap();
@@ -322,16 +322,11 @@ fn malformed_references_are_refused() {
 
 #[test]
 fn catalog_refuses_reserved_and_repeated_kinds() {
-    let reserved = ProductCatalog::new(Product::Sinex, vec![Kind::new("file", &[])]);
+    let reserved = ProductCatalog::new(Product::Sinex, vec![Kind::new("file")]);
     assert!(Catalog::new(Product::Sinex, vec![reserved]).is_err());
-    let repeated = ProductCatalog::new(
-        Product::Sinex,
-        vec![Kind::new("ev", &[]), Kind::new("ev", &[])],
-    );
+    let repeated = ProductCatalog::new(Product::Sinex, vec![Kind::new("ev"), Kind::new("ev")]);
     assert!(Catalog::new(Product::Sinex, vec![repeated]).is_err());
     assert!(Catalog::new(Product::Sinex, vec![sinex(), sinex()]).is_err());
-    let bad_web = sinex().with_web("not a url");
-    assert!(Catalog::new(Product::Sinex, vec![bad_web]).is_err());
 }
 
 #[test]
@@ -643,7 +638,7 @@ proptest! {
         prop_assert_eq!(&Reference::parse(&global).unwrap(), &reference);
         prop_assert_eq!(Reference::parse(&global).unwrap().global(), global);
         // Written locally in its own product, it parses to the same reference.
-        let home = Catalog::new(product, vec![ProductCatalog::new(product, vec![Kind::new(&kind, &[])])]).unwrap();
+        let home = Catalog::new(product, vec![ProductCatalog::new(product, vec![Kind::new(&kind)])]).unwrap();
         let local = home.written(&reference);
         prop_assert_eq!(home.parse(&local).unwrap(), reference);
     }

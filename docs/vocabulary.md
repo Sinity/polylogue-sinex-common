@@ -104,7 +104,7 @@ mechanic and nothing else in the shared crates.
 | request row, local row | an operation the daemon answers once; one the calling process runs without the daemon |
 | access level | what a row needs from its caller: `read`, `write` (attributed, undoable) or `permanent` (cannot be undone) |
 | argument form | how a request field is written on the command line: positional, words, rest, named, repeated, flag |
-| default operation | the row a command line runs when its first words name no command, or the declared member of an MCP family used when a call omits its operation |
+| default operation | the declared member of an MCP family used when a call omits its operation |
 | command step | one verb and its own typed positional words and options, represented as an object with a `verb` field |
 | step declarations | the typed verbs accepted by one operation argument; shared by parsing, validation, schemas and help (`StepDeclarations`) |
 | step signature | a verb and its fields in help order, with `?` after optional fields |
@@ -169,8 +169,6 @@ mechanic and nothing else in the shared crates.
 | canonicalizer | the versioned rules and data that turn an address into its locator |
 | tracking parameter | a declared query parameter that only records how a link was shared, removed by the canonicalizer |
 | URL pattern | a declared URL shape and the reference text it becomes |
-| route | an object's web address, `/<kind>/<id>[@<revision>]`, under its product's base URL |
-| sub-view | a named view of one object, a path segment after its route (`trace`, `history`) |
 | context word | `self`, `here`, `last`, `latest`: words the caller's context resolves |
 | row pick | `@N`, `@N.M`, `@N-M`, `@N,M`, `@*`, `@last`: rows of the last list printed for a caller |
 

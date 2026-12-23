@@ -203,15 +203,10 @@ fn tools_generated() {
     // Hints a writing family leaves at the protocol's default are not sent.
     assert!(tools[3]["annotations"].get("idempotentHint").is_none());
     assert!(tools[3]["annotations"].get("destructiveHint").is_none());
-    // No tool carries an output schema; the answer's is served once.
+    // No tool carries an output schema.
     for tool in &tools {
         assert!(tool.get("outputSchema").is_none());
     }
-    assert!(
-        OperationDeclarations::answer_schema()["properties"]
-            .get("outcome")
-            .is_some()
-    );
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
@@ -285,14 +280,17 @@ async fn family_arguments_merge_flat_and_each_row_checks_its_own() {
             .find("$defs")
             .is_none()
     );
-    // The full schema of each row is served apart from the tool list.
-    let full = table.family_schemas("count");
+    // Each row's own description keeps its full schema.
+    let schema = |name: &str| {
+        let row = table.descriptions().iter().find(|d| d.spec.name == name);
+        &row.unwrap().input_schema
+    };
     assert!(
-        full["words"]["$defs"]["Inner"]["properties"]
+        schema("words")["$defs"]["Inner"]["properties"]
             .get("depth")
             .is_some()
     );
-    assert_eq!(full["chars"]["properties"]["text"]["type"], "integer");
+    assert_eq!(schema("chars")["properties"]["text"]["type"], "integer");
     // The flat schema admits a field of another row; dispatch refuses it.
     let crossed = call(
         &table,
@@ -417,9 +415,9 @@ async fn unlisted_arguments_stay_off_the_list_and_still_dispatch() {
             .unwrap()
             .contains("earliest")
     );
-    // The explain answer still has it, and a call that uses it runs.
+    // The row's schema still has it, and a call that uses it runs.
     assert!(
-        table.family_schemas("count")["search"]["properties"]
+        table.descriptions()[0].input_schema["properties"]
             .get("sort_by_the_earliest_time_first")
             .is_some()
     );
@@ -454,7 +452,7 @@ fn tools_list_within() {
     deep.declare_tool(tool("count")).unwrap();
     deep.declare::<Deep, Value>(typed_spec("deep"), typed_render_text)
         .unwrap();
-    let full = serde_json::to_vec(&deep.family_schemas("count"))
+    let full = serde_json::to_vec(&deep.descriptions()[0].input_schema)
         .unwrap()
         .len();
     let listed = serde_json::to_vec(&json!({ "tools": deep.mcp_tools() }))
@@ -636,40 +634,24 @@ async fn commands_list_reads_back_as_descriptions() {
     assert_eq!(read[1].spec.tool(), Some("query"));
 }
 
-/// The evidence of a shared Codex MCP server, as a product's transport
-/// gathers it for its peer.
-fn shared_server() -> Caller {
-    Caller::default().with_evidence(CallerEvidence {
-        harness: Some(Harness::new("codex").unwrap()),
-        session: AgentSession::parse("codex:server-start"),
-        shared_server: true,
-        ..CallerEvidence::default()
-    })
-}
-
-/// The text of a `whoami` call from a shared server, carrying `meta`.
-async fn whoami(table: &OperationTable, meta: Value) -> String {
+#[tokio::test]
+async fn an_mcp_call_carries_its_caller_and_metadata() {
+    let caller = Caller::default().with_authorship(Authorship {
+        author: Author::parse("agent:codex:thread-3").unwrap(),
+        via: Via::Mcp,
+    });
     let message = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
         "name": "example_inspect",
         "arguments": {"operation": "whoami", "arguments": {"text": "x"}, "request_id": "r-1"},
-        "_meta": meta
+        "_meta": {"trace": "t-1"}
     }});
-    let reply = table
-        .mcp_as(message, shared_server(), CancellationToken::new())
+    let reply = table()
+        .mcp_as(message, caller, CancellationToken::new())
         .await;
     assert_eq!(reply["id"], 4);
-    reply["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-#[tokio::test]
-async fn an_mcp_call_is_authored_by_the_session_its_metadata_names() {
-    let table = table();
-    let text = whoami(&table, json!({"session": "codex:thread-3"})).await;
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
     assert!(
-        text.starts_with(r#"Mcp agent:codex:thread-3 {"session":"codex:thread-3"}"#),
+        text.starts_with(r#"Mcp agent:codex:thread-3 {"trace":"t-1"}"#),
         "{text}"
     );
     // Its follow-up is written as the tool call that runs it.
@@ -677,9 +659,6 @@ async fn an_mcp_call_is_authored_by_the_session_its_metadata_names() {
         text.contains(r#"next: find more: example_query {"arguments":{"text":"more"},"operation":"find","request_id":"r-2"}"#),
         "{text}"
     );
-    // Without its own identity, a shared server's call is the harness.
-    let text = whoami(&table, json!({})).await;
-    assert!(text.starts_with("Mcp agent:codex {}"), "{text}");
 }
 
 #[tokio::test]

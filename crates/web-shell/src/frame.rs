@@ -162,23 +162,6 @@ impl<'a> Frame<'a> {
             inspector: None,
         }
     }
-    /// Preferred constructor: the footer's command line and MCP call derive
-    /// from the operation request.
-    pub fn for_request(
-        product: Product,
-        title: &'a str,
-        query_route: &'a str,
-        table: &command_surface::OperationDeclarations,
-        request: &command_surface::RunnableRequest,
-    ) -> Result<Self, command_surface::Failure> {
-        let mut frame = Self::new(product, title, query_route, "");
-        frame.command = Cow::Owned(table.cli_command(request)?);
-        frame.tool_call = table
-            .follow_up(command_surface::Via::Mcp, request)
-            .ok()
-            .map(Cow::Owned);
-        Ok(frame)
-    }
     pub fn render<A>(&self, answer: &A, view: &impl View<A>) -> Markup {
         let command = CopyTarget {
             label: "page".into(),

@@ -126,12 +126,6 @@ impl std::error::Error for Unavailable {
     }
 }
 
-/// Reads the identity of the repository holding `dir`, giving up at
-/// `deadline`.
-pub fn observe(dir: &Path, deadline: Instant) -> Result<Identity, Unavailable> {
-    observe_reusing(dir, deadline, None).map(|(identity, _)| identity)
-}
-
 /// Observe current metadata, reusing roots or extending them after a fast
 /// forward. A changed shallow file or unrelated history requires a full walk.
 pub fn observe_reusing(
@@ -293,11 +287,6 @@ fn root_commits_of(
     roots.sort();
     roots.dedup();
     Ok(roots)
-}
-
-/// Reads the identity with a time budget instead of a deadline.
-pub fn observe_within(dir: &Path, budget: Duration) -> Result<Identity, Unavailable> {
-    observe(dir, Instant::now() + budget)
 }
 
 /// The sorted root set from `git rev-list --max-parents=0` output, leaving
