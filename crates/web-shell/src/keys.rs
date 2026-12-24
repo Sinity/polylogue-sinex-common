@@ -17,8 +17,6 @@ pub enum KeyAction {
     First,
     Last,
     Open,
-    ToggleSelection,
-    SelectVisible,
     CopyMenu,
     CopyDefault,
     CopyCommand,
@@ -83,8 +81,6 @@ pub const KEYS: &[KeyBinding] = &[
     go!("g", First, "First item"),
     binding!("G", Last, Some("Ctrl-Shift-g"), "Last item"),
     binding!("Enter", Open, Some("Enter"), "Open focused item"),
-    binding!("x", ToggleSelection, Some("Ctrl-x"), "Toggle selection"),
-    binding!("*", SelectVisible, None, "Select visible items"),
     binding!("y", CopyMenu, Some("Ctrl-y"), "Copy menu"),
     binding!("Y", CopyDefault, Some("Ctrl-Shift-y"), "Copy default form"),
     KeyBinding {
@@ -102,7 +98,7 @@ pub const KEYS: &[KeyBinding] = &[
         Some("Ctrl-Shift-n"),
         "Previous find match"
     ),
-    binding!("Escape", Close, Some("Escape"), "Close and clear selection"),
+    binding!("Escape", Close, Some("Escape"), "Close"),
 ];
 impl KeyBinding {
     pub fn web_key(&self) -> String {

@@ -23,7 +23,6 @@ function focusRow(index: number, candidates = rows()): void {
   if (!row.hasAttribute("tabindex")) row.tabIndex = -1;
   row.focus({ preventScroll: true }); row.scrollIntoView({ block: "nearest" });
 }
-function toggleRow(row: HTMLElement | null): void { if (row) row.setAttribute("aria-selected", row.getAttribute("aria-selected") === "true" ? "false" : "true"); }
 function openRow(): void { const row = focusedRow(); one<HTMLAnchorElement>("a[data-open], a", row ?? document)?.click(); }
 
 let copySource: HTMLElement | null = null;
@@ -71,7 +70,6 @@ export function keydown(event: KeyboardEvent): void {
   if (resolveKey(event.key, event.ctrlKey) === "close") {
     const activeDialog = element?.closest<HTMLDialogElement>("dialog"); activeDialog?.close();
     const disclosure = element?.closest<HTMLDetailsElement>("details"); if (disclosure) { disclosure.open = false; one<HTMLElement>("summary", disclosure)?.focus(); }
-    for (const row of all<HTMLElement>('[aria-selected="true"]')) row.setAttribute("aria-selected", "false");
     prefix = ""; return;
   }
   const directAction = resolveKey(event.key, event.ctrlKey);
@@ -128,8 +126,6 @@ export function keydown(event: KeyboardEvent): void {
       if (row && element === row) { event.preventDefault(); openRow(); }
       break;
     }
-    case "toggle_selection": event.preventDefault(); toggleRow(focusedRow()); break;
-    case "select_visible": event.preventDefault(); candidates.filter(row => { const rect = row.getBoundingClientRect(); return rect.bottom > 0 && rect.top < innerHeight; }).forEach(row => row.setAttribute("aria-selected", "true")); break;
     case "copy_menu": { event.preventDefault(); prefix = event.key; prefixExpires = Date.now() + 1000; const source = currentCopy(); if (source) copyMenu(source); break; }
     case "copy_default": { event.preventDefault(); const source = currentCopy(); if (source) void copyTarget(source, 0).catch(report); break; }
     case "next_match": case "previous_match": { event.preventDefault(); const matches = all<HTMLElement>("[data-find-match]"); const index = matches.findIndex(item => item === document.activeElement); focusRow((index + (keyAction === "next_match" ? 1 : -1) + matches.length) % matches.length, matches); break; }

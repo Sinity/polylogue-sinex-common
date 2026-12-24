@@ -104,7 +104,6 @@ fn same_key_same_act() {
             ("ArrowUp", "ArrowUp"),
             ("G", "Ctrl-Shift-g"),
             ("Enter", "Enter"),
-            ("x", "Ctrl-x"),
             ("y", "Ctrl-y"),
             ("Y", "Ctrl-Shift-y"),
             ("n", "Ctrl-n"),
@@ -116,7 +115,6 @@ fn same_key_same_act() {
         ("j", "Ctrl-j", KeyAction::Next),
         ("k", "Ctrl-k", KeyAction::Previous),
         ("y", "Ctrl-y", KeyAction::CopyMenu),
-        ("x", "Ctrl-x", KeyAction::ToggleSelection),
         ("n", "Ctrl-n", KeyAction::NextMatch),
     ] {
         let binding = KEYS

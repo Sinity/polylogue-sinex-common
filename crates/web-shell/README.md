@@ -144,11 +144,9 @@ another meaning.
 | `j` / `k`, `↓` / `↑` | next / previous row, hit or item | lists |
 | `gg` / `G` | top / bottom | lists |
 | `Enter` | open the focused row | everywhere |
-| `x` | toggle selection | lists |
-| `*` | select all visible | lists |
 | `y` / `Y` | copy menu / copy the default form; `y c` copies the page's CLI command | everywhere |
 | `n` / `N` | next / previous match of the active find | lists, readers |
-| `Esc` | close a disclosure or the palette; clear the selection | everywhere |
+| `Esc` | close a disclosure, the palette or the copy menu | everywhere |
 
 `keys::KEYS` declares the table.
 
@@ -240,7 +238,6 @@ The shell enhances these ordinary server-rendered controls:
 | Attribute | Contract |
 |---|---|
 | `data-row` | keyboard item; real DOM focus stays on the row |
-| `aria-selected` | selection state |
 | `data-find-match` | server-marked active query matches visited by `n` and `N` |
 | `data-notices`, `data-counterpart` | written by the frame; followed by `g n` and `g o` |
 

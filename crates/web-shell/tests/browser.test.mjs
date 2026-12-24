@@ -54,7 +54,6 @@ class Element {
     return this.parent?.closest(selector) ?? null;
   }
   querySelector(selector) {
-    if (selector.includes("aria-selected")) return this.selected ?? null;
     if (selector === "a[data-open], a") return this.primary ?? null;
     return this.querySelectorAll(selector)[0] ?? null;
   }
