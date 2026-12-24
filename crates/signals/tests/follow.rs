@@ -1,5 +1,5 @@
-//! `wait` against `follow`, `backtest` against the live evaluator, and
-//! rebuilding a lost checkpoint.
+//! `wait` against `follow`, many advances against one, and rebuilding a lost
+//! checkpoint.
 use signals::*;
 
 const MINUTE: i64 = 60_000;
@@ -205,7 +205,7 @@ fn sig_wait_is_follow() {
 }
 
 #[test]
-fn sig_backtest_equals_live() {
+fn sig_many_advances_equal_one() {
     let mut green = rule("build green");
     green.rule.interrupt = true;
     let mut summaries = rule("summaries");
@@ -214,46 +214,34 @@ fn sig_backtest_equals_live() {
         k: None,
     };
     let rules = vec![green.clone(), summaries.clone()];
-    let mut history = History::default();
+    let (mut seen, mut attention) = (Vec::new(), Vec::new());
     for day in 0..7 {
         let base = day * DAY;
-        history
-            .observations
-            .push(evaluation(&green, base + at(8, 0), vec![]));
-        history
-            .observations
-            .push(evaluation(&summaries, base + at(8, 0), vec![]));
+        seen.push(evaluation(&green, base + at(8, 0), vec![]));
+        seen.push(evaluation(&summaries, base + at(8, 0), vec![]));
         for (n, minute) in [(0, 15), (1, 40), (2, 55)] {
             let rows: Vec<_> = (0..=n)
                 .map(|k| row(&format!("{day}-{k}"), base + at(9, k * 10), None))
                 .collect();
-            history
-                .observations
-                .push(evaluation(&green, base + at(9, minute), rows.clone()));
-            history
-                .observations
-                .push(evaluation(&summaries, base + at(9, minute), rows));
+            seen.push(evaluation(&green, base + at(9, minute), rows.clone()));
+            seen.push(evaluation(&summaries, base + at(9, minute), rows));
         }
-        history
-            .attention
-            .push((base + at(9, 0), AttentionInput::DeepWork { active: true }));
-        history
-            .attention
-            .push((base + at(9, 50), AttentionInput::Breakpoint));
-        history.attention.push((
+        attention.push((base + at(9, 0), AttentionInput::DeepWork { active: true }));
+        attention.push((base + at(9, 50), AttentionInput::Breakpoint));
+        attention.push((
             base + at(12, 0),
             AttentionInput::Presence {
                 presence: Presence::Away,
             },
         ));
-        history.attention.push((
+        attention.push((
             base + at(13, 0),
             AttentionInput::Presence {
                 presence: Presence::Present,
             },
         ));
     }
-    history.observations.sort_by_key(|evaluation| evaluation.at);
+    seen.sort_by_key(|evaluation: &Evaluation| evaluation.at);
     let settings = HostSettings {
         quiet_hours: Some(QuietHours {
             from: 22 * 60,
@@ -262,28 +250,38 @@ fn sig_backtest_equals_live() {
         ..HostSettings::default()
     };
     let stop = 7 * DAY;
-    let replayed = backtest(rules.clone(), &history, 0, stop, settings.clone(), 2, &Utc).unwrap();
+    let start = || {
+        let budget = InterruptBudget {
+            per_hour: 2,
+            charged: vec![],
+        };
+        (
+            Evaluator::new(0, rules.clone(), &Utc).unwrap(),
+            HostPolicy::new(settings.clone(), budget),
+        )
+    };
+    let (mut evaluator, mut host) = start();
+    for evaluation in &seen {
+        evaluator.observe(evaluation.clone()).unwrap();
+    }
+    for (time, input) in &attention {
+        host.observe(*time, input.clone()).unwrap();
+    }
+    let at_once = evaluator.advance(stop, &Utc, &mut host).unwrap();
     assert!(
-        replayed
+        at_once
             .deliveries
             .iter()
             .any(|d| d.decision == Decision::Show { send_away: false })
     );
-    assert!(replayed.deliveries.iter().any(|d| !d.held.is_empty()));
+    assert!(at_once.deliveries.iter().any(|d| !d.held.is_empty()));
 
     // Live: observations arrive as they happen, and the daemon advances at
     // its own irregular instants.
-    let mut evaluator = Evaluator::new(0, rules, &Utc).unwrap();
-    let mut host = HostPolicy::new(
-        settings,
-        InterruptBudget {
-            per_hour: 2,
-            charged: vec![],
-        },
-    );
+    let (mut evaluator, mut host) = start();
     let mut live = AdvanceOutput::default();
-    let mut observations = history.observations.iter().peekable();
-    let mut facts = history.attention.iter().peekable();
+    let mut observations = seen.iter().peekable();
+    let mut facts = attention.iter().peekable();
     let mut clock = 0;
     while clock < stop {
         clock = (clock + 37 * MINUTE).min(stop);
@@ -301,7 +299,7 @@ fn sig_backtest_equals_live() {
         live.extend(evaluator.advance(checkpoint, &Utc, &mut host).unwrap());
     }
     live.extend(evaluator.advance(stop, &Utc, &mut host).unwrap());
-    assert_eq!(live, replayed);
+    assert_eq!(live, at_once);
 }
 
 #[test]

@@ -40,16 +40,15 @@ A rule is an authored record, written through each product's own surface:
 - Sinex stores a rule as a `signal.rule` event, written and inspected today
   with `sinexctl watch add|list|enable|disable|remove`.
 
-How a product waits on a query, replays a rule over history, and lets the
-operator acknowledge or defer a delivery is that product's interface (Sinex:
-`--wait`, `read --view backtest`, `judge`); the semantics are this crate's.
+How a product waits on a query and lets the operator acknowledge or defer a
+delivery is that product's interface (Sinex: `--wait`, `judge`); the
+semantics are this crate's.
 
 - A **watch** is a rule with `fires: on_change` and `deliver: notice`; there is
   no second watch mechanism.
 - **`follow`** is the same evaluator delivered to an open connection, with
   nothing recorded and no baseline: rows already matching are its first
-  messages. **`wait`** is follow with an exit, and **`backtest`** replays a
-  rule over stored history (below).
+  messages. **`wait`** is follow with an exit (below).
 - **Shipped rules** are data in the product's code, listed and read like
   authored rules, with no author record. An authored rule with the same name
   replaces the shipped one; withdrawing it brings the shipped one back;
@@ -275,7 +274,7 @@ outcomes.
   settings (`HostPolicy::set_settings`). One whose reason ended is dispatched
   at that instant.
 
-## Watches, wait and backtest
+## Watches and wait
 
 - A **watch** is a rule with `fires: on_change` and `deliver: notice`; the
   product supplies the query that defines "changed" for a reference.
@@ -283,10 +282,6 @@ outcomes.
   emit its first message (or, with `until: empty`, at the first complete
   evaluation with no rows), or at its required timeout with the last
   evaluation. It records nothing.
-- **`backtest`** replays rules over stored observations and attention facts:
-  the deliveries they would have made, each with the decision it would have
-  received. For a rule enabled at one revision throughout, it equals what the
-  live evaluator and host policy produced. It writes nothing.
 
 ## Desktop notifications
 

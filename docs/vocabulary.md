@@ -202,7 +202,7 @@ mechanic and nothing else in the shared crates.
 | quiet hours | when interrupting notices wait |
 | deliverer | the one process on a host that shows desktop notifications |
 | shipped rule | a rule that comes with a product, replaceable by an authored rule of the same name |
-| follow, wait, backtest | the evaluator delivered to an open connection; follow with an exit at its first message; a replay of rules over stored history; none records anything |
+| follow, wait | the evaluator delivered to an open connection; follow with an exit at its first message; neither records anything |
 
 ## Web
 

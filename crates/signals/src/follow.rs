@@ -1,4 +1,4 @@
-//! `follow`, `wait` and `backtest`: the evaluator used without recording.
+//! `follow` and `wait`: the evaluator used without recording.
 use crate::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -140,49 +140,4 @@ impl Wait {
             })
         }))
     }
-}
-
-/// Everything a backtest replays: the rules as they were, the stored
-/// observations, and the attention facts of the interval.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct History {
-    pub observations: Vec<Evaluation>,
-    pub attention: Vec<(Instant, AttentionInput)>,
-}
-
-/// Replay rules over stored history: the deliveries they would have made in
-/// `[start, stop]`, each with the decision it would have received under
-/// the attention of that time. It writes nothing.
-pub fn backtest(
-    rules: Vec<ActiveRule>,
-    history: &History,
-    start: Instant,
-    stop: Instant,
-    settings: HostSettings,
-    budget_per_hour: usize,
-    calendar: &impl Calendar,
-) -> Result<AdvanceOutput, EvaluationError> {
-    let mut evaluator = Evaluator::new(start, rules, calendar)?;
-    let mut host = HostPolicy::new(
-        settings,
-        InterruptBudget {
-            per_hour: budget_per_hour,
-            charged: Vec::new(),
-        },
-    );
-    for evaluation in history
-        .observations
-        .iter()
-        .filter(|evaluation| evaluation.at >= start && evaluation.at <= stop)
-    {
-        evaluator.observe(evaluation.clone())?;
-    }
-    for (at, input) in history
-        .attention
-        .iter()
-        .filter(|(at, _)| *at >= start && *at <= stop)
-    {
-        host.observe(*at, input.clone())?;
-    }
-    evaluator.advance(stop, calendar, &mut host)
 }

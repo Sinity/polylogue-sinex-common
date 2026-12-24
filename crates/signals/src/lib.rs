@@ -1,5 +1,5 @@
 //! Shared watch rules, causal evaluation, the decision function and the host
-//! policy, desktop notification state, `follow`, `wait` and `backtest`.
+//! policy, desktop notification state, `follow` and `wait`.
 //! Product adapters own query execution, occurrence keys, persistence and
 //! their outlets; `signal-delivery` owns platform I/O.
 mod calendar;

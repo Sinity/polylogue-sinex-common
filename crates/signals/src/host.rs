@@ -369,7 +369,7 @@ impl HostPolicy {
         self.snapshot(self.now)
     }
     /// Queue an attention fact. It applies at its instant, which is a boundary
-    /// of every advance, so live runs and backtests see it alike.
+    /// of every advance, so it does not matter how often a host advances.
     pub fn observe(&mut self, at: Instant, input: AttentionInput) -> Result<(), EvaluationError> {
         if at < self.now {
             return Err(EvaluationError("attention fact precedes checkpoint".into()));
