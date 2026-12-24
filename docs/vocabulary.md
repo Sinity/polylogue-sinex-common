@@ -155,20 +155,14 @@ mechanic and nothing else in the shared crates.
 
 | Name | Meaning |
 |---|---|
-| reference | the one written form of anything addressable: an object of one product or a locator, with an optional selector |
-| global form | `<product>:<kind>/<id>[@<revision>][#<selector>]`: what is stored and sent |
+| reference | the written form of anything a product can address |
+| global form | `<product>:<kind>/<id>`: names one whole object; what is stored and sent between the products |
 | local form | `<kind>:<id>…`, written inside the object's own product, for a product that has them |
 | kind | the word after the product that says what sort of object a reference names (`session`, `ev`) |
 | identity | the part of a reference that says which object of its kind, as its owner writes it |
-| revision | the part after `@`: one exact revision, as the owner defines it |
-| selector | the part after `#`: a place inside the thing (recorded member ordinal, lines, time, rectangle, text range, quote, named place) |
+| revision | in a local form, the part after `@`: one exact revision, as the owner defines it |
 | ordinal | a recorded member's zero-based position within its object; never a database row ID |
 | quote | the exact text a span held, with the text before and after it, for finding the span again |
-| locator | the canonical native address of a thing outside both products' objects (`url:`, `file:`, `part:`, a catalog form) |
-| catalog form | a locator from an outside catalog's identifier (`youtube:`, `doi:`, `isbn:` …) that URLs of that catalog fold into |
-| canonicalizer | the versioned rules and data that turn an address into its locator |
-| tracking parameter | a declared query parameter that only records how a link was shared, removed by the canonicalizer |
-| URL pattern | a declared URL shape and the reference text it becomes |
 
 ## Signals
 

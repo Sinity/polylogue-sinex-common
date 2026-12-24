@@ -1,52 +1,36 @@
 # references
 
-One grammar for anything Polylogue or Sinex can address: the reference
-forms, the selectors that name a place inside a thing, the locators that name
-things outside both products, the canonicalizer that makes locators
-byte-identical in both products, and the catalog that reads a pasted address
-as a reference.
+How Polylogue and Sinex write what they refer to: the global form that names
+an object of either product, and the codec for a product's own stored forms.
+What an identity means stays the product's; this crate fixes where each part
+of a reference begins and ends and how it is written.
 
-Each product supplies its own [catalog](#the-catalog): its kinds and
-its provider-URL patterns. What an identity or
-a revision means stays the product's; this crate fixes where each part of a
-reference begins and ends, how it is written, and how it travels.
+## The global form
 
-## References
+`<product>:<kind>/<id>`, for example `sinex:ev/0190a1b2`. `Object` holds one,
+`Object::parse` reads it and `Display` writes it. It is what is stored and
+sent between the products, and it names one whole object.
 
-A reference names one object of one product, or one locator, and optionally
-a place inside it.
-
-| Form | Example | Where it is written |
-|---|---|---|
-| global | `sinex:ev/0190a1b2`, `polylogue:assertion/r1@3#exact=once` | stored, sent between products, read anywhere |
-| local | `ev:0190a1b2` in Sinex, `session:claude-code:7f3a` in Polylogue | typed and printed inside the owning product |
-| locator | `url:https://example.com/a`, `youtube:dQw4w9WgXcQ#t=30`, `file:laptop/r1/notes.md#L4-9` | the same everywhere; no product owns it |
-
-The global form is `<product>:<kind>/<id>[@<revision>][#<selector>]`.
-
-- **Product** is `polylogue` or `sinex`. Product names and locator kinds are
-  reserved: no product declares a kind with one of them.
+- **Product** is `polylogue` or `sinex`.
 - **Kind** is a lowercase letter followed by lowercase letters, digits, `-`
-  or `_`. The kind is the same word in both forms (`ev:` and `sinex:ev/`).
-- **Identity** runs to the first `@` or `#`. It may hold `:` and `/`
-  (`session:claude-code:abc`, `sinex:record/<material>/<offset>/<type>`).
-  `@`, `#`, `%`, whitespace and control characters inside it are
-  percent-encoded.
-- **Revision** follows `@` and runs to `#`. Its meaning is the owner's: an
-  exact revision of an authored record, for instance. Without one, a
-  reference names the object as it currently is.
-- **Selector** follows `#` ([selectors](#selectors)).
-
-A product that has local forms reads and prints them itself. What is stored or sent
-between the products holds the global form, which `Reference::parse` reads
-without a catalog; a local form is refused there, since it does not name its
-product. Serde writes and reads the global form.
+  or `_`, and is not a product's name. The products declare their kinds; the
+  form reads a kind nobody has declared here.
+- **Identity** is the rest. It may hold `:` and `/`
+  (`sinex:record/<material>/<offset>/<type>`). `@`, `#`, `%`, whitespace and
+  control characters inside it are percent-encoded.
+- **No revision and no place.** Text with a plain `@` or `#` in its identity
+  is refused as `ObjectError::NotWhole`, so a reader never answers for the
+  whole object when a part was asked for.
+- **Local text is refused**, since it does not name its product.
 
 A `%` that does not start an escape is a literal `%`; printing encodes it as
-`%25`. Every input therefore has one printed form, and nothing is refused for
-holding a `%`.
+`%25`, so nothing is refused for holding a `%`.
 
-### Stored local addresses
+`<global form>` is an input qualification. Whitespace outside the brackets
+is ignored; the inner text keeps its ordinary escaping rules, and nothing
+else is read inside it. Stored and printed text never has the brackets.
+
+## Stored local addresses
 
 Products with existing stored local references can declare a
 `references::local::Form` and map its parsed parts to their typed IDs. These
@@ -62,133 +46,3 @@ The query language also has its own quoted literals. A saved query source
 binds typed arguments and a result source selects rows or matches. For
 example, `result:"source.matches".matches` selects the match population
 of the result with the literal ID `source.matches`.
-
-### Qualified input
-
-`<global-reference>` is an input qualification. Whitespace outside the brackets
-is ignored; the inner text keeps its ordinary escaping rules. Local forms,
-bare URLs and another layer of qualification are refused inside it, without
-falling back to another input interpretation.
-Use `url:` when qualifying a URL. Text beginning with `<` is reserved for
-this construct; an opaque identity containing that text remains addressable
-as the identity of its product-qualified object.
-
-Canonical stored/global text and Serde output never add the qualification. It
-does not change a locator's canonical identity or canonicalizer version, and
-reserves no object-kind name.
-
-## Selectors
-
-A selector names a place inside the referenced thing. One parser serves both
-products. Parts are joined with `&` and always print in this order, so equal
-selectors print equal text:
-
-| Part | Form | Meaning |
-|---|---|---|
-| ordinal | `ordinal=0` | a recorded member ordinal, counted from zero; its owning product defines and validates membership |
-| lines | `L40`, `L40-52` (`L40-L52` accepted) | lines counted from 1, both ends included |
-| time | `t=10,20`, `t=90.5` (`npt:`, `h:mm:ss`, `mm:ss` and `t=,20` accepted) | W3C Media Fragments time in seconds; without an end, to the end |
-| rectangle | `xywh=160,120,320,240`, `xywh=percent:0,0,50,50` (`pixel:` accepted) | W3C Media Fragments rectangle; width and height above 0 |
-| text range | `b=4-9`, `c=4-9`, `u16=4-9` | a half-open text range in UTF-8 bytes, code points or UTF-16 code units |
-| quote | `exact=…&prefix=…&suffix=…` | the W3C Web Annotation text quote: the exact text and the text around it, percent-encoded |
-| named place | `id=section-2` | a place the document itself names, kept as written: a web page's element id from its URL fragment, a media chapter (the Media Fragments `id` dimension) |
-
-- **Seconds are exact decimals.** Any number of fraction digits is kept;
-  trailing zeros are dropped.
-- **Out of range is invalid, never clamped.** `Selector::check` compares
-  every part with the bounds a product knows (duration, size, line count,
-  text length in each unit); an unknown bound is not checked.
-- **A span is kept by its range and its quote.** The quote holds the exact
-  text and its context, so a product can tell whether the range still names
-  the same text. Nothing is rewritten; the stored reference stays as written.
-
-## Locators
-
-A locator is the canonical native address of a thing outside both products'
-objects. Its canonical text is its identity: two things are one exactly when
-their locators are equal under the current canonicalizer.
-
-| Kind | Canonical form |
-|---|---|
-| `url:` | the URL with scheme and host lowercased, the default port dropped, dot segments removed, escapes of unreserved characters decoded and other escapes uppercased, the declared tracking parameters removed and the remaining query parameters sorted by name (values of one name keep their order); for `http` and `https` |
-| `file:` | `<host>/<root id>/<relative path at first sight>`, host lowercased, `.` and empty segments dropped, `..` resolved inside the root |
-| `part:` | `<source>/<native message id>/<part path>`: a message attachment |
-| `youtube:` | the 11-character video id |
-| `spotify:` | `<type>:<id>` for track, album, artist, playlist, episode, show, audiobook, chapter |
-| `doi:` | the DOI, lowercased |
-| `isbn:` | the ISBN-13; an ISBN-10 is converted; check digits are verified |
-| `arxiv:` | the identifier, new or old style, with its version suffix when one was written |
-| `booru:` | `<site>/<post number>` for danbooru, e621, gelbooru, safebooru, yandere, konachan |
-| `github:` | `<owner>/<repository>`, lowercased, every trailing `.git` dropped |
-| `wikipedia:` | `<language>/<title>` under MediaWiki's title rule: underscores for spaces, runs collapsed, the first letter upper case |
-
-- **A URL that a catalog pattern names becomes the catalog locator.**
-  `youtube.com/watch?v=X`, `youtu.be/X`, the embed and shorts forms, and a
-  Takeout watch record's URL all give `youtube:X`. This is exact
-  normalisation of one identifier: no time window, no similarity, no guessed
-  equivalence. A pattern whose output is not a valid identifier does not
-  match, and the URL stays a `url:` locator.
-- **Nothing is guessed.** Only declared tracking parameters (`utm_*`,
-  `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `yclid`,
-  `twclid`, `ttclid`, `li_fat_id`, `igshid`, `mc_cid`, `mc_eid`, `_hsenc`,
-  `_hsmi`, `mkt_tok`, `_gl`) are removed; `www.` stays; a trailing slash
-  stays.
-- **The fragment becomes the selector.** A URL's fragment that is selector
-  text (`#t=30`) is parsed as one; any other fragment is kept as an `id=`
-  part. A locator takes no revision, so `@` is plain inside it
-  (`medium.com/@name`, `node_modules/@types`).
-- **The original address is kept by the product** beside the locator; the
-  canonical form decides identity only.
-- **Constructors.** `Locator::new(Url, …)` refuses a URL with a fragment,
-  which only `Locator::from_url` can keep, as the selector.
-  `Locator::file(host, root, path)` and `Locator::part(source, message, path)`
-  refuse an empty host, root, source or message, or one holding a `/`, which
-  would move the boundary between components.
-- **Versioned.** `locator::VERSION` names the canonicalizer. Any changed
-  output for any input is a new version, and the table in
-  `src/shared_cases/locator-cases.txt` pins the outputs of the current one. A product
-  that keyed things with an older version recomputes them by replay; it never
-  edits a key in place.
-
-## URL patterns
-
-`UrlPattern` declares a URL shape and the reference text it becomes. The
-shared catalog patterns are declared with it, and so is each product's
-provider-URL table:
-
-```rust
-UrlPattern::new("{language}.wikipedia.org", "/wiki/{title*}", &[], "wikipedia:{language}/{title}")
-UrlPattern::new("chatgpt.com", "/c/{id}", &[], "session:chatgpt:{id}") // Polylogue's
-```
-
-`{name}` captures one host label, path segment or query value, with literal
-text around it in the same piece (`intl-{locale}`, `{id}.pdf`); `{name*}`
-as the last path piece captures the rest of the path. Required query
-parameters are named; others are ignored. The scheme is not part of the
-shape. Captures enter the output still percent-encoded, and the output is
-parsed as ordinary reference text, which decodes and checks it. A malformed
-pattern is refused when declared. Output templates use the escaped object
-grammar (`result:{id}#ordinal={row}`). `Catalog::new` refuses a product pattern whose output does not start
-with a fixed kind that product declares, since it could never match. A pattern's selector and the URL fragment's distinct selector parts are
-combined; a repeated part is refused rather than replacing either selection.
-
-A provider that uses the URL segment's literal spelling as its native ID
-declares `with_literal_capture("id")` on its pattern. The shared substitution
-escapes that capture before the ordinary reference parse, preserving `%2F`,
-`%25` and `@` as identity text. Other captures keep their decoded meaning.
-The declaration is refused if the pattern has no capture by that name.
-A capture that is a number in the provider's URLs, such as the account in
-`/u/{account}/app/{id}`, is declared with `with_numeric_capture("account")`:
-it takes ASCII digits only, and a URL with anything else there does not have
-the pattern's shape.
-Patterns with a literal capture match the original URL, preserving escape
-spelling before locator canonicalization; other patterns keep matching the
-canonical URL. A URL fragment stays the reference's separate selector.
-
-## The catalog
-
-`ProductCatalog` is what one product declares: its kinds and its
-provider-URL patterns. `Catalog` holds the declarations of both products as
-read from one of them (`home`), and `Catalog::read_url` reads an absolute URL:
-a product's provider-URL pattern decides (the reading product's first), else
-the canonical locator.

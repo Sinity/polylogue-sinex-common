@@ -28,8 +28,7 @@ the shared mechanics.
 ## What is shared
 
 Code lives here only where the two products' mechanics are identical: storing
-bytes, the query language's grammar and meaning, how things are referenced
-and addressed, how operations travel and fail, the rules of authored records,
+bytes, the query language's grammar and meaning, how objects are referenced, how operations travel and fail, the rules of authored records,
 the web front end's shell, signal evaluation, and development runs. Shared
 signals also mean one budget for the operator's attention on a host.
 

@@ -1,7 +1,7 @@
 //! Structural forms for product-local references whose stored spellings are
-//! independent of the global object and locator forms.
+//! independent of the global form.
 
-use crate::{escape, selector::TextUnit};
+use crate::escape;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
 /// The local kind and its body. The catalog or product decides what the kind
@@ -67,6 +67,49 @@ pub enum Body<'a> {
     },
 }
 
+/// What a text range counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TextUnit {
+    /// UTF-8 bytes (`b=`).
+    Bytes,
+    /// Unicode code points (`c=`), as the W3C text position selector counts them.
+    CodePoints,
+    /// UTF-16 code units (`u16=`), as browser selections report them.
+    Utf16,
+}
+
+impl serde::Serialize for TextUnit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TextUnit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Self::from_name(&name)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&name, &["b", "c", "u16"]))
+    }
+}
+
+impl TextUnit {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bytes => "b",
+            Self::CodePoints => "c",
+            Self::Utf16 => "u16",
+        }
+    }
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "b" => Some(Self::Bytes),
+            "c" => Some(Self::CodePoints),
+            "u16" => Some(Self::Utf16),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySeparator {
     Hash,
@@ -94,8 +137,7 @@ use Error::{Incomplete, Invalid};
 
 fn part(text: &str) -> Result<Cow<'_, str>, Error> {
     nonempty(text)?;
-    escape::decode_part(text)
-        .map_err(|escape::NotUtf8| Invalid("escapes do not decode to UTF-8 text"))
+    escape::decode(text).map_err(|escape::NotUtf8| Invalid("escapes do not decode to UTF-8 text"))
 }
 
 pub fn nonempty(text: &str) -> Result<&str, Error> {
@@ -106,7 +148,7 @@ pub fn nonempty(text: &str) -> Result<&str, Error> {
     }
 }
 
-pub(crate) fn number(text: &str) -> Result<u64, Error> {
+fn number(text: &str) -> Result<u64, Error> {
     if text.is_empty()
         || !text.bytes().all(|byte| byte.is_ascii_digit())
         || (text.len() > 1 && text.starts_with('0'))
@@ -120,7 +162,7 @@ pub(crate) fn number(text: &str) -> Result<u64, Error> {
     Ok(number)
 }
 
-pub(crate) fn ordinal_tail(text: &str) -> Option<(&str, &str)> {
+fn ordinal_tail(text: &str) -> Option<(&str, &str)> {
     text.rsplit_once('#')
 }
 

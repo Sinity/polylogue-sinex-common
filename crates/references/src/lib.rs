@@ -1,29 +1,13 @@
-//! One reference grammar for Polylogue and Sinex.
+//! How Polylogue and Sinex write what they refer to.
 //!
-//! - [`Reference`]: `<product>:<kind>/<id>[@<revision>][#<selector>]` in
-//!   global form, or a [`Locator`].
-//!   `<global-reference>` explicitly qualifies global input without changing
-//!   its canonical stored spelling.
-//! - [`Selector`]: recorded member ordinals, media fragments, line ranges,
-//!   text ranges, quotes and named places.
-//! - [`Locator`]: canonical native addresses, from the versioned
-//!   canonicalizer and its catalog patterns.
-//! - [`Catalog`]: each product's kinds and provider-URL patterns, and the
-//!   reference a pasted address names.
+//! - [`Object`]: the global form `<product>:<kind>/<id>`, which names one
+//!   whole object of one product in either of them.
+//! - [`local`]: the forms and escapes of a product's own stored references.
 //!
 //! The crate's README states the design.
 
-mod catalog;
 mod escape;
 pub mod local;
-pub mod locator;
-mod pattern;
-mod reference;
-pub mod selector;
-pub mod shared_cases;
+mod object;
 
-pub use catalog::{Catalog, CatalogError, Kind, ProductCatalog};
-pub use locator::{Located, Locator, LocatorError, LocatorKind};
-pub use pattern::{PatternError, UrlPattern};
-pub use reference::{Object, Product, Reference, ReferenceError, Target};
-pub use selector::{Selector, SelectorError};
+pub use object::{Object, ObjectError, Product};

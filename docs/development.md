@@ -67,7 +67,7 @@ These properties hold for every input and are checked by generated or exhaustive
 - Order keys stay distinct and ordered under any sequence of insertions (`order_dense`), and a repeated request is recognised as a repeat (`request_idempotent`).
 - Chunk boundaries depend only on content, and a local edit changes only nearby chunks (`hashed-blobs`, `cut_points_depend_only_on_content`, `an_edit_changes_only_nearby_chunks`).
 - A crash at append, sync, commit or truncate leaves only a tail the next open removes (`crash_leaves_only_a_tail_at_append_sync_commit_and_truncate`).
-- References and selectors print and parse back unchanged, and canonical locators are stable (`references`, `round_trip`, `selector_round_trip`, `locator_idempotent`).
+- A global reference prints and parses back unchanged, whatever its identity holds (`references`, `round_trip`).
 - A notice that could not be sent is retried once under the same identity, and an unanswered one is never resent (`signals`, `not_sent_retried_once_unknown_never_and_restart_keeps_identity`).
 
 
