@@ -9,19 +9,16 @@ shows which product it belongs to.
 ## Rendering model
 
 - **The daemon renders HTML** with maud, from the same typed answers the CLI
-  and MCP render. A view is a Rust function over an answer; a
-  fragment is rendered by the same function, so a replaced row and a reloaded
-  row cannot differ. The browser never assembles a view from JSON.
+  and MCP render. A view is a Rust function over an answer. The browser
+  never assembles a view from JSON.
 - **Pages are documents with controls**: ordinary links and GET forms; every
   write is a POST of an operation-table request (see
   [command-surface](../command-surface/README.md)). There is no web-only endpoint.
 - **One TypeScript shell** carries the behaviour the server cannot: the key
-  table and palette, the copy menu, fragments, follow-at-end, windowed lists,
-  aborting superseded requests and previews. Each
-  behaviour is an autonomous custom element wrapping server-rendered markup
-  (see [Elements](#elements)); keys, the palette and navigation are global
-  controllers. Custom elements give each behaviour a lifecycle (connect,
-  disconnect) that fragment swaps need, without a framework.
+  table and palette, the copy menu and aborting superseded requests. Copying
+  is a custom element wrapping server-rendered markup (see
+  [Elements](#elements)); keys, the palette and navigation are global
+  controllers.
   The shell is checked by `tsc --strict` and bundled by `esbuild`. The built
   `shell.js` is committed, and a check rebuilds it and fails on any difference, so neither product needs a TypeScript step to
   build. There is no npm, no framework and no third-party script at run
@@ -135,7 +132,7 @@ primary buttons; an accent never carries a state.
 - **Actions** carry their availability from the operation: `enabled`,
   `disabled (reason)`, `partial (reason)`, `loading` or
   `unavailable (reason)`. A disabled action stays visible with its reason. A
-  failed write keeps the editor's text.
+  failed write keeps the form's text.
 
 ## Keys
 
@@ -159,7 +156,7 @@ another meaning.
 | `*` | select all visible | lists |
 | `y` / `Y` | copy menu / copy the default form; `y c` copies the page's CLI command | everywhere |
 | `n` / `N` | next / previous match of the active find | lists, readers |
-| `Esc` | close a disclosure, palette or editor; clear the selection | everywhere |
+| `Esc` | close a disclosure or the palette; clear the selection | everywhere |
 
 `keys::KEYS` declares the table.
 
@@ -193,31 +190,19 @@ Bytes a browser cannot place on the clipboard (exact bytes, non-text types)
 are offered through a product operation that writes them with the desktop's
 clipboard service.
 
-## Fragments
+## Requests
 
-- **Updates never move the reader.** A reader appends only while following
-  and scrolled to the end, and otherwise shows "N new ↓"; a list holds
-  reordering while a row has focus and shows "N updates · apply"; selection
-  and focus are never removed by an update.
-- A tab that is hidden aborts its requests.
-- An `append` adds rows to an open list, a `replace` carries a target's new
-  contents, and a `ref` names the same-origin URL they are fetched from.
 - A newer request aborts the older one, and a stale reply never overwrites a
   newer selection.
-- Long lists are windowed: the shell keeps a window of rows in the DOM and
-  fetches by anchor when scrolling past it, keeping focus and position.
+- A tab that is hidden aborts its requests.
 
 ## Elements
 
-Each element wraps server-rendered markup that works on its own.
+The element wraps server-rendered markup that works on its own.
 
 | Element | Without script | With the shell |
 |---|---|---|
-| `<shell-window data-size>` | a list with ordinary pagination links (`data-window-before`, `data-window-after`) | keeps about `data-size` rows in the DOM and fetches by anchor while scrolling |
 | `<shell-copy data-copy>` | the target's text | the copy menu and feedback |
-| `<shell-board data-start data-end>` | the board's markup | drag scroll and pinch or Control-wheel zoom, as `shell:pointer` events |
-| `<shell-preview data-route>` | a link | a preview popover of the same view's preview part, fetched on hover or focus |
-| `<shell-editor>` | a form | `Esc` closes it keeping its text; `Ctrl-Enter` submits it through its default button; its named fields are sent as the action's arguments |
 
 ## What a product supplies
 
@@ -236,10 +221,7 @@ result handle, preferences, the `notices` route and the
 links the other product's view of the same thing (`g o`); `Counterpart::Absent`
 gives the reason there is none; a product running alone sets neither and
 renders nothing of the other product. A `View<A>` is a function from the product's typed answer to maud
-`Markup`. Reuse that function in `FragmentUpdate::append` or `replace`.
-A replacement replaces the target element's **contents**; keep its stable ID
-on the containing element, outside the view function. Captured text enters
-maud as text, never `PreEscaped`.
+`Markup`. Captured text enters maud as text, never `PreEscaped`.
 
 An `Action` states one operation request: its operation, label, CLI command,
 route, `Availability` and whether it writes. A read action's `href` is an
@@ -255,8 +237,9 @@ selection semantics and return `Action::render` output. The original row is
 held while the palette is open, and superseded action lists cannot replace
 the current selection. Authentication, origin checks, grants and idempotent write identity
 stay with command-surface and the product. An unavailable action shows its
-reason. Editor contents remain until the product explicitly replaces them
-after a successful operation.
+reason. The text fields of a form whose button carries an action are sent as
+the action's arguments. The shell reports a completed write in the status
+line; the page shows its effect when it is loaded again.
 
 Wrap every product response, including redirects and errors, in
 `assets::secure`, or use `assets::document` for HTML. Route `/assets/*` to
@@ -283,39 +266,10 @@ The shell enhances these ordinary server-rendered controls:
 
 | Attribute | Contract |
 |---|---|
-| `data-row`, `data-anchor` | keyboard item and stable window anchor; real DOM focus stays on the row |
-| `aria-selected` | selection state; selection and focused descendants protect live rows |
-| `data-follow="true"` | scroll container following at its end; `false` holds appends |
-| `data-toggle-follow="ID"` | button controlling follow for that container |
+| `data-row` | keyboard item; real DOM focus stays on the row |
+| `aria-selected` | selection state |
 | `data-find-match` | server-marked active query matches visited by `n` and `N` |
-| `data-window-before`, `data-window-after` | pagination links inside a `<shell-window>`, returning rows and the next link in that direction |
-| `data-window-sentinel` | optional styling for a pagination link |
-| `data-route` on `<shell-board>` | optional existing GET view route returning HTML for the committed range |
 | `data-notices`, `data-counterpart` | written by the frame; followed by `g n` and `g o` |
-
-A window fetch adds `anchor` and `direction` to the existing pagination
-route. Its response is HTML rows with stable anchors and a new directional
-pagination link, or no link at the end. The opposite edge link is retained
-or restored when rows are removed, so every row remains reachable. Removing
-offscreen rows compensates the surviving anchor's offset, and never removes
-a visible, selected or focused row. Pagination links remain usable without
-JavaScript.
-
-A board dispatches `shell:pointer` with `{kind, start, end, deltaY, phase}`
-(`preview` or `commit`). Products use the domain values for board zoom. Each
-pointer uses its own movement delta; pinch scaling compares the active
-touches before and after each move. An optional route is refetched only at
-commit, through the same superseding request controller.
-
-### Fragment updates
-
-The shell buffers appends behind an unresolved reference to the same target.
-A newer full replacement or reference supersedes an older snapshot and its
-preceding appends, and a late response to a superseded target is ignored even
-when its transport ignores cancellation. An update protects focus and
-selection; held changes appear as an adjacent apply control. Replacements
-coalesce while held. An explicit apply still waits for protected rows to be
-released. New appends require follow-at-end, or an explicit apply.
 
 ### Development
 
@@ -345,10 +299,10 @@ lock. Another esbuild version can emit different bytes from the same source.
 
 The default build checks strict TypeScript, rebuilds with esbuild, and compares
 bytes with the committed artifacts. `--write` updates them. `--test` executes
-every `tests/*.test.mjs` under Node: requests, clipboard, pointers, matching,
-fragment DOM handling and keys.
+every `tests/*.test.mjs` under Node: requests, clipboard, matching,
+actions and keys.
 Rust tests compare generated TypeScript with its committed file, render a
-shared typed answer through the full-page and fragment paths, exercise operation
+typed answer in a page, exercise operation
 forms, validate palettes, and probe asset
 and security responses. Products additionally test their actual routes and
 layouts in a real browser against their daemon and visual baseline.

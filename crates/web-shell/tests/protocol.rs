@@ -1,10 +1,10 @@
 use command_surface::Availability;
 use http::{Method, Request as HttpRequest, Response, StatusCode};
 use web_shell::protocol::{Action, CopyForm, CopyTarget};
-use web_shell::{FragmentUpdate, Frame, Product, ValueState, html, value_cell};
+use web_shell::{Frame, Product, ValueState, html, value_cell};
 
 #[test]
-fn live_fragment_equals_reload() {
+fn captured_text_enters_a_page_escaped() {
     struct Answer {
         text: String,
     }
@@ -12,15 +12,10 @@ fn live_fragment_equals_reload() {
         text: "<script>captured text</script>".into(),
     };
     let view = |answer: &Answer| html! { article id="row" data-row="" { (answer.text) } };
-    let fragment = FragmentUpdate::replace("rows", &answer, &view);
-    let FragmentUpdate::Replace { html: fragment, .. } = fragment else {
-        unreachable!()
-    };
     let page = Frame::new(Product::Polylogue, "Reader", "/find", "app read row")
         .render(&answer, &view)
         .into_string();
-    assert!(page.contains(&fragment));
-    assert!(fragment.contains("&lt;script&gt;"));
+    assert!(page.contains("&lt;script&gt;captured text"));
     assert!(!page.contains("<script>captured"));
     assert!(!page.contains(" style="));
     assert!(!page.contains("<script>"));

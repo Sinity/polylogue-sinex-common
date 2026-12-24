@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.env.CORE_MODULE));
-const { FragmentController, copyTarget, boardPointers, resolveKey, protectedTarget, pruneWindow, keydown, openDialog, editorKeydown, submitAction, clickedAction, withFields, restoreShortcuts, rememberShortcuts } = await import(pathToFileURL(process.env.SHELL_MODULE));
+const { copyTarget, resolveKey, keydown, openDialog, submitAction, clickedAction, withFields, restoreShortcuts, rememberShortcuts } = await import(pathToFileURL(process.env.SHELL_MODULE));
 
 test("stale-reply-never-overwrites even when transport ignores cancellation", async () => {
   const requests = new core.LatestRequest();
@@ -34,21 +34,6 @@ test("denied-clipboard-is-honest and character count uses Unicode characters", a
   assert.deepEqual(await core.copyText("A🦋", { writeText: async value => { copied = value; } }), { copied: true, characters: 2 });
   assert.equal(copied, "A🦋");
 });
-test("append is held outside follow-at-end and protected replacement always waits", () => {
-  for (const following of [false, true]) for (const atEnd of [false, true]) for (const protectedRow of [false, true]) {
-    const state = { following, atEnd, protected: protectedRow };
-    assert.equal(core.shouldHold("append", state), protectedRow || !following || !atEnd);
-    assert.equal(core.shouldHold("replace", state), protectedRow);
-  }
-  assert.equal(core.nearEnd(50, 50, 101), true);
-  assert.equal(core.nearEnd(45, 50, 101), false);
-});
-test("pointer zoom fixes the time under the pointer and pan preserves span", () => {
-  const zoom = core.pointerRange(100, 200, 400, 0, 2, .25);
-  assert.deepEqual(zoom, [112.5, 162.5]);
-  assert.equal(zoom[0] + .25 * (zoom[1] - zoom[0]), 125);
-  assert.deepEqual(core.pointerRange(100, 200, 400, 40, 1, .5), [90, 190]);
-});
 test("palette matcher preserves letters and ranks a word boundary above an interior match", () => {
   assert.equal(core.matchScore("zz", "Read result"), null);
   assert.ok(core.matchScore("rr", "Read result") > core.matchScore("rr", "arbitrary result"));
@@ -60,15 +45,14 @@ test("operation URLs reject foreign origins and active URL schemes", () => {
   assert.throws(() => core.sameOrigin("javascript:alert(1)", "https://example.test/"));
 });
 
-// Minimal DOM port: the assertions concern mutations, focus and scroll, not source text.
+// Minimal DOM port: the assertions concern focus, clicks and text, not source text.
 class Element {
-  constructor(id = "", tagName = "div") { this.tagName = tagName.toUpperCase(); this.id = id; this.dataset = {}; this.children = []; this.html = "old"; this.scrollTop = 17; this.clientHeight = 100; this.scrollHeight = 300; this.attributes = new Map(); this.listeners = new Map(); this.events = []; this.scrollLeft = 0; }
+  constructor(id = "", tagName = "div") { this.tagName = tagName.toUpperCase(); this.id = id; this.dataset = {}; this.children = []; this.attributes = new Map(); this.listeners = new Map(); }
   closest(selector) {
     if (selector === this.tagName.toLowerCase()) return this;
-    if (selector === "*" || (selector === "[data-row]" && "row" in this.dataset) || (selector === "[data-follow]" && "follow" in this.dataset)) return this;
+    if (selector === "*" || (selector === "[data-row]" && "row" in this.dataset)) return this;
     return this.parent?.closest(selector) ?? null;
   }
-  contains(element) { return element?.parent === this; }
   querySelector(selector) {
     if (selector.includes("aria-selected")) return this.selected ?? null;
     if (selector === "a[data-open], a") return this.primary ?? null;
@@ -77,13 +61,9 @@ class Element {
   querySelectorAll(selector) {
     if (selector === "[data-row]") return this.children.filter(child => "row" in child.dataset);
     if (/^[a-z]+-[a-z]+$/.test(selector)) return this.children.filter(child => child.tagName?.toLowerCase() === selector);
-    if (selector === "[data-window-before]") return this.children.filter(child => "windowBefore" in child.dataset);
-    if (selector === "[data-window-after]") return this.children.filter(child => "windowAfter" in child.dataset);
     return [];
   }
   addEventListener(name, callback) { this.listeners.set(name, callback); }
-  dispatchEvent(event) { this.events.push(event); return true; }
-  setPointerCapture(id) { this.capture = id; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 400, bottom: 300 }; }
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
@@ -93,54 +73,22 @@ class Element {
   scrollIntoView() {}
   focus() { document.activeElement = this; }
   select() { this.textSelected = true; }
-  after(element) { document.notices.push(element); }
-  replaceChildren(fragment) { this.html = fragment.html; this.scrollHeight += 25; }
-  append(fragment) { if (fragment instanceof Element) this.children.push(fragment); else { this.html += fragment.html; this.scrollHeight += 25; } }
-  prepend(child) { this.children.unshift(child); child.parent = this; }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); document.notices = document.notices.filter(element => element !== this); }
+  append(child) { this.children.push(child); }
 }
 function dom() {
-  const reader = new Element("reader"); reader.dataset.follow = "false";
+  const reader = new Element("reader");
   const doc = {
-    notices: [], rows: [], body: new Element("body"), activeElement: null,
+    rows: [], body: new Element("body"), activeElement: null,
     getElementById(id) { return id === "reader" ? reader : id === "shell-status" ? this.status : null; },
     status: { textContent: "" },
     getSelection() { return { toString: () => "", rangeCount: 0 }; },
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
-    querySelectorAll(selector) { return selector === "[data-updates]" ? this.notices : selector === "[data-row]" ? this.rows : []; },
-    createElement(tag) {
-      if (tag === "template") {
-        const content = { html: "", querySelector: () => null, querySelectorAll: () => [] };
-        return { content, set innerHTML(value) { content.html = value; } };
-      }
-      return new Element();
-    }
+    querySelectorAll(selector) { return selector === "[data-row]" ? this.rows : []; },
+    createElement: () => new Element()
   };
   globalThis.Element = Element; globalThis.HTMLElement = Element; globalThis.document = doc; globalThis.location = { href: "https://example.test/reader" };
-  return { doc, reader, controller: new FragmentController(doc) };
+  return { doc, reader };
 }
-test("update-never-moves-reader: append leaves DOM, scroll and focus unchanged until apply", () => {
-  const { doc, reader, controller } = dom(); const focus = new Element("focused"); focus.parent = reader; doc.activeElement = focus;
-  controller.receive({ kind: "append", target: "reader", html: "new" });
-  assert.equal(reader.html, "old"); assert.equal(reader.scrollTop, 17); assert.equal(doc.activeElement, focus);
-  assert.equal(doc.notices[0].textContent, "1 new ↓");
-  controller.flush("reader"); assert.equal(reader.html, "old");
-  doc.activeElement = doc.body; controller.flush("reader");
-  assert.equal(reader.html, "oldnew"); assert.equal(reader.scrollTop, reader.scrollHeight); assert.equal(doc.notices.length, 0);
-});
-test("selected rows survive replacement; newest queued replacement wins", () => {
-  const { doc, reader, controller } = dom(); reader.selected = {};
-  controller.receive({ kind: "replace", target: "reader", html: "first" });
-  controller.receive({ kind: "replace", target: "reader", html: "second" });
-  assert.equal(reader.html, "old"); assert.equal(reader.scrollTop, 17);
-  delete reader.selected; doc.activeElement = doc.body; controller.flush("reader");
-  assert.equal(reader.html, "second"); assert.equal(reader.scrollTop, 17);
-});
-test("live follow-at-end appends without taking focus", () => {
-  const { doc, reader, controller } = dom(); reader.dataset.follow = "true"; reader.scrollTop = 200; doc.activeElement = doc.body;
-  controller.receive({ kind: "append", target: "reader", html: "new" });
-  assert.equal(reader.html, "oldnew"); assert.equal(reader.scrollTop, reader.scrollHeight); assert.equal(doc.activeElement, doc.body);
-});
 
 test("the palette matches as the independent vectors say", () => {
   const vectors = JSON.parse(readFileSync(new URL("matcher.json", import.meta.url), "utf8"));
@@ -157,17 +105,6 @@ test("clipboard denial exposes selected text beside target and never reports cop
   assert.equal(source.children[0].value, "A🦋");
   assert.equal(source.children[0].textSelected, true); assert.equal(doc.activeElement, source.children[0]);
 });
-test("board pointer capture pans the native surface and emits domain range", () => {
-  dom();
-  const board = new Element("board"); board.dataset = { pointer: "board", start: "0", end: "100" }; board.scrollLeft = 100; board.scrollTop = 100;
-  boardPointers(board);
-  board.listeners.get("pointerdown")({ target: board, pointerId: 3, clientX: 100, clientY: 20 });
-  board.listeners.get("pointermove")({ pointerId: 3, clientX: 140, clientY: 40 });
-  board.listeners.get("pointerup")({ pointerId: 3 });
-  assert.equal(board.capture, 3); assert.equal(board.scrollLeft, 60); assert.equal(board.scrollTop, 80);
-  assert.deepEqual(board.events[0].detail, { kind: "board", start: -10, end: 90, deltaY: 20, phase: "preview" });
-  assert.equal(board.events[1].detail.phase, "commit"); assert.equal(board.dataset.start, "-10");
-});
 
 test("generated key declaration drives browser dispatch including sequences and modifiers", () => {
   assert.equal(resolveKey("j", false), "next"); assert.equal(resolveKey("k", false), "previous");
@@ -176,105 +113,7 @@ test("generated key declaration drives browser dispatch including sequences and 
   assert.equal(resolveKey("y", false), "copy_menu"); assert.equal(resolveKey("z", false), null);
 });
 
-
-test("oversized windows trim contiguous edges and keep every next row reachable", () => {
-  const rows = Array.from({ length: 1000 }, (_, key) => ({ key, visible: key >= 10 && key < 20, protected: false }));
-  const plan = core.windowTrim(rows, 50, "before");
-  const removed = new Set(plan.remove);
-  const retained = rows.filter(row => !removed.has(row.key)).map(row => row.key);
-  assert.deepEqual(retained, Array.from({ length: 50 }, (_, index) => index + 10));
-  assert.equal(plan.before, true); assert.equal(plan.after, true);
-  // Directional links can fetch before first and after last; there is no middle hole.
-  for (let index = 1; index < retained.length; index++) assert.equal(retained[index], retained[index - 1] + 1);
-});
-test("a protected window boundary stops pruning and preserves the interval to visible rows", () => {
-  const rows = Array.from({ length: 1000 }, (_, key) => ({ key, visible: key >= 10 && key < 20, protected: key === 100 }));
-  const plan = core.windowTrim(rows, 50, "before");
-  const removed = new Set(plan.remove);
-  const retained = rows.filter(row => !removed.has(row.key)).map(row => row.key);
-  assert.deepEqual(retained, Array.from({ length: 91 }, (_, index) => index + 10));
-  assert.ok(retained.includes(100));
-  assert.ok(retained.length > 50, "preserving focus/selection takes precedence over nominal capacity");
-});
-
 const turn = () => new Promise(resolve => setImmediate(resolve));
-function liveReader() {
-  const state = dom(); state.reader.dataset.follow = "true"; state.reader.scrollTop = 200; state.doc.activeElement = state.doc.body;
-  return { ...state, receive: update => state.controller.receive({ target: "reader", ...update }) };
-}
-
-test("a delayed ref retains following appends in their order", async () => {
-  const state = liveReader(); let reply, signal;
-  globalThis.fetch = async (_url, options) => { signal = options.signal; return new Promise(resolve => { reply = resolve; }); };
-  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
-  const p2 = state.receive({ kind: "append", html: "B" });
-  const p3 = state.receive({ kind: "append", html: "C" }); await turn();
-  assert.equal(signal.aborted, false); assert.equal(state.reader.html, "old");
-  reply({ ok: true, text: async () => "newA" }); await Promise.all([p1, p2, p3]);
-  assert.equal(state.reader.html, "newABC");
-});
-test("a newer inline replacement supersedes a ref even if its cancelled transport replies late", async () => {
-  const state = liveReader(); let reply, signal;
-  globalThis.fetch = async (_url, options) => { signal = options.signal; return new Promise(resolve => { reply = resolve; }); };
-  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
-  const p2 = state.receive({ kind: "replace", html: "newC" });
-  const p3 = state.receive({ kind: "append", html: "B" });
-  assert.equal(signal.aborted, true); assert.equal(state.reader.html, "newCB");
-  reply({ ok: true, text: async () => "staleA" }); await Promise.all([p1, p2, p3]);
-  assert.equal(state.reader.html, "newCB");
-});
-test("a newer ref supersedes an older snapshot and keeps its own following append", async () => {
-  const state = liveReader(); let oldReply, oldSignal;
-  globalThis.fetch = async (address, options) => {
-    if (address.searchParams.get("at") === "p1") { oldSignal = options.signal; return new Promise(resolve => { oldReply = resolve; }); }
-    return { ok: true, text: async () => "newC" };
-  };
-  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
-  const p2 = state.receive({ kind: "ref", url: "/fragment?at=p2" });
-  const p3 = state.receive({ kind: "append", html: "B" }); await turn();
-  assert.equal(oldSignal.aborted, true); assert.equal(state.reader.html, "newCB");
-  oldReply({ ok: true, text: async () => "staleA" }); await Promise.all([p1, p2, p3]);
-  assert.equal(state.reader.html, "newCB");
-});
-test("a failed reference rejects and applies neither itself nor later buffered appends", async () => {
-  const state = liveReader();
-  globalThis.fetch = async () => ({ ok: false, status: 503 });
-  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" });
-  const p2 = state.receive({ kind: "append", html: "B" });
-  await Promise.all([assert.rejects(p1, /503/), assert.rejects(p2, /503/)]);
-  assert.equal(state.reader.html, "old");
-});
-test("window pruning keeps the selected row itself after focus leaves it", () => {
-  const { doc } = dom(); doc.activeElement = doc.body;
-  const list = new Element("list"); list.dataset.size = "1";
-  const items = Array.from({ length: 4 }, (_, index) => {
-    const row = new Element(`r${index}`); row.dataset.row = ""; row.parent = list;
-    row.getBoundingClientRect = () => index === 2 ? { top: 10, bottom: 20 } : { top: -20, bottom: -10 };
-    return row;
-  });
-  list.children = [...items]; items[0].setAttribute("aria-selected", "true");
-  assert.equal(protectedTarget(items[0]), true);
-  pruneWindow(list, "https://example.test/window", "before");
-  assert.ok(list.children.includes(items[0])); assert.ok(list.children.includes(items[2]));
-  assert.equal(items[0].getAttribute("aria-selected"), "true");
-});
-test("alternating touch moves use each pointer's own delta and pinch the actual distance", () => {
-  dom(); const board = new Element("board"); board.dataset = { pointer: "board", start: "0", end: "100" }; board.scrollLeft = 100;
-  boardPointers(board);
-  const down = (pointerId, clientX) => board.listeners.get("pointerdown")({ target: board, pointerId, clientX, clientY: 20 });
-  const move = (pointerId, clientX) => board.listeners.get("pointermove")({ pointerId, clientX, clientY: 20 });
-  down(1, 100); down(2, 300); move(1, 90);
-  assert.equal(board.scrollLeft, 110);
-  const first = board.events[0].detail;
-  assert.ok(Math.abs(first.start - 25 / 7) < 1e-10); assert.ok(Math.abs(first.end - 2075 / 21) < 1e-10);
-  move(2, 310); assert.equal(board.scrollLeft, 100);
-  const second = board.events[1].detail;
-  assert.ok(Math.abs((second.end - second.start) - 100 * 200 / 220) < 1e-10);
-  board.listeners.get("pointerup")({ pointerId: 1 }); move(2, 320);
-  assert.equal(board.scrollLeft, 90);
-  const final = board.events.at(-1).detail;
-  assert.ok(Math.abs((final.end - final.start) - (second.end - second.start)) < 1e-10, "remaining finger pans without stale pinch distance");
-});
 test("Enter keeps native row button and secondary-link actions; only row focus opens the primary link", () => {
   const { doc, reader } = dom(); reader.dataset.row = ""; doc.rows = [reader];
   const primary = new Element("primary"); primary.parent = reader; reader.primary = primary;
@@ -291,7 +130,6 @@ test("Enter keeps native row button and secondary-link actions; only row focus o
   const event = { target: reader, key: "Enter", ctrlKey: false, preventDefault() { this.defaultPrevented = true; } };
   keydown(event); assert.equal(event.defaultPrevented, true); assert.equal(primary.clicks, 1);
 });
-
 
 function press(doc, element, key) {
   doc.activeElement = element;
@@ -337,27 +175,20 @@ test("reopening the palette never offers the previous selection's actions", () =
   assert.equal(palette.open, true); assert.equal(replied, true);
   assert.equal(actions.html, "", "row A's actions are gone while row B's are fetched");
 });
-test("Ctrl-Enter and the button submit an editor's form the same way", async () => {
+test("a form's submit button runs its action through the form, and a loose one on click", async () => {
   const { doc } = dom();
   const button = new Element("send", "button");
   button.dataset.action = JSON.stringify({ label: "Send", operation: "note", route: "/v1/note", request: "{}", write: true, availability: { state: "disabled", reason: "read-only session" } });
-  const form = new Element("form", "form"); let submitter;
-  form.querySelector = selector => selector.includes('button[type="submit"]') ? button : null;
-  form.requestSubmit = value => { submitter = value; };
-  button.form = form; button.type = "submit"; button.parent = form;
-  const text = new Element("text", "textarea"); text.parent = form;
-  const event = { key: "Enter", ctrlKey: true, target: text, preventDefault() { this.defaultPrevented = true; } };
-  editorKeydown(event, new Element("editor", "shell-editor"));
-  assert.equal(event.defaultPrevented, true); assert.equal(submitter, button, "the keyboard submits through the form's own button");
+  button.form = new Element("form", "form"); button.type = "submit";
   button.closest = () => button;
-  assert.equal(clickedAction(button), null, "a click on the button also submits through the form");
+  assert.equal(clickedAction(button), null, "a click on the button submits through the form");
   const submit = { submitter: button, preventDefault() { this.defaultPrevented = true; } };
   submitAction(submit); await turn();
   assert.equal(submit.defaultPrevented, true); assert.equal(doc.status.textContent, "Send: read-only session");
   const loose = new Element("loose", "button"); loose.dataset.action = button.dataset.action; loose.closest = () => loose;
   assert.equal(clickedAction(loose).label, "Send", "an action outside a form still runs on click");
 });
-test("an editor's fields travel as the action's arguments", () => {
+test("a form's fields travel as the action's arguments", () => {
   const request = JSON.stringify({ operation: "note", arguments: { target: "row-1", text: "" }, request_id: "r1" });
   const sent = JSON.parse(withFields(request, [["text", "typed words"], ["tags", "a"], ["tags", "b"]]));
   assert.deepEqual(sent.arguments, { target: "row-1", text: "typed words", tags: ["a", "b"] });

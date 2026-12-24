@@ -69,10 +69,6 @@ td.number,th.number{text-align:right;font-variant-numeric:tabular-nums}
 .table-scroll tr:last-child>td{border-bottom:0}
 article,[data-row]{scroll-margin-block:var(--space-4)}
 [data-row][aria-selected=true]{box-shadow:inset 3px 0 var(--accent);background:var(--surface-sunk)}
-shell-window{display:block;max-height:70vh;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
-[data-window-sentinel]{display:block;padding:var(--space-3)}
-[data-follow]{overflow-anchor:none}
-[data-updates]{position:sticky;bottom:var(--space-2);display:block;margin-inline:auto;z-index:1}
 
 /* Chips: text first, at most one row in a header. */
 .chip{display:inline-block;border:1px solid var(--line);border-radius:var(--radius);padding:0 .35rem;font-size:var(--text-xs);color:var(--muted-ink);white-space:nowrap}
@@ -122,11 +118,7 @@ dialog input{display:block;width:100%;margin-block:var(--space-2) var(--space-3)
 [data-missing]{background-image:var(--missing-pattern);min-height:1rem}
 
 /* Elements */
-shell-board{display:block;touch-action:none;user-select:none;overflow:auto}
-shell-board [data-row]{user-select:text}
-shell-copy,shell-editor{display:block}
-shell-preview{display:inline}
-.preview-panel{position:fixed;inset:auto;margin:0;max-width:min(400px,calc(100vw - 16px));max-height:50vh;overflow:auto;padding:var(--space-3);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+shell-copy{display:block}
 .visually-hidden,.skip:not(:focus){position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .skip:focus{display:block;padding:var(--space-3)}
 [hidden]{display:none!important}

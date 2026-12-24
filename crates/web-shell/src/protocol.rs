@@ -34,31 +34,6 @@ impl CopyTarget {
     }
 }
 
-/// `target` is an element ID, not a selector. Ref URLs must be same-origin.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "typescript", derive(TS))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum FragmentUpdate {
-    Append { target: String, html: String },
-    Replace { target: String, html: String },
-    Ref { target: String, url: String },
-}
-impl FragmentUpdate {
-    /// Reuse exactly the view function used for a full page.
-    pub fn replace<A>(target: impl Into<String>, answer: &A, view: &impl crate::View<A>) -> Self {
-        Self::Replace {
-            target: target.into(),
-            html: view.render(answer).into_string(),
-        }
-    }
-    pub fn append<A>(target: impl Into<String>, answer: &A, view: &impl crate::View<A>) -> Self {
-        Self::Append {
-            target: target.into(),
-            html: view.render(answer).into_string(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(deny_unknown_fields)]
@@ -133,7 +108,6 @@ pub fn typescript() -> String {
         crate::keys::KeyBinding::decl(),
         CopyForm::decl(),
         CopyTarget::decl(),
-        FragmentUpdate::decl(),
         Completion::decl(),
         Availability::decl(),
         Action::decl(),

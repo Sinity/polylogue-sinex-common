@@ -21,10 +21,6 @@ export class LatestRequest {
   cancel(key: string): void { this.current.get(key)?.controller.abort(); this.current.delete(key); }
   abortAll(): void { for (const request of this.current.values()) request.controller.abort(); this.current.clear(); }
 }
-export interface ReaderState { following: boolean; atEnd: boolean; protected: boolean }
-export function shouldHold(kind: "append" | "replace", state: ReaderState): boolean {
-  return state.protected || (kind === "append" && (!state.following || !state.atEnd));
-}
 /** Subsequence score, checked by `tests/matcher.json`. */
 export function matchScore(query: string, label: string): number | null {
   const needle = Array.from(query.toLowerCase());
@@ -40,14 +36,6 @@ export function matchScore(query: string, label: string): number | null {
   }
   return score - (haystack.length - needle.length) / 1000;
 }
-export function nearEnd(scrollTop: number, height: number, total: number): boolean { return total - scrollTop - height <= 2; }
-export function pointerRange(start: number, end: number, width: number, delta: number, scale: number, fraction: number): [number, number] {
-  const span = end - start;
-  const nextSpan = span / scale;
-  const anchor = start + fraction * span;
-  const nextStart = anchor - fraction * nextSpan - delta / Math.max(1, width) * span;
-  return [nextStart, nextStart + nextSpan];
-}
 export function sameOrigin(value: string, base: string): URL {
   const url = new URL(value, base);
   if (url.origin !== new URL(base).origin || !["http:", "https:"].includes(url.protocol)) throw new Error("Operation URL must be on this origin");
@@ -60,22 +48,4 @@ export async function copyText(text: string, clipboard: ClipboardPort | undefine
     await clipboard.writeText(text);
     return { copied: true, characters: Array.from(text).length };
   } catch { return { copied: false, characters: Array.from(text).length }; }
-}
-
-/** Remove only contiguous outer edges. A protected/visible boundary stops that edge;
- * rows between surviving anchors are never skipped and remain reachable in order. */
-export function windowTrim<T>(rows: Array<{ key: T; visible: boolean; protected: boolean }>, maximum: number, preferred: "before" | "after"): { remove: T[]; before: boolean; after: boolean } {
-  const remaining = [...rows];
-  const remove: T[] = [];
-  const result = { remove, before: false, after: false };
-  const edges: Array<"before" | "after"> = [preferred, preferred === "before" ? "after" : "before"];
-  for (const edge of edges) {
-    while (remaining.length > maximum) {
-      const row = edge === "before" ? remaining[0] : remaining.at(-1);
-      if (!row || row.visible || row.protected) break;
-      remove.push(row.key); result[edge] = true;
-      if (edge === "before") remaining.shift(); else remaining.pop();
-    }
-  }
-  return result;
 }

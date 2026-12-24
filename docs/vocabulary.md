@@ -203,10 +203,8 @@ mechanic and nothing else in the shared crates.
 | Name | Meaning |
 |---|---|
 | token | a named value of the shared visual language (`--surface`, `--failure-ink` …) |
-| shell | the shared TypeScript that carries keys, palette, copy, fragments and windowed lists |
-| element | one shell behaviour as a custom element (`<shell-window>`, `<shell-copy>` …) wrapping markup that works without script |
-| fragment | server-rendered HTML for part of a page |
-| preview | a fragment of the same view shown on hover or focus |
+| shell | the shared TypeScript that carries keys, palette and copy |
+| element | one shell behaviour as a custom element (`<shell-copy>`) wrapping markup that works without script |
 | page frame | the page layout: header, rails, main column, status strip, footer |
 | inspector | the right rail showing the facts of the page or the focused target |
 | palette | the list of every action available for the current selection |

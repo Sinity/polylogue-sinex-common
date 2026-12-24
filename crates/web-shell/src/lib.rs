@@ -11,5 +11,5 @@ pub use command_surface::ValueState;
 pub use frame::{Counterpart, Frame, Navigation, Product, View};
 
 pub use maud::{Markup, html};
-pub use protocol::{CopyForm, CopyTarget, FragmentUpdate, encode_url_component};
+pub use protocol::{CopyForm, CopyTarget, encode_url_component};
 pub use values::value_cell;

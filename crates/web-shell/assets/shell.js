@@ -27,9 +27,6 @@ var LatestRequest = class {
     this.current.clear();
   }
 };
-function shouldHold(kind, state) {
-  return state.protected || kind === "append" && (!state.following || !state.atEnd);
-}
 function matchScore(query, label) {
   const needle = Array.from(query.toLowerCase());
   const haystack = Array.from(label.toLowerCase());
@@ -50,16 +47,6 @@ function matchScore(query, label) {
   }
   return score - (haystack.length - needle.length) / 1e3;
 }
-function nearEnd(scrollTop, height, total) {
-  return total - scrollTop - height <= 2;
-}
-function pointerRange(start, end, width, delta, scale, fraction) {
-  const span = end - start;
-  const nextSpan = span / scale;
-  const anchor = start + fraction * span;
-  const nextStart = anchor - fraction * nextSpan - delta / Math.max(1, width) * span;
-  return [nextStart, nextStart + nextSpan];
-}
 function sameOrigin(value, base) {
   const url2 = new URL(value, base);
   if (url2.origin !== new URL(base).origin || !["http:", "https:"].includes(url2.protocol)) throw new Error("Operation URL must be on this origin");
@@ -73,23 +60,6 @@ async function copyText(text, clipboard) {
   } catch {
     return { copied: false, characters: Array.from(text).length };
   }
-}
-function windowTrim(rows2, maximum, preferred) {
-  const remaining = [...rows2];
-  const remove = [];
-  const result = { remove, before: false, after: false };
-  const edges = [preferred, preferred === "before" ? "after" : "before"];
-  for (const edge of edges) {
-    while (remaining.length > maximum) {
-      const row = edge === "before" ? remaining[0] : remaining.at(-1);
-      if (!row || row.visible || row.protected) break;
-      remove.push(row.key);
-      result[edge] = true;
-      if (edge === "before") remaining.shift();
-      else remaining.pop();
-    }
-  }
-  return result;
 }
 
 // typescript/types.ts
@@ -161,10 +131,6 @@ async function refreshActions(route) {
 function selectedText() {
   return Boolean(document.getSelection()?.toString());
 }
-function protectedTarget(element) {
-  const active = document.activeElement;
-  return Boolean(heldRow && (element === heldRow || element.contains(heldRow))) || active !== document.body && active !== element && Boolean(active && element.contains(active)) || active === element || element.getAttribute("aria-selected") === "true" || Boolean(one('[aria-selected="true"]', element)) || Boolean(selectedText() && document.getSelection()?.containsNode(element, true));
-}
 function rows(root = document) {
   return all("[data-row]", root).filter((row) => !row.hidden);
 }
@@ -185,104 +151,6 @@ function openRow() {
   const row = focusedRow();
   one("a[data-open], a", row ?? document)?.click();
 }
-var FragmentController = class {
-  constructor(doc = document) {
-    this.doc = doc;
-  }
-  pending = /* @__PURE__ */ new Map();
-  revisions = /* @__PURE__ */ new Map();
-  resolving = /* @__PURE__ */ new Map();
-  receive(update) {
-    const element = this.doc.getElementById(update.target);
-    if (!(element instanceof HTMLElement)) return Promise.resolve();
-    let revision = this.revisions.get(update.target) ?? 0;
-    if (update.kind !== "append") {
-      this.revisions.set(update.target, ++revision);
-      requests.cancel(`fragment:${update.target}`);
-      this.resolving.delete(update.target);
-    }
-    const preceding = this.resolving.get(update.target);
-    if (update.kind === "ref" || preceding) {
-      const currentRevision = revision;
-      const current = () => (this.revisions.get(update.target) ?? 0) === currentRevision;
-      const work = (preceding ?? Promise.resolve()).then(async () => {
-        if (!current()) return;
-        if (update.kind === "ref") {
-          const applied = await requests.run(`fragment:${update.target}`, async (signal) => {
-            const response = await fetch(url(update.url), { signal, credentials: "same-origin", headers: { Accept: "text/html" } });
-            if (!response.ok) throw new Error(`Fragment unavailable (${response.status})`);
-            return response.text();
-          }, (html) => {
-            if (current()) this.rendered(element, { kind: "replace", target: update.target, html });
-          });
-          if (!applied && current()) throw new Error("Fragment request interrupted. Reload the view.");
-        } else this.rendered(element, update);
-      }).catch((error) => {
-        if (current()) throw error;
-      });
-      const finished = work.finally(() => {
-        if (this.resolving.get(update.target) === finished) this.resolving.delete(update.target);
-      });
-      this.resolving.set(update.target, finished);
-      return finished;
-    }
-    this.rendered(element, update);
-    return Promise.resolve();
-  }
-  rendered(element, update) {
-    const reader = element.closest("[data-follow]") ?? element;
-    const state = { following: reader.dataset.follow === "true", atEnd: nearEnd(reader.scrollTop, reader.clientHeight, reader.scrollHeight), protected: protectedTarget(element) };
-    if (this.pending.has(update.target) || shouldHold(update.kind, state)) {
-      const pending = this.pending.get(update.target) ?? [];
-      if (update.kind === "replace") {
-        const previous = pending.findIndex((item) => item.kind === "replace");
-        if (previous >= 0) pending.splice(previous, 1);
-      }
-      pending.push(update);
-      this.pending.set(update.target, pending);
-      this.notice(element, pending.length, update.kind === "append");
-    } else this.apply(element, update, state.following && state.atEnd);
-  }
-  notice(element, count, append) {
-    let button = all("[data-updates]").find((button2) => button2.dataset.updates === element.id);
-    if (!button) {
-      button = this.doc.createElement("button");
-      button.type = "button";
-      button.dataset.updates = element.id;
-      button.addEventListener("click", () => this.flush(element.id));
-      element.after(button);
-    }
-    button.textContent = append ? `${count} new \u2193` : `${count} updates \xB7 apply`;
-  }
-  flush(id) {
-    const element = this.doc.getElementById(id);
-    if (!(element instanceof HTMLElement)) return;
-    if (protectedTarget(element)) {
-      status("Move focus out of the updated item and clear its selection to apply updates.");
-      return;
-    }
-    for (const update of this.pending.get(id) ?? []) {
-      if (update.kind !== "ref") this.apply(element, update, update.kind === "append");
-    }
-    this.pending.delete(id);
-    all("[data-updates]").find((button) => button.dataset.updates === id)?.remove();
-  }
-  /** Inserted shell elements connect themselves. */
-  apply(element, update, follow) {
-    const reader = element.closest("[data-follow]") ?? element;
-    const scroll = reader.scrollTop;
-    const template = this.doc.createElement("template");
-    template.innerHTML = update.html;
-    if (activeContent(template.content)) {
-      status("Fragment contains unsupported active content.");
-      return;
-    }
-    if (update.kind === "append") element.append(template.content);
-    else element.replaceChildren(template.content);
-    reader.scrollTop = follow ? reader.scrollHeight : scroll;
-  }
-};
-var fragments = typeof document === "undefined" ? null : new FragmentController();
 var copySource = null;
 async function copyTarget(source, formIndex) {
   const value = JSON.parse(source.dataset.copy ?? "null");
@@ -357,8 +225,7 @@ function withFields(request, fields) {
 }
 async function submit(action, signal, fields = []) {
   const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: withFields(action.request, fields) });
-  if (!response.ok) throw new Error(`${action.label} failed (${response.status}). Editor text is retained.`);
-  return await response.text();
+  if (!response.ok) throw new Error(`${action.label} failed (${response.status}). The form keeps its text.`);
 }
 async function runAction(action, fields = []) {
   const reason = "reason" in action.availability ? action.availability.reason : action.availability.state;
@@ -370,12 +237,8 @@ async function runAction(action, fields = []) {
     location.assign(url(action.href ?? action.route).href);
     return;
   }
-  await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal, fields), (html) => {
+  await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal, fields), () => {
     status(`${action.label} completed`);
-    if (html.trimStart().startsWith("<")) {
-      const selected = heldRow ?? focusedRow();
-      if (selected?.id) void fragments?.receive({ kind: "replace", target: selected.id, html }).catch(report);
-    }
     dialog("palette")?.close();
   });
 }
@@ -396,7 +259,6 @@ function keydown(event) {
       one("summary", disclosure)?.focus();
     }
     for (const row of all('[aria-selected="true"]')) row.setAttribute("aria-selected", "false");
-    element?.closest("shell-editor")?.setAttribute("hidden", "");
     prefix = "";
     return;
   }
@@ -534,211 +396,10 @@ function keydown(event) {
     }
   }
 }
-function enhanceWindow(list) {
-  let previousScroll = list.scrollTop;
-  list.addEventListener("scroll", () => {
-    const direction = list.scrollTop >= previousScroll ? "after" : "before";
-    previousScroll = list.scrollTop;
-    const route = list.dataset.windowRoute ?? one("[data-window-before], [data-window-after]", list)?.href;
-    if (route) pruneWindow(list, route, direction === "after" ? "before" : "after");
-    if (list.scrollTop < list.clientHeight / 2) void windowPage(list, "before").catch(report);
-    else if (list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight / 2) void windowPage(list, "after").catch(report);
-  }, { passive: true });
-}
-var paging = /* @__PURE__ */ new WeakSet();
-async function windowPage(list, direction) {
-  if (paging.has(list)) return;
-  const link = one(`[data-window-${direction}]`, list);
-  if (!link) return;
-  paging.add(list);
-  try {
-    const existing = rows(list);
-    const anchor = direction === "before" ? existing[0] : existing.at(-1);
-    if (!anchor?.dataset.anchor) return;
-    const address = url(link.href);
-    address.searchParams.set("anchor", anchor.dataset.anchor);
-    address.searchParams.set("direction", direction);
-    await requests.run(`window:${list.id}`, async (signal) => {
-      const response = await fetch(address, { signal, credentials: "same-origin", headers: { Accept: "text/html" } });
-      if (!response.ok) throw new Error(`Window unavailable (${response.status})`);
-      return await response.text();
-    }, (html) => {
-      const top = anchor.getBoundingClientRect().top;
-      const template = document.createElement("template");
-      template.innerHTML = html;
-      if (activeContent(template.content)) throw new Error("Window contains unsupported active content");
-      const incoming = rows(template.content);
-      const known = new Set(rows(list).map((row) => row.dataset.anchor));
-      for (const row of incoming) if (known.has(row.dataset.anchor)) row.remove();
-      if (direction === "before") list.prepend(template.content);
-      else list.append(template.content);
-      link.remove();
-      list.scrollTop += anchor.getBoundingClientRect().top - top;
-      list.dataset.windowRoute = link.href;
-      pruneWindow(list, link.href, direction === "after" ? "before" : "after");
-    });
-  } finally {
-    paging.delete(list);
-  }
-}
-function pruneWindow(list, route, preferred) {
-  const box = list.getBoundingClientRect();
-  const candidates = rows(list).map((row) => {
-    const rect = row.getBoundingClientRect();
-    return { key: row, visible: rect.bottom > box.top && rect.top < box.bottom, protected: protectedTarget(row) };
-  });
-  const anchor = candidates.find((row) => row.visible)?.key;
-  const top = anchor?.getBoundingClientRect().top;
-  const maximum = Math.max(1, Number(list.dataset.size) || 200);
-  const plan = windowTrim(candidates, maximum, preferred);
-  plan.remove.forEach((row) => row.remove());
-  for (const edge of ["before", "after"]) {
-    if (!plan[edge] || one(`[data-window-${edge}]`, list)) continue;
-    const link = document.createElement("a");
-    link.href = route;
-    link.dataset[edge === "before" ? "windowBefore" : "windowAfter"] = "";
-    link.dataset.windowSentinel = "";
-    link.textContent = `Load ${edge}`;
-    if (edge === "before") list.prepend(link);
-    else list.append(link);
-  }
-  if (anchor && top !== void 0) list.scrollTop += anchor.getBoundingClientRect().top - top;
-}
-function boardPointers(element) {
-  const positions = /* @__PURE__ */ new Map();
-  let start = 0, end = 1;
-  const distance = () => {
-    const [first, second] = [...positions.values()];
-    return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : void 0;
-  };
-  const range = () => {
-    start = Number(element.dataset.start ?? 0);
-    end = Number(element.dataset.end ?? 1);
-  };
-  const publish = (phase, deltaY = 0) => {
-    element.dispatchEvent(new CustomEvent("shell:pointer", { bubbles: true, detail: { kind: "board", start, end, deltaY, phase } }));
-    if (phase === "commit" && element.dataset.route && element.id) {
-      const address = url(element.dataset.route);
-      address.searchParams.set("start", String(start));
-      address.searchParams.set("end", String(end));
-      void fragments?.receive({ kind: "ref", target: element.id, url: address.href }).catch(report);
-    }
-  };
-  element.addEventListener("pointerdown", (event) => {
-    if (event.target.closest("a,button,input,textarea,select,[contenteditable], [data-row]")) return;
-    if (positions.size === 0) range();
-    positions.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    element.setPointerCapture(event.pointerId);
-  });
-  element.addEventListener("pointermove", (event) => {
-    const previous = positions.get(event.pointerId);
-    if (!previous) return;
-    const previousDistance = distance();
-    positions.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const nextDistance = distance();
-    const scale = nextDistance && previousDistance ? nextDistance / previousDistance : 1;
-    const deltaX = event.clientX - previous.x;
-    const deltaY = event.clientY - previous.y;
-    const box = element.getBoundingClientRect();
-    [start, end] = pointerRange(start, end, box.width, deltaX, scale, (event.clientX - box.left) / Math.max(1, box.width));
-    element.scrollLeft -= deltaX;
-    element.scrollTop -= deltaY;
-    publish("preview", deltaY);
-  });
-  const finish = (event) => {
-    if (!positions.has(event.pointerId)) return;
-    positions.delete(event.pointerId);
-    element.dataset.start = String(start);
-    element.dataset.end = String(end);
-    publish("commit");
-  };
-  element.addEventListener("pointerup", finish);
-  element.addEventListener("pointercancel", finish);
-  element.addEventListener("wheel", (event) => {
-    if (!event.ctrlKey) return;
-    event.preventDefault();
-    range();
-    const box = element.getBoundingClientRect();
-    [start, end] = pointerRange(start, end, box.width, 0, Math.exp(Math.max(-4, Math.min(4, -event.deltaY / 500))), (event.clientX - box.left) / Math.max(1, box.width));
-    element.dataset.start = String(start);
-    element.dataset.end = String(end);
-    publish("commit");
-  }, { passive: false });
-}
-function previewElement() {
-  return class ShellPreview extends HTMLElement {
-    timer;
-    panel = null;
-    connectedCallback() {
-      const show = () => {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => void this.show().catch(report), 350);
-      };
-      const hide = () => {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => this.hide(), 150);
-      };
-      this.addEventListener("pointerenter", show);
-      this.addEventListener("focusin", show);
-      this.addEventListener("pointerleave", hide);
-      this.addEventListener("focusout", hide);
-    }
-    disconnectedCallback() {
-      clearTimeout(this.timer);
-      this.hide();
-    }
-    async show() {
-      const route = this.dataset.route;
-      if (!route) return;
-      await requests.run(`preview:${route}`, async (signal) => {
-        const response = await fetch(url(route), { signal, credentials: "same-origin", headers: { Accept: "text/html" } });
-        if (!response.ok) throw new Error(`Preview unavailable (${response.status})`);
-        return await response.text();
-      }, (html) => {
-        const template = document.createElement("template");
-        template.innerHTML = html;
-        if (activeContent(template.content)) throw new Error("Preview contains unsupported active content");
-        const panel = this.panel ?? document.createElement("div");
-        panel.className = "preview-panel";
-        panel.setAttribute("popover", "manual");
-        panel.replaceChildren(template.content);
-        if (!this.panel) {
-          this.append(panel);
-          this.panel = panel;
-        }
-        const box = this.getBoundingClientRect();
-        panel.style.left = `${Math.max(8, Math.min(box.left, innerWidth - 400))}px`;
-        panel.style.top = `${box.bottom + 4}px`;
-        panel.showPopover();
-      });
-    }
-    hide() {
-      if (this.panel?.matches(":popover-open")) this.panel.hidePopover();
-    }
-  };
-}
 function defineElements() {
   const define = (name, constructor) => {
     if (!customElements.get(name)) customElements.define(name, constructor);
   };
-  define("shell-window", class extends HTMLElement {
-    started = false;
-    connectedCallback() {
-      if (!this.started) {
-        this.started = true;
-        enhanceWindow(this);
-      }
-    }
-  });
-  define("shell-board", class extends HTMLElement {
-    started = false;
-    connectedCallback() {
-      if (!this.started) {
-        this.started = true;
-        boardPointers(this);
-      }
-    }
-  });
   define("shell-copy", class extends HTMLElement {
     started = false;
     connectedCallback() {
@@ -754,23 +415,6 @@ function defineElements() {
       });
     }
   });
-  define("shell-editor", class extends HTMLElement {
-    started = false;
-    connectedCallback() {
-      if (this.started) return;
-      this.started = true;
-      this.addEventListener("keydown", (event) => editorKeydown(event, this));
-    }
-  });
-  define("shell-preview", previewElement());
-}
-var DEFAULT_SUBMIT = 'button:not([type]),button[type="submit"],input[type="submit"]';
-function editorKeydown(event, editor) {
-  if (event.key !== "Enter" || !event.ctrlKey) return;
-  const form = event.target.closest("form") ?? one("form", editor);
-  if (!form) return;
-  event.preventDefault();
-  form.requestSubmit(one(DEFAULT_SUBMIT, form));
 }
 function submitAction(event) {
   const action = event.submitter?.dataset.action;
@@ -832,15 +476,6 @@ function boot() {
       event.preventDefault();
       void runAction(action).catch(report);
     }
-    const follow = element?.closest("[data-toggle-follow]");
-    if (follow) {
-      const reader = document.getElementById(follow.dataset.toggleFollow ?? "");
-      if (reader) {
-        reader.dataset.follow = reader.dataset.follow === "true" ? "false" : "true";
-        follow.setAttribute("aria-pressed", String(reader.dataset.follow === "true"));
-        if (reader.dataset.follow === "true") fragments?.flush(reader.id);
-      }
-    }
   });
   one("#palette-query")?.addEventListener("input", paletteFilter);
   const query = one("[data-query]");
@@ -885,16 +520,10 @@ if (typeof document !== "undefined") {
   else boot();
 }
 export {
-  FragmentController,
-  boardPointers,
   clickedAction,
   copyTarget,
-  editorKeydown,
-  enhanceWindow,
   keydown,
   openDialog,
-  protectedTarget,
-  pruneWindow,
   rememberShortcuts,
   resolveKey,
   restoreShortcuts,

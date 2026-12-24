@@ -7,7 +7,6 @@ export type KeyBinding = { key: string, prefix: string | null, ctrl: boolean, ac
 picker: string | null, label: string, };
 export type CopyForm = { label: string, text: string, };
 export type CopyTarget = { label: string, forms: Array<CopyForm>, };
-export type FragmentUpdate = { "kind": "append", target: string, html: string, } | { "kind": "replace", target: string, html: string, } | { "kind": "ref", target: string, url: string, };
 export type Completion = { value: string, label: string, };
 export type Availability = { "state": "enabled" } | { "state": "disabled", reason: string, } | { "state": "partial", reason: string, } | { "state": "loading" } | { "state": "unavailable", reason: string, };
 export type Action = { operation: string, label: string, cli: string, key: string | null, route: string, write: boolean, availability: Availability, request: string,
