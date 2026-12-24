@@ -9,23 +9,21 @@ shows which product it belongs to.
 ## Rendering model
 
 - **The daemon renders HTML** with maud, from the same typed answers the CLI
-  and MCP render. A view is a Rust function over an answer; a live update is
-  a fragment rendered by the same function, so a live row and a reloaded row
-  cannot differ. The browser never assembles a view from JSON.
+  and MCP render. A view is a Rust function over an answer; a
+  fragment is rendered by the same function, so a replaced row and a reloaded
+  row cannot differ. The browser never assembles a view from JSON.
 - **Pages are documents with controls**: ordinary links and GET forms; every
   write is a POST of an operation-table request (see
   [command-surface](../command-surface/README.md)). There is no web-only endpoint.
 - **One TypeScript shell** carries the behaviour the server cannot: the key
-  table and palette, the copy menu, live fragments over one connection per
-  browser, follow-at-end, windowed lists, aborting superseded requests, the
-  client-drawn timeline, decision cards, previews and seen marks. Each
+  table and palette, the copy menu, fragments, follow-at-end, windowed lists,
+  aborting superseded requests and previews. Each
   behaviour is an autonomous custom element wrapping server-rendered markup
   (see [Elements](#elements)); keys, the palette and navigation are global
   controllers. Custom elements give each behaviour a lifecycle (connect,
-  disconnect) that fragment swaps and lanes need, without a framework.
+  disconnect) that fragment swaps need, without a framework.
   The shell is checked by `tsc --strict` and bundled by `esbuild`. The built
-  `shell.js` and `feed-worker.js` are committed, and a check rebuilds them
-  and fails on any difference, so neither product needs a TypeScript step to
+  `shell.js` is committed, and a check rebuilds it and fails on any difference, so neither product needs a TypeScript step to
   build. There is no npm, no framework and no third-party script at run
   time.
 - **Every view works without script.** The markup inside each element is the
@@ -37,15 +35,12 @@ shows which product it belongs to.
 - **One content security policy** on every route:
   `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`.
   No inline script or style attribute, no `eval`, no WebAssembly. Fonts are
-  served by the daemon; nothing is fetched from another origin. The feed
-  worker is allowed by `script-src 'self'` (the `worker-src` fallback), and
-  its own response carries the same policy.
+  served by the daemon; nothing is fetched from another origin.
 - The TypeScript types for the few JSON values the shell reads are generated
   from the Rust types.
 
 The crate provides the maud helpers both products use (the page frame, value-state
-cells, copy-target attributes, the unavailable panel, event framing for
-fragments), the security and asset headers, and a handler that serves
+cells, copy-target attributes, the unavailable panel), the security and asset headers, and a handler that serves
 `tokens.css`, `shell.css`, `shell.js` and the fonts.
 
 ## Visual language
@@ -157,25 +152,16 @@ another meaning.
 | `g` then a letter | go to a section (the letters are the product's navigation) | everywhere |
 | `g n` | go to the notices list | everywhere, reserved in both products |
 | `g o` | go to this view in the other product, or say why there is none | everywhere, reserved in both products |
-| `j` / `k`, `↓` / `↑` | next / previous row, hit, item or timeline shape | lists, timelines |
-| `gg` / `G` | top / bottom | lists, timelines |
-| `Enter` | open the focused row or shape; on a row holding a card, enter the card | everywhere |
+| `j` / `k`, `↓` / `↑` | next / previous row, hit or item | lists |
+| `gg` / `G` | top / bottom | lists |
+| `Enter` | open the focused row | everywhere |
 | `x` | toggle selection | lists |
 | `*` | select all visible | lists |
 | `y` / `Y` | copy menu / copy the default form; `y c` copies the page's CLI command | everywhere |
 | `n` / `N` | next / previous match of the active find | lists, readers |
-| `←` / `→` | pan earlier / later | timelines |
-| `-` / `=` | zoom out / in | timelines |
-| `Esc` | leave a card; close a disclosure, palette or editor; clear the selection | everywhere |
+| `Esc` | close a disclosure, palette or editor; clear the selection | everywhere |
 
-`keys::KEYS` declares the table, each binding with its place. Timeline keys act
-only while focus is inside a timeline; elsewhere the browser keeps them.
-
-**Layers, not modes.** Global keys work everywhere. A focused decision card
-(see [Cards](#cards)) is a layer: `Enter` enters it and `Esc` leaves it, and
-while it is entered the keys shown on its buttons come before the shared
-table. No keystroke made while moving through a list reaches a card's
-actions.
+`keys::KEYS` declares the table.
 
 **A product's own keys** must not take a shared key (`g n` and `g o`
 included), and an act both products have should take the same key. Nothing
@@ -207,30 +193,15 @@ Bytes a browser cannot place on the clipboard (exact bytes, non-text types)
 are offered through a product operation that writes them with the desktop's
 clipboard service.
 
-## Live updates
+## Fragments
 
-- **One event connection per browser.** Browsers allow about six HTTP/1.1
-  connections per host and an event stream holds one for its whole life, so
-  streams per tab, lane and preview would exhaust the pool. The shell runs a
-  feed hub in a SharedWorker: one connection per product per browser
-  profile, carrying the union of every tab's subscriptions. Where
-  SharedWorker is unavailable, each tab runs the same hub itself and holds one
-  stream.
-- Events are framed as in
-  [command-surface](../command-surface/README.md#server-sent-events). Payloads are
-  `append` (a fragment for an open list that asked for it), `replace` (a
-  fragment for a target) or `ref` (a changed reference whose fragments the
-  shell refetches).
-- A page declares what it follows with `<shell-feed>` elements (a
-  reference, a saved query or a product stream such as `waiting`); a lane or
-  fragment that brings its own feed subscribes on insertion and unsubscribes
-  on removal. The server filters by reference and refuses by name a
-  subscription it cannot evaluate.
 - **Updates never move the reader.** A reader appends only while following
   and scrolled to the end, and otherwise shows "N new ↓"; a list holds
   reordering while a row has focus and shows "N updates · apply"; selection
   and focus are never removed by an update.
-- Hidden tabs unsubscribe and refresh on return.
+- A tab that is hidden aborts its requests.
+- An `append` adds rows to an open list, a `replace` carries a target's new
+  contents, and a `ref` names the same-origin URL they are fetched from.
 - A newer request aborts the older one, and a stale reply never overwrites a
   newer selection.
 - Long lists are windowed: the shell keeps a window of rows in the DOM and
@@ -243,101 +214,16 @@ Each element wraps server-rendered markup that works on its own.
 | Element | Without script | With the shell |
 |---|---|---|
 | `<shell-window data-size>` | a list with ordinary pagination links (`data-window-before`, `data-window-after`) | keeps about `data-size` rows in the DOM and fetches by anchor while scrolling |
-| `<shell-feed>` | nothing | follows one subscription through the feed hub ([Live protocol](#live-protocol)) |
 | `<shell-copy data-copy>` | the target's text | the copy menu and feedback |
-| `<shell-timeline>` | a table of the series and links that pan and zoom | the client-drawn timeline ([Timeline](#timeline)) |
 | `<shell-board data-start data-end>` | the board's markup | drag scroll and pinch or Control-wheel zoom, as `shell:pointer` events |
-| `<shell-card>` | forms | a key layer ([Cards](#cards)) |
-| `<shell-seen>` | a "mark as seen" form | the seen-mark write, sent once when shown ([Seen marks](#seen-marks)) |
 | `<shell-preview data-route>` | a link | a preview popover of the same view's preview part, fetched on hover or focus |
 | `<shell-editor>` | a form | `Esc` closes it keeping its text; `Ctrl-Enter` submits it through its default button; its named fields are sent as the action's arguments |
-
-## Timeline
-
-One timeline element serves both products. It is drawn in the client from a
-typed series, because server-rendered images per zoom step cannot pan and zoom
-continuously; it holds geometry and references, never record text. The rows,
-previews and tables under a selection stay server-rendered.
-
-- A **lane** is a named query whose rows carry a time or an interval, with a
-  render and an optional grouping field (`timeline::Lane`). It is a timeline
-  row; a grouped lane draws one row per group value.
-- A **series row** is `(lane, group, start, shape)`, where the shape is an
-  `interval` (end, label, agency, reference, URL), a `point` (label, agency,
-  reference, URL) or a `count` (end, number of rows). Times are milliseconds
-  since the epoch; agency is operator, agent or unknown. A state is an
-  interval with a label.
-- **Fitting.** `Series::fit` fits rows to a window and a drawn width. An
-  interval or count at least `minimum_pixels` wide is kept; narrower rows of
-  one lane and group that start in the same bin become one count row, and a
-  narrow row alone in its bin is kept. Bins are the smallest power of two
-  milliseconds at least `minimum_pixels` wide, aligned to the epoch, so a bin
-  lies inside one bin of every coarser zoom level and panning never moves a
-  bin boundary. The product serves its series from its own read model
-  (Polylogue from its session buckets and item index, Sinex from its tiles)
-  and fits them here.
-- **Days.** `Series::fit` takes the product's day setting, `Days` (an IANA
-  time zone and the local time a day starts), and the series carries the
-  zone and the window's `Boundaries`: the instants its days (at the day
-  start), weeks (Mondays), months (the 1st) and years begin, each unit left
-  empty when it has more starts than pixels. Day, week, month and year
-  ticks are drawn only at these boundaries, so the axis agrees with the
-  counts drawn over it across daylight-saving changes; ticks shorter than a
-  day are counted from the epoch. A series without its zone or boundaries
-  is refused rather than drawn in a default zone.
-- **Drawing.** The element fetches `data-series?start=&end=&width=` and draws
-  lane labels, a time axis labelled in the series' time zone, and the shapes
-  on a canvas.
-  Agency is never colour alone: operator spans are filled, agent spans
-  outlined, unknown ones hatched. While a pan or zoom waits for its series,
-  the previous series is drawn at the new scale, and the newer request
-  supersedes the older one.
-- **Use.** A drag selects a window (`shell:select`), and when
-  `data-rows`/`data-rows-route` are set the rows under the timeline are
-  refetched for it; Control-wheel or a pinch zooms about the pointer;
-  horizontal or Shift-wheel pans. Keys follow the shared table. `Enter`
-  opens a shape's URL; on a count row it zooms into the count's span, so
-  semantic zoom needs no other control. Each window change dispatches
-  `shell:window`.
-- **Without script**, `Timeline::render` writes the series as a table whose
-  rows link to their objects (a count links to this view over its span), and
-  links that pan and zoom by half the window.
-- Charts that do not zoom continuously stay server-rendered SVG, so each
-  chart kind has one renderer.
-
-## Cards
-
-`Card::new(label, body, actions)` renders a `<shell-card>` holding a decision:
-a permission, a judgment, a drafted turn to approve. Each `CardAction` pairs
-one character with a write `Action`, and the character is shown on its
-button. `Enter` on a row holding a card, or on the card, enters it; `Esc`, or
-focus leaving the card, leaves it. Inside an entered card its keys come
-before the shared table, so a card may rebind any letter visibly. Card keys
-are unique within a card, and a card action is always a write without a list
-key of its own.
-
-## Seen marks
-
-A seen mark records, per consumer
-and target, the latest position displayed to that consumer; the products
-store it with their authored state, and "N new since you last looked" is read
-from it. The
-product renders `Seen::new(action)` where the displayed content ends, holding
-its seen-mark write for this target and position. The shell sends the write
-once, the first time the element is displayed: the document is visible and
-not prerendering, the element is in the viewport and rendered, and it is not
-inside a preview. Prerendering, hidden tabs, previews, polling and agent reads
-of the HTML never send it. A fragment that replaces the element with a newer
-position sends again when shown. A failed write shows the form again. Without
-script, the element is a "mark as seen" form.
 
 ## What a product supplies
 
 Its views and routes, its navigation and `g` letters, keys for its own
-acts, its accent, its copy forms per target, its
-status-strip measurements, its notices route and counterpart link, its union
-stream route and what each page follows, its timeline series and its
-seen-mark write.
+acts, its accent, its copy forms per target, its status-strip measurements, and
+its notices route and counterpart link.
 
 ## Integration
 
@@ -345,7 +231,7 @@ seen-mark write.
 whose footer shows the CLI command that reproduces the page, and `tool_call`
 its MCP call; both come from the operation table's forms of the request.
 Set navigation, optional rails, completion route, typed actions, status markup,
-result handle, preferences, the page's `feeds`, the `notices` route and the
+result handle, preferences, the `notices` route and the
 `counterpart` before calling `render(&answer, &view)`. `Counterpart::View`
 links the other product's view of the same thing (`g o`); `Counterpart::Absent`
 gives the reason there is none; a product running alone sets neither and
@@ -421,62 +307,15 @@ pointer uses its own movement delta; pinch scaling compares the active
 touches before and after each move. An optional route is refetched only at
 commit, through the same superseding request controller.
 
-### Live protocol
+### Fragment updates
 
-The product serves one **union stream** route. Its `subscriptions` query
-parameter is JSON, a list of `feed::Subscription { id, reference, since }`
-read with `feed::subscriptions`; `since` is the event ID the subscription
-resumes strictly after. IDs are assigned by the hub and unique in the
-stream. `feed::catch_up(log, subscriptions, updates)` writes the opening of
-the stream: for each subscription, the retained events after its own position
-that concern it, in commit order, or a `reload` naming it when its position
-is no longer retained. `feed::live(event, subscriptions, updates)` writes one
-newly committed event for every subscription. `updates` is the product's
-filter, the fragments one committed value gives one subscription. A
-subscription the product cannot evaluate is answered with
-`FeedReload::refuse(subscription, reason)`. The product subscribes to its
-commit broadcast before reading the log, so nothing falls between the two.
-
-Each SSE `event: fragment` carries generated `FeedEvent { subscription,
-updates }` JSON: every fragment one committed event gives that subscription,
-in order, and its ID is the product's committed position. The tab applies the
-whole list before it records the position, so a reconnection never resumes
-between two updates of one commit. `append` and
-`replace` contain rendered HTML; `ref` contains the same-origin URL of that
-rendered fragment. A `ref` URL identifies the read position of its event, so
-its HTML excludes later appends. The shared `reload` event carries
-`FeedReload { subscription?, reason }`: without a subscription it ends the
-whole stream. The shell never constructs a view from a JSON answer.
-
-`<shell-feed>` elements are rendered by `Feed { route, reference, since,
-refresh }`, with `since` the position the page was rendered at. The hub
-(`feed-worker.js` in a SharedWorker, or in the tab where SharedWorker is
-unavailable) keeps one stream per route open for every subscription of every
-tab. Subscription changes within a few milliseconds share one reopening of
-the stream, and each subscription resumes from the last position the hub
-delivered to its tab, so a reopening neither repeats nor skips an event. A
-failed connection reopens the same way after a growing delay (one second,
-doubling to thirty), instead of the browser's own reconnection, which would
-resend the positions the stream was opened with. Tabs leave the hub on
-`pagehide`.
-
-In the tab, the shell buffers appends behind an unresolved reference and
-advances a subscription's position only after preceding events have been
-applied or retained for explicit apply. A newer full replacement or reference
-supersedes an older snapshot and its preceding appends. A failed reference
-read stops that subscription with a reload instruction and leaves the failed
-position unacknowledged. A reload stops only the subscription it names.
-
-`refresh` on a feed is the existing current-view operation returning
-`Refresh`: `{position, fragments}` read under one snapshot. When a hidden tab
-is shown again, that snapshot is applied before the feed subscribes strictly
-after its position; a feed without `refresh` resumes from its last applied
-position. Hidden tabs unsubscribe and abort all requests. A late response to
-a superseded target is ignored even when its transport ignores cancellation.
-A live update protects focus and selection; held changes appear as an
-adjacent apply control. Replacement events coalesce while held. An explicit
-apply still waits for protected rows to be released. New appends require
-follow-at-end, or an explicit apply.
+The shell buffers appends behind an unresolved reference to the same target.
+A newer full replacement or reference supersedes an older snapshot and its
+preceding appends, and a late response to a superseded target is ignored even
+when its transport ignores cancellation. An update protects focus and
+selection; held changes appear as an adjacent apply control. Replacements
+coalesce while held. An explicit apply still waits for protected rows to be
+released. New appends require follow-at-end, or an explicit apply.
 
 ### Development
 
@@ -486,8 +325,8 @@ Runtime builds retain the wire types, rendering and committed assets without
 linking the declaration generator. `cargo xtask check` compiles this runtime
 surface separately and tests generated declarations with every feature enabled.
 
-Products consume the committed `assets/shell.js` and `assets/feed-worker.js`
-and need no JavaScript build step. Maintainers need `node`, `tsc` and `esbuild` on PATH (the tools can also
+Products consume the committed `assets/shell.js` and need no JavaScript
+build step. Maintainers need `node`, `tsc` and `esbuild` on PATH (the tools can also
 be supplied through `TSC` and `ESBUILD`). No npm installation is used.
 
 ```sh
@@ -495,7 +334,6 @@ node crates/web-shell/build.mjs --test
 node crates/web-shell/build.mjs --write --test
 cargo run -p web-shell --features typescript --bin web-shell-types -- --write crates/web-shell/typescript/types.ts
 cargo xtask test -p web-shell --features typescript
-WEB_SHELL_WRITE_FIXTURE=1 cargo xtask test -p web-shell -E 'test(timeline_zoom_fixture)'
 ```
 
 `keys::KEYS` is the one key declaration: Rust help and terminal
@@ -508,10 +346,9 @@ lock. Another esbuild version can emit different bytes from the same source.
 The default build checks strict TypeScript, rebuilds with esbuild, and compares
 bytes with the committed artifacts. `--write` updates them. `--test` executes
 every `tests/*.test.mjs` under Node: requests, clipboard, pointers, matching,
-fragment DOM handling, keys and cards, the feed hub, the display rule and the
-timeline geometry over the Rust-fitted zoom fixture `tests/timeline-zoom.json`.
+fragment DOM handling and keys.
 Rust tests compare generated TypeScript with its committed file, render a
-shared typed answer through the full-page and live paths, exercise operation
-forms, validate palettes, decode SSE with command-surface, and probe asset
+shared typed answer through the full-page and fragment paths, exercise operation
+forms, validate palettes, and probe asset
 and security responses. Products additionally test their actual routes and
 layouts in a real browser against their daemon and visual baseline.

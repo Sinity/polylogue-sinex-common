@@ -1,7 +1,5 @@
 //! Product-neutral document frame. All content enters as escaped maud markup.
-use crate::feed::Feed;
 pub use crate::keys::KEYS;
-use crate::keys::Place;
 use crate::protocol::{Action, CopyForm, CopyTarget};
 use maud::{DOCTYPE, Markup, html};
 use std::borrow::Cow;
@@ -130,8 +128,6 @@ pub struct Frame<'a> {
     /// an MCP surface.
     pub tool_call: Option<Cow<'a, str>>,
     pub result_handle: Option<&'a str>,
-    /// What the page follows live; lanes and other fragments render their own.
-    pub feeds: &'a [Feed<'a>],
     /// The notices view (`/notices`), reached with `g n`.
     pub notices: Option<&'a str>,
     pub counterpart: Option<Counterpart<'a>>,
@@ -154,7 +150,6 @@ impl<'a> Frame<'a> {
             command: Cow::Borrowed(command),
             tool_call: None,
             result_handle: None,
-            feeds: &[],
             notices: None,
             counterpart: None,
             status: html! {},
@@ -223,10 +218,8 @@ impl<'a> Frame<'a> {
                     details id="key-help" {
                         summary { "Keyboard help" }
                         label { input type="checkbox" data-shortcuts="" checked[self.preferences.shortcuts]; " Single-character shortcuts" }
-                        dl { @for binding in KEYS { dt { kbd { (binding.web_key()) } } dd { (binding.label) @if binding.place == Place::Timeline { " (timeline)" } } } }
-                        p { "Inside an entered card, the keys shown on its buttons come first." }
+                        dl { @for binding in KEYS { dt { kbd { (binding.web_key()) } } dd { (binding.label) } } }
                     }
-                    @for feed in self.feeds { (feed.render()) }
                     div class="status-strip" role="status" {
                         (self.status)
                         span class="keys" {

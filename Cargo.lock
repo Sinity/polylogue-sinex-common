@@ -2159,7 +2159,6 @@ version = "0.1.0"
 dependencies = [
  "command-surface",
  "http",
- "jiff",
  "maud",
  "percent-encoding",
  "serde",

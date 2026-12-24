@@ -491,15 +491,11 @@ server owns the
 
 ## Server-sent events
 
-Streams (a product's change feed, `follow`, the web shell's live updates) use
-one framing:
+Streams (a product's change feed, `follow`) use one framing:
 
 - each event's `id` is the product's position after that event, so a
   reconnect with `Last-Event-ID` receives everything after it;
 - the event name says what the payload is;
-- a reconnect from a position the server no longer serves, or across a new
-  generation of the product's index, receives one `reload` event instead of a
-  silent restart;
 - events are sent after the commit they describe.
 
 ## Values that may not be measured, and verdicts
@@ -665,8 +661,7 @@ for it.
 `SseEvent` encodes JSON without field injection; `SseDecoder` handles split
 UTF-8, multiline data and CRLF. A `Position` is a product's generation and
 commit counter, written `generation:counter`; counters compare only within a
-generation. Events, a read's positions and seen marks all use it. `EventLog`
-accepts committed product events; an unknown resume position, or one from another generation, produces one reload event.
+generation. Events, a read's positions and seen marks all use it.
 
 The tests send a typed sample table's requests through CLI parsing,
 HTTP and MCP; check retries against an independent

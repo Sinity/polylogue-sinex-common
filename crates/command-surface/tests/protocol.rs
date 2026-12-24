@@ -31,7 +31,7 @@ proptest! {
     }
     #[test]
     fn sse_roundtrip_at_every_byte_boundary(text in ".*",chunk in 1usize..32){
-        let value=json!({"text":text});let event=SseEvent::json("generation:position","replace",&value).unwrap();let encoded=event.encode().unwrap();
+        let value=json!({"text":text});let event=SseEvent{id:Some("generation:position".into()),event:"replace".into(),data:value.to_string(),retry:None};let encoded=event.encode().unwrap();
         let mut decoder=SseDecoder::new();let mut decoded=vec![];for bytes in encoded.as_bytes().chunks(chunk){decoded.extend(decoder.push(bytes).unwrap());}
         prop_assert_eq!(decoded.len(),1);prop_assert_eq!(serde_json::from_str::<Value>(&decoded[0].data).unwrap(),value);prop_assert_eq!(decoded[0].id.as_deref(),Some("generation:position"));
     }
@@ -109,36 +109,16 @@ fn an_error_after_completed_work_carries_it_beside_the_failure() {
     assert!(serde_json::from_value::<Answer<Value>>(with_missing).is_err());
 }
 #[test]
-fn resume_from_last_event_id_or_reload() {
-    let mut log = EventLog::new("g:1");
-    let positions: Vec<_> = (0..4).map(|n| Position::new("g:1", n)).collect();
-    for position in &positions {
-        log.append(CommittedEvent {
-            position: position.clone(),
-            event: "append".into(),
-            value: position.counter.to_string(),
-        })
-        .unwrap();
+fn sse_fields_must_each_be_one_line() {
+    for (id, event) in [("id\ninjection", "message"), ("id", "message\rinjection")] {
+        let event = SseEvent {
+            id: Some(id.into()),
+            event: event.into(),
+            data: "0".into(),
+            retry: None,
+        };
+        assert!(event.encode().is_err());
     }
-    let Resume::Events(events) = log.resume(Some(&positions[1].event_id())) else {
-        panic!()
-    };
-    assert_eq!(
-        events.iter().map(|e| &e.value).collect::<Vec<_>>(),
-        vec!["2", "3"]
-    );
-    assert!(matches!(log.resume(Some("g:1:9")), Resume::Reload { .. }));
-    let old = Position::new("old", 3);
-    assert_eq!(positions[2].event_id(), "g:1:2");
-    assert_eq!(Position::parse("g:1:2").unwrap(), positions[2]);
-    assert!(Position::parse("g1").is_err());
-    assert!(
-        log.resume(Some(&old.event_id()))
-            .encode()
-            .unwrap()
-            .starts_with("event: reload\n")
-    );
-    assert!(SseEvent::json("id\ninjection", "message", &0).is_err());
 }
 #[test]
 fn sse_comments_multiline_crlf_and_persistent_ids() {

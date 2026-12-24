@@ -138,7 +138,6 @@ fn csp_on_every_route() {
         for path in [
             "/assets/tokens.css",
             "/assets/shell.js",
-            "/assets/feed-worker.js",
             "/assets/shell.css",
             "/assets/fonts/IBMPlexSans-Regular.woff2",
             "/assets/fonts/IBMPlexMono-Regular.woff2",
@@ -189,18 +188,6 @@ fn assets_validate_cache_and_font_identity() {
     let response = web_shell::assets::serve(&conditional);
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
     assert!(response.body().is_empty());
-    let worker = web_shell::assets::serve(
-        &HttpRequest::builder()
-            .uri("/assets/feed-worker.js")
-            .body(())
-            .unwrap(),
-    );
-    assert_eq!(worker.status(), StatusCode::OK);
-    assert_eq!(
-        worker.headers()["content-type"],
-        "text/javascript; charset=utf-8"
-    );
-    assert!(!worker.body().is_empty());
     // Every face the token stylesheet declares is served.
     let tokens = web_shell::assets::serve(
         &HttpRequest::builder()
@@ -324,14 +311,6 @@ fn palette_accent_checked_for_its_own_product() {
         "{polylogue}"
     );
     assert!(!polylogue.contains("--accent-sinex"), "{polylogue}");
-}
-
-#[test]
-fn resume_reload_matches_browser_fixture() {
-    let resume = command_surface::Resume::<serde_json::Value>::Reload {
-        reason: "position no longer retained".into(),
-    };
-    assert_eq!(resume.encode().unwrap(), include_str!("reload.sse"));
 }
 
 #[test]

@@ -124,21 +124,8 @@ dialog input{display:block;width:100%;margin-block:var(--space-2) var(--space-3)
 /* Elements */
 shell-board{display:block;touch-action:none;user-select:none;overflow:auto}
 shell-board [data-row]{user-select:text}
-shell-copy,shell-editor,shell-seen,shell-timeline,shell-card{display:block}
-shell-feed{display:none}
+shell-copy,shell-editor{display:block}
 shell-preview{display:inline}
-shell-seen{min-height:1px}
-shell-timeline canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
-shell-timeline:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.timeline-focus{margin:var(--space-2) 0;font-size:var(--text-sm);color:var(--muted-ink);min-height:1.5em}
-.timeline-window{margin-block:var(--space-2)}
-shell-timeline[data-drawn] .timeline-table,shell-timeline[data-drawn] .timeline-window{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-shell-card{border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-3);background:var(--surface)}
-shell-card[data-entered]{outline:2px solid var(--accent);outline-offset:2px}
-.card-label{font-weight:600;margin-top:0}
-.card-hint{font-size:var(--text-sm);color:var(--muted-ink)}
-.card-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
-.card-actions [data-action-item]{border-bottom:0}
 .preview-panel{position:fixed;inset:auto;margin:0;max-width:min(400px,calc(100vw - 16px));max-height:50vh;overflow:auto;padding:var(--space-3);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .visually-hidden,.skip:not(:focus){position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .skip:focus{display:block;padding:var(--space-3)}

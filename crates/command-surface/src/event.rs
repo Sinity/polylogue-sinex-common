@@ -1,11 +1,7 @@
-//! SSE encoding, incremental decoding and retained-position resumption.
-use crate::{Failure, FailureKind, bad_request};
+//! Stream positions, SSE encoding and incremental decoding.
+use crate::{Failure, bad_request};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-
-/// Reserved recovery event shared by stream producers and generated clients.
-pub const RELOAD_EVENT: &str = "reload";
 
 /// Where a product's stream of changes stands: the generation of its index
 /// and the commit counter within it. Counters order positions only within
@@ -24,17 +20,6 @@ impl Position {
             counter,
         }
     }
-    pub fn event_id(&self) -> String {
-        self.to_string()
-    }
-    /// Parse `generation:counter`; the generation may itself hold colons.
-    pub fn parse(value: &str) -> Result<Self, Failure> {
-        value
-            .rsplit_once(':')
-            .and_then(|(generation, counter)| Some(Self::new(generation, counter.parse().ok()?)))
-            .filter(|position| !position.generation.is_empty())
-            .ok_or_else(|| bad_request(format!("{value:?} is not a position (generation:counter)")))
-    }
 }
 impl std::fmt::Display for Position {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,21 +35,6 @@ pub struct SseEvent {
     pub retry: Option<u64>,
 }
 impl SseEvent {
-    pub fn json<T: Serialize>(
-        id: impl Into<String>,
-        event: impl Into<String>,
-        value: &T,
-    ) -> Result<Self, Failure> {
-        let result = Self {
-            id: Some(id.into()),
-            event: event.into(),
-            data: serde_json::to_string(value)
-                .map_err(|e| Failure::new(FailureKind::Io, e.to_string()))?,
-            retry: None,
-        };
-        result.validate()?;
-        Ok(result)
-    }
     fn validate(&self) -> Result<(), Failure> {
         if self.event.contains(['\r', '\n'])
             || self
@@ -199,79 +169,5 @@ impl SseDecoder {
             }
         }
         Ok(result)
-    }
-}
-
-/// An event supplied only after the product's commit. The product's commit
-/// position is opaque to this crate and must uniquely identify each event.
-#[derive(Clone, Debug)]
-pub struct CommittedEvent<T> {
-    pub position: Position,
-    pub event: String,
-    pub value: T,
-}
-pub enum Resume<'a, T> {
-    Events(Vec<&'a CommittedEvent<T>>),
-    Reload { reason: String },
-}
-/// The committed events of one generation, in commit order. None is evicted.
-pub struct EventLog<T> {
-    generation: String,
-    events: VecDeque<CommittedEvent<T>>,
-}
-impl<T> EventLog<T> {
-    pub fn new(generation: impl Into<String>) -> Self {
-        Self {
-            generation: generation.into(),
-            events: VecDeque::new(),
-        }
-    }
-    pub fn append(&mut self, event: CommittedEvent<T>) -> Result<(), Failure> {
-        if event.position.generation != self.generation {
-            return Err(bad_request("event belongs to a different generation"));
-        }
-        if self.events.iter().any(|e| e.position == event.position) {
-            return Err(bad_request("duplicate event position"));
-        }
-        self.events.push_back(event);
-        Ok(())
-    }
-    pub fn resume(&self, last_event_id: Option<&str>) -> Resume<'_, T> {
-        let Some(last) = last_event_id else {
-            return Resume::Events(self.events.iter().collect());
-        };
-        let Ok(position) = Position::parse(last) else {
-            return Resume::Reload {
-                reason: "unrecognized position".into(),
-            };
-        };
-        if position.generation != self.generation {
-            return Resume::Reload {
-                reason: "generation changed".into(),
-            };
-        }
-        match self.events.iter().position(|e| e.position == position) {
-            Some(i) => Resume::Events(self.events.iter().skip(i + 1).collect()),
-            None => Resume::Reload {
-                reason: "position no longer retained".into(),
-            },
-        }
-    }
-}
-impl<T: Serialize> Resume<'_, T> {
-    pub fn encode(&self) -> Result<String, Failure> {
-        match self {
-            Self::Events(events) => events
-                .iter()
-                .map(|e| SseEvent::json(e.position.event_id(), &e.event, &e.value)?.encode())
-                .collect(),
-            Self::Reload { reason } => SseEvent {
-                id: None,
-                event: RELOAD_EVENT.into(),
-                data: serde_json::json!({"reason":reason}).to_string(),
-                retry: None,
-            }
-            .encode(),
-        }
     }
 }

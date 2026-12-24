@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.env.CORE_MODULE));
-const { FragmentController, copyTarget, boardPointers, resolveKey, bindFeed, protectedTarget, pruneWindow, keydown, presentSnapshot, openDialog, refreshKey, editorKeydown, submitAction, clickedAction, withFields, restoreShortcuts, rememberShortcuts } = await import(pathToFileURL(process.env.SHELL_MODULE));
+const { FragmentController, copyTarget, boardPointers, resolveKey, protectedTarget, pruneWindow, keydown, openDialog, editorKeydown, submitAction, clickedAction, withFields, restoreShortcuts, rememberShortcuts } = await import(pathToFileURL(process.env.SHELL_MODULE));
 
 test("stale-reply-never-overwrites even when transport ignores cancellation", async () => {
   const requests = new core.LatestRequest();
@@ -76,7 +76,6 @@ class Element {
   }
   querySelectorAll(selector) {
     if (selector === "[data-row]") return this.children.filter(child => "row" in child.dataset);
-    if (selector === "[data-card-key]") return this.children.filter(child => "cardKey" in child.dataset);
     if (/^[a-z]+-[a-z]+$/.test(selector)) return this.children.filter(child => child.tagName?.toLowerCase() === selector);
     if (selector === "[data-window-before]") return this.children.filter(child => "windowBefore" in child.dataset);
     if (selector === "[data-window-after]") return this.children.filter(child => "windowAfter" in child.dataset);
@@ -198,52 +197,31 @@ test("a protected window boundary stops pruning and preserves the interval to vi
   assert.ok(retained.length > 50, "preserving focus/selection takes precedence over nominal capacity");
 });
 
-class Feed {
-  constructor() { this.listeners = new Map(); this.closed = false; }
-  addEventListener(type, callback) { this.listeners.set(type, callback); }
-  emit(type, data, lastEventId = "") { this.listeners.get(type)?.({ data, lastEventId }); }
-  close() { this.closed = true; }
-}
 const turn = () => new Promise(resolve => setImmediate(resolve));
 function liveReader() {
   const state = dom(); state.reader.dataset.follow = "true"; state.reader.scrollTop = 200; state.doc.activeElement = state.doc.body;
-  const feed = new Feed(), positions = [], statuses = [];
-  const bound = bindFeed(feed, update => state.controller.receive(update), position => positions.push(position), message => statuses.push(message));
-  return { ...state, feed, positions, statuses, bound };
+  return { ...state, receive: update => state.controller.receive({ target: "reader", ...update }) };
 }
-function fragment(feed, position, ...updates) { feed.emit("fragment", JSON.stringify(updates.map(update => ({ target: "reader", ...update }))), position); }
 
-test("shared Resume reload frame closes the stream and explains that the view needs reload", async () => {
-  dom(); const feed = new Feed(), statuses = [], positions = [], received = [];
-  const bound = bindFeed(feed, async value => { received.push(value); }, value => positions.push(value), value => statuses.push(value));
-  const fixture = readFileSync(new URL("reload.sse", import.meta.url), "utf8");
-  const event = fixture.split("\n").find(line => line.startsWith("event: ")).slice(7);
-  const data = fixture.split("\n").filter(line => line.startsWith("data: ")).map(line => line.slice(6)).join("\n");
-  feed.emit(event, data);
-  assert.equal(feed.closed, true); assert.equal(bound.requiresReload(), true); assert.match(statuses.at(-1), /position no longer retained.*Reload the view/);
-  assert.equal(feed.listeners.has("gap"), false);
-  fragment(feed, "later", { kind: "append", html: "late" }); await bound.settled();
-  assert.deepEqual(received, []); assert.deepEqual(positions, []);
-});
-test("a delayed ref retains following appends and the stream cursor waits for their order", async () => {
+test("a delayed ref retains following appends in their order", async () => {
   const state = liveReader(); let reply, signal;
   globalThis.fetch = async (_url, options) => { signal = options.signal; return new Promise(resolve => { reply = resolve; }); };
-  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" }); await turn();
-  fragment(state.feed, "p2", { kind: "append", html: "B" });
-  fragment(state.feed, "p3", { kind: "append", html: "C" }); await turn();
-  assert.equal(signal.aborted, false); assert.equal(state.reader.html, "old"); assert.deepEqual(state.positions, []);
-  reply({ ok: true, text: async () => "newA" }); await state.bound.settled();
-  assert.equal(state.reader.html, "newABC"); assert.deepEqual(state.positions, ["p1", "p2", "p3"]); assert.equal(state.feed.closed, false);
+  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
+  const p2 = state.receive({ kind: "append", html: "B" });
+  const p3 = state.receive({ kind: "append", html: "C" }); await turn();
+  assert.equal(signal.aborted, false); assert.equal(state.reader.html, "old");
+  reply({ ok: true, text: async () => "newA" }); await Promise.all([p1, p2, p3]);
+  assert.equal(state.reader.html, "newABC");
 });
 test("a newer inline replacement supersedes a ref even if its cancelled transport replies late", async () => {
   const state = liveReader(); let reply, signal;
   globalThis.fetch = async (_url, options) => { signal = options.signal; return new Promise(resolve => { reply = resolve; }); };
-  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" }); await turn();
-  fragment(state.feed, "p2", { kind: "replace", html: "newC" });
-  fragment(state.feed, "p3", { kind: "append", html: "B" });
+  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
+  const p2 = state.receive({ kind: "replace", html: "newC" });
+  const p3 = state.receive({ kind: "append", html: "B" });
   assert.equal(signal.aborted, true); assert.equal(state.reader.html, "newCB");
-  reply({ ok: true, text: async () => "staleA" }); await state.bound.settled();
-  assert.equal(state.reader.html, "newCB"); assert.deepEqual(state.positions, ["p1", "p2", "p3"]);
+  reply({ ok: true, text: async () => "staleA" }); await Promise.all([p1, p2, p3]);
+  assert.equal(state.reader.html, "newCB");
 });
 test("a newer ref supersedes an older snapshot and keeps its own following append", async () => {
   const state = liveReader(); let oldReply, oldSignal;
@@ -251,20 +229,20 @@ test("a newer ref supersedes an older snapshot and keeps its own following appen
     if (address.searchParams.get("at") === "p1") { oldSignal = options.signal; return new Promise(resolve => { oldReply = resolve; }); }
     return { ok: true, text: async () => "newC" };
   };
-  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" }); await turn();
-  fragment(state.feed, "p2", { kind: "ref", url: "/fragment?at=p2" });
-  fragment(state.feed, "p3", { kind: "append", html: "B" }); await turn();
+  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" }); await turn();
+  const p2 = state.receive({ kind: "ref", url: "/fragment?at=p2" });
+  const p3 = state.receive({ kind: "append", html: "B" }); await turn();
   assert.equal(oldSignal.aborted, true); assert.equal(state.reader.html, "newCB");
-  oldReply({ ok: true, text: async () => "staleA" }); await state.bound.settled();
-  assert.equal(state.reader.html, "newCB"); assert.deepEqual(state.positions, ["p1", "p2", "p3"]);
+  oldReply({ ok: true, text: async () => "staleA" }); await Promise.all([p1, p2, p3]);
+  assert.equal(state.reader.html, "newCB");
 });
-test("a failed reference stops the feed without acknowledging it or later buffered appends", async () => {
+test("a failed reference rejects and applies neither itself nor later buffered appends", async () => {
   const state = liveReader();
   globalThis.fetch = async () => ({ ok: false, status: 503 });
-  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" });
-  fragment(state.feed, "p2", { kind: "append", html: "B" }); await state.bound.settled();
-  assert.equal(state.reader.html, "old"); assert.deepEqual(state.positions, []); assert.equal(state.feed.closed, true);
-  assert.match(state.statuses.at(-1), /503.*Reload the view/);
+  const p1 = state.receive({ kind: "ref", url: "/fragment?at=p1" });
+  const p2 = state.receive({ kind: "append", html: "B" });
+  await Promise.all([assert.rejects(p1, /503/), assert.rejects(p2, /503/)]);
+  assert.equal(state.reader.html, "old");
 });
 test("window pruning keeps the selected row itself after focus leaves it", () => {
   const { doc } = dom(); doc.activeElement = doc.body;
@@ -315,59 +293,12 @@ test("Enter keeps native row button and secondary-link actions; only row focus o
 });
 
 
-test("closing a hidden feed prevents late work from overwriting the next connection's cursor", async () => {
-  const feed = new Feed(), positions = [], statuses = []; let finish;
-  const bound = bindFeed(feed, () => new Promise(resolve => { finish = resolve; }), position => positions.push(position), message => statuses.push(message));
-  fragment(feed, "old-connection", { kind: "append", html: "A" });
-  bound.close(); finish(); await bound.settled();
-  assert.equal(feed.closed, true); assert.equal(bound.requiresReload(), false); assert.deepEqual(positions, []); assert.deepEqual(statuses, []);
-});
-
-
-test("a rejected event with no error value still closes the feed without acknowledging it", async () => {
-  const feed = new Feed(), positions = [], statuses = [];
-  const bound = bindFeed(feed, () => Promise.reject(undefined), position => positions.push(position), message => statuses.push(message));
-  fragment(feed, "failed", { kind: "append", html: "A" }); await bound.settled();
-  assert.equal(feed.closed, true); assert.deepEqual(positions, []); assert.match(statuses.at(-1), /Reload the view/);
-});
-
-
-test("a superseded visibility snapshot cannot commit its position after its reference finishes", async () => {
-  let generation = 1, hidden = false, finish;
-  const positions = [];
-  const first = presentSnapshot({ position: "old", fragments: [{ kind: "ref", target: "reader", url: "/fragment?at=old" }] },
-    () => new Promise(resolve => { finish = resolve; }), () => generation === 1 && !hidden, position => positions.push(position));
-  generation = 2;
-  assert.equal(await presentSnapshot({ position: "new", fragments: [] }, async () => {}, () => generation === 2 && !hidden, position => positions.push(position)), true);
-  finish(); assert.equal(await first, false); assert.deepEqual(positions, ["new"]);
-  let finishHidden;
-  const next = presentSnapshot({ position: "hidden", fragments: [{ kind: "ref", target: "reader", url: "/fragment?at=hidden" }] },
-    () => new Promise(resolve => { finishHidden = resolve; }), () => generation === 2 && !hidden, position => positions.push(position));
-  hidden = true; finishHidden(); assert.equal(await next, false); assert.deepEqual(positions, ["new"]);
-});
-
 function press(doc, element, key) {
   doc.activeElement = element;
   const event = { target: element, key, ctrlKey: false, preventDefault() { this.defaultPrevented = true; } };
   keydown(event);
   return event;
 }
-test("card-keys-need-an-entered-card: no keystroke while moving through a list reaches a card's action", () => {
-  const { doc } = dom();
-  const row = new Element("waiting-row"); row.dataset.row = ""; doc.rows = [row];
-  const card = new Element("card", "shell-card"); card.parent = row; row.children.push(card);
-  const approve = new Element("approve", "button"); approve.dataset.cardKey = "a"; approve.parent = card; card.children.push(approve);
-  press(doc, row, "a"); assert.equal(approve.clicks ?? 0, 0);
-  press(doc, row, "Enter");
-  assert.equal(card.hasAttribute("data-entered"), true); assert.equal(doc.activeElement, card);
-  assert.match(doc.status.textContent, /Card keys: a/);
-  assert.equal(press(doc, card, "a").defaultPrevented, true); assert.equal(approve.clicks, 1);
-  press(doc, card, "Escape");
-  assert.equal(card.hasAttribute("data-entered"), false); assert.equal(doc.activeElement, row);
-  press(doc, card, "a"); assert.equal(approve.clicks, 1, "a card left with Esc no longer takes its keys");
-  // A disabled action is visible but never runs.
-  press(doc, row, "Enter"); approve.disabled = true; press(doc, card, "a"); assert.equal(approve.clicks, 1);
-});
 test("g n and g o are shared sequences that come before a product's navigation letters", () => {
   const { doc } = dom();
   const notices = new Element("notices", "a"), section = new Element("section", "a"); section.dataset.go = "n";
@@ -381,38 +312,6 @@ test("g n and g o are shared sequences that come before a product's navigation l
   press(doc, doc.body, "g"); press(doc, doc.body, "o");
   assert.equal(counterpart.clicks, 1);
   assert.equal(resolveKey("n", false, "g"), "go_notices"); assert.equal(resolveKey("o", false, "g"), "go_counterpart");
-});
-test("timeline keys act only inside a timeline; elsewhere the browser keeps them", () => {
-  const { doc } = dom();
-  assert.equal(resolveKey("ArrowLeft", false), "pan_earlier"); assert.equal(resolveKey("=", false), "zoom_in");
-  for (const key of ["ArrowLeft", "ArrowRight", "-", "="]) assert.equal(press(doc, doc.body, key).defaultPrevented, undefined, key);
-  const calls = [];
-  const element = new Element("timeline", "shell-timeline");
-  Object.assign(element, { stepShape: direction => calls.push(["step", direction]), panBy: fraction => calls.push(["pan", fraction]), zoomBy: factor => calls.push(["zoom", factor]), openShape: () => calls.push(["open"]) });
-  for (const key of ["ArrowLeft", "=", "j", "Enter"]) assert.equal(press(doc, element, key).defaultPrevented, true);
-  assert.deepEqual(calls, [["pan", -.25], ["zoom", 2], ["step", 1], ["open"]]);
-});
-
-test("a commit's updates arrive together and its position waits for all of them", async () => {
-  const state = liveReader(); let reply;
-  globalThis.fetch = async () => new Promise(resolve => { reply = resolve; });
-  fragment(state.feed, "p1", { kind: "ref", url: "/fragment?at=p1" }, { kind: "append", html: "B" }); await turn();
-  assert.deepEqual(state.positions, [], "the position is not delivered before every update of its commit");
-  reply({ ok: true, text: async () => "newA" }); await state.bound.settled();
-  assert.equal(state.reader.html, "newAB"); assert.deepEqual(state.positions, ["p1"]);
-  const failing = liveReader();
-  globalThis.fetch = async () => ({ ok: false, status: 503 });
-  fragment(failing.feed, "p2", { kind: "append", html: "B" }, { kind: "ref", url: "/fragment?at=p2" }); await failing.bound.settled();
-  assert.deepEqual(failing.positions, [], "a commit with a failed update is not acknowledged"); assert.equal(failing.feed.closed, true);
-  const malformed = liveReader();
-  malformed.feed.emit("fragment", JSON.stringify({ target: "reader", kind: "append", html: "A" }), "p3"); await malformed.bound.settled();
-  assert.equal(malformed.feed.closed, true); assert.deepEqual(malformed.positions, []);
-});
-test("two feeds of one reference refresh independently", () => {
-  const first = new Element("first", "shell-feed"), second = new Element("second", "shell-feed");
-  first.dataset.reference = second.dataset.reference = "session:a";
-  assert.notEqual(refreshKey(first), refreshKey(second));
-  assert.equal(refreshKey(first), refreshKey(first), "a feed's newer refresh still supersedes its older one");
 });
 test("letters type into the palette query; only named keys move to an action", () => {
   const { doc } = dom();

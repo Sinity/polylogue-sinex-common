@@ -209,19 +209,10 @@ mechanic and nothing else in the shared crates.
 | Name | Meaning |
 |---|---|
 | token | a named value of the shared visual language (`--surface`, `--failure-ink` …) |
-| shell | the shared TypeScript that carries keys, palette, copy, live updates, windowed lists and the timeline |
-| element | one shell behaviour as a custom element (`<shell-window>`, `<shell-timeline>` …) wrapping markup that works without script |
-| fragment | server-rendered HTML for part of a page, sent live or fetched |
-| subscription | one followed reference, saved query or product stream, resumed after its own position |
-| union stream | a product's one event stream per browser, carrying every tab's subscriptions |
-| feed hub | the shell's holder of the union streams, in a SharedWorker or, where there is none, in the tab |
-| lane | a timeline row defined by a query, with a render (interval, point, count) and an optional grouping field |
-| series row | one drawable timeline row: lane, group, start and its shape |
-| shape | what a series row draws: an interval, a point, or a count of rows in one bin |
-| bin | the power-of-two span of time, aligned to the epoch, whose narrow rows one count row stands for |
-| card | a boxed decision in a view whose keys act only while it is entered |
-| card layer | the keys an entered card rebinds, shown on its buttons |
-| preview | a fragment of the same view shown on hover or focus; it never follows a feed or writes a seen mark |
+| shell | the shared TypeScript that carries keys, palette, copy, fragments and windowed lists |
+| element | one shell behaviour as a custom element (`<shell-window>`, `<shell-copy>` …) wrapping markup that works without script |
+| fragment | server-rendered HTML for part of a page |
+| preview | a fragment of the same view shown on hover or focus |
 | page frame | the page layout: header, rails, main column, status strip, footer |
 | inspector | the right rail showing the facts of the page or the focused target |
 | palette | the list of every action available for the current selection |
