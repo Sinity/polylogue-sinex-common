@@ -1064,7 +1064,8 @@ impl<'a> Checker<'a> {
         }
         Ok(())
     }
-    /// `| diff (Q)`: rows of one kind, each with its change and ranks.
+    /// `| diff (Q)`: rows of one kind, each with its change, the fields whose
+    /// values changed, and its ranks.
     pub(crate) fn diff_scope(
         &self,
         scope: &mut Scope,
@@ -1080,6 +1081,13 @@ impl<'a> Checker<'a> {
                     .iter()
                     .map(|s| s.to_string())
                     .collect(),
+                ..Field::default()
+            },
+            Origin::Generated,
+        );
+        scope.add(
+            Field {
+                name: crate::diff::CHANGED_FIELDS.into(),
                 ..Field::default()
             },
             Origin::Generated,
