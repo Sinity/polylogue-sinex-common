@@ -247,7 +247,7 @@ Four operators, each with one meaning in both products:
 | `union (Q)`, `intersect (Q)`, `except (Q)` | set algebra over one unit, or over identical projected schemas |
 | `fuse (Q)` | adds Q's order as one more ranked list without adding rows |
 | `join REL (Q) within D`, `join (Q) on F = G` | pair relations: one row per matching pair, or the exact-key join (commit hash, URL, path, native ID) |
-| `diff (Q)` | for two relations of one unit: the rows that `joined` and `left`, those that `changed` in a field both relations have, and those that only `moved` in rank, with old and new rank. `changed_fields` names the fields that differ, separated by `, `. It uses the comparison the signals evaluator uses for `on_change`, so a watch's report and a `diff` always agree |
+| `diff (Q)` | for two relations of one unit: the rows that `joined` and `left`, those that `changed` in a field both relations have, and those that only `moved` in rank, with old and new rank. `changed_fields` names the fields that differ in alphabetical order, separated by `, `. It uses the comparison the signals evaluator uses for `on_change`, so a watch's report and a `diff` agree on the rows that joined or left and on ranks; `on_change` does not look at values |
 | `as of POSITION\|TIME` | read at an earlier read position; a unit whose product keeps no history for it refuses with `not_yet_available` |
 | `segment by (Q)` | splits each order-scope instance at Q's rows into consecutive segments, one output row per segment, with its delimiting rows as `segment.start` and `segment.end` |
 | extensions | a product's own transforms, declared in its catalog, never in the shared syntax tree |

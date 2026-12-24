@@ -1070,7 +1070,7 @@ pub fn difference(
     k: Option<usize>,
 ) -> Option<Change> {
     // One comparison with the query language's `diff`, so a watch report and
-    // `A | diff (B)` always agree.
+    // `A | diff (B)` agree on membership and ranks; values play no part here.
     let (selected_before, selected_after) = if what == ChangeKind::TopK {
         let k = k.unwrap_or(0);
         (

@@ -3,9 +3,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The field `| diff` names a changed row's changed fields in: their names,
-/// separated by `, `; unknown for other rows.
+/// The field `| diff` names a changed row's changed fields in: their names in
+/// alphabetical order, separated by `, `; unknown for other rows.
 pub const CHANGED_FIELDS: &str = "changed_fields";
+/// The fields `| diff` gives its rows. It does not compare them when its
+/// operands are themselves results of `diff`.
+pub const FIELDS: [&str; 4] = ["change", CHANGED_FIELDS, "old_rank", "new_rank"];
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -101,5 +104,5 @@ pub fn top<K>(answer: &[K], k: usize) -> &[K] {
 pub fn membership_changed<K>(changes: &[Change<K>]) -> bool {
     changes
         .iter()
-        .any(|change| change.kind != ChangeKind::Moved)
+        .any(|change| matches!(change.kind, ChangeKind::Joined | ChangeKind::Left))
 }

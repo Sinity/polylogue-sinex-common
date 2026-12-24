@@ -880,6 +880,44 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
             diffed(&rows[0], "left", 1.0.into(), Scalar::Unknown),
         ],
     ));
+    // The second operand calls each number by the other's name, so a row
+    // changes in both fields unless its two numbers are equal.
+    let named = |first: &str, second: &str| {
+        let renamed = |of: &str, name: &str| Column {
+            expression: Expression::field(of),
+            name: Some(name.into()),
+        };
+        vec![t(TransformKind::Fields {
+            columns: vec![
+                renamed(second, &v.end),
+                renamed(first, &v.number),
+                Column::field(&v.category),
+            ],
+        })]
+    };
+    let numbered = |transforms| {
+        query(
+            v,
+            &v.outer,
+            Some(comparison(&v.number, Op::Gt, "0")),
+            transforms,
+        )
+    };
+    let mut both = [v.number.as_str(), v.end.as_str()];
+    both.sort_unstable();
+    let mut compared = named(&v.number, &v.end);
+    compared.push(t(TransformKind::Diff {
+        query: Box::new(numbered(named(&v.end, &v.number))),
+    }));
+    let changed = |row: &Row, rank: f64| {
+        diffed(row, "changed", rank.into(), rank.into())
+            .with(crate::diff::CHANGED_FIELDS, Scalar::Text(both.join(", ")))
+    };
+    output.push(case(
+        "ql.diff.changed",
+        numbered(compared),
+        vec![changed(&rows[0], 1.), changed(&rows[1], 2.)],
+    ));
     output.push(case(
         "ql.rank.unranked-kept",
         query(

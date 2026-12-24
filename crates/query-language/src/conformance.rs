@@ -1767,6 +1767,7 @@ fn diff_rows(before: &[Row], after: Vec<Row>) -> Vec<Row> {
         };
         new.fields
             .iter()
+            .filter(|(name, _)| !crate::diff::FIELDS.contains(&name.as_str()))
             .filter(|(name, value)| old.fields.get(*name).is_some_and(|was| was != *value))
             .map(|(name, _)| name.as_str())
             .collect()
