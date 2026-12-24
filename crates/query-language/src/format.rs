@@ -396,8 +396,14 @@ impl Renderer<'_> {
                 } => {
                     let mut text = self.saved(name, arguments)?;
                     if let Some(condition) = condition {
+                        let condition = self.condition(condition)?;
+                        // A bracket straight after the name would read as
+                        // the saved query's arguments.
+                        if arguments.is_empty() && condition.starts_with('(') {
+                            text.push_str("()");
+                        }
                         text.push(' ');
-                        text.push_str(&self.condition(condition)?);
+                        text.push_str(&condition);
                     }
                     text
                 }
