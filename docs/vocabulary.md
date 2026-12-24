@@ -207,7 +207,7 @@ mechanic and nothing else in the shared crates.
 | element | one shell behaviour as a custom element (`<shell-copy>`) wrapping markup that works without script |
 | page frame | the page layout: header, rails, main column, status strip, footer |
 | inspector | the right rail showing the facts of the page or the focused target |
-| palette | the list of every action available for the current selection |
+| palette | the list, filtered by typing, of where a page can go |
 | copy menu | the forms a target can be copied as |
 | value display | how each value state is shown (`≥ X (N unknown)`, `≈ X`, `—` …) |
 | counterpart | the same place in the other product, reached with `g o` |

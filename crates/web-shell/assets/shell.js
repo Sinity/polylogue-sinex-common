@@ -18,10 +18,6 @@ var LatestRequest = class {
       if (this.current.get(key) === request) this.current.delete(key);
     }
   }
-  cancel(key) {
-    this.current.get(key)?.controller.abort();
-    this.current.delete(key);
-  }
   abortAll() {
     for (const request of this.current.values()) request.controller.abort();
     this.current.clear();
@@ -49,7 +45,7 @@ function matchScore(query, label) {
 }
 function sameOrigin(value, base) {
   const url2 = new URL(value, base);
-  if (url2.origin !== new URL(base).origin || !["http:", "https:"].includes(url2.protocol)) throw new Error("Operation URL must be on this origin");
+  if (url2.origin !== new URL(base).origin || !["http:", "https:"].includes(url2.protocol)) throw new Error("Completion URL must be on this origin");
   return url2;
 }
 async function copyText(text, clipboard) {
@@ -89,44 +85,9 @@ function target(event) {
 function dialog(id) {
   return document.getElementById(id);
 }
-function activeContent(fragment) {
-  return Boolean(fragment.querySelector("script,style,[style],iframe,object,embed"));
-}
-var lastFocusedRow = null;
-var heldRow = null;
 function openDialog(id) {
   const element = dialog(id);
-  if (!element || element.open) return;
-  heldRow = focusedRow() ?? lastFocusedRow;
-  element.addEventListener("close", () => {
-    heldRow = null;
-    requests.cancel("palette");
-  }, { once: true });
-  const route = id === "palette" ? actionsRoute() : void 0;
-  if (route) one("[data-palette-actions]")?.replaceChildren();
-  element.showModal();
-  if (route) void refreshActions(route).catch(report);
-}
-function actionsRoute() {
-  return heldRow?.dataset.actionsRoute ?? document.body.dataset.actionsRoute;
-}
-async function refreshActions(route) {
-  const references = all('[data-row][aria-selected="true"]').map((row) => row.dataset.reference ?? row.id);
-  if (!references.length && heldRow) references.push(heldRow.dataset.reference ?? heldRow.id);
-  const address = url(route);
-  address.searchParams.set("references", JSON.stringify(references));
-  await requests.run("palette", async (signal) => {
-    const response = await fetch(address, { signal, credentials: "same-origin", headers: { Accept: "text/html" } });
-    if (!response.ok) throw new Error(`Actions unavailable (${response.status})`);
-    return response.text();
-  }, (html) => {
-    const container = one("[data-palette-actions]");
-    const template = document.createElement("template");
-    template.innerHTML = html;
-    if (activeContent(template.content)) throw new Error("Actions contain unsupported active content");
-    container?.replaceChildren(template.content);
-    paletteFilter();
-  });
+  if (element && !element.open) element.showModal();
 }
 function selectedText() {
   return Boolean(document.getSelection()?.toString());
@@ -206,41 +167,7 @@ function copyCommand() {
 }
 function paletteFilter() {
   const query = one("#palette-query")?.value ?? "";
-  for (const item of all("[data-action], [data-palette-navigation]", dialog("palette") ?? document)) {
-    const action = item.dataset.action ? JSON.parse(item.dataset.action) : null;
-    const score = matchScore(query, `${item.textContent ?? ""} ${action?.cli ?? ""}`);
-    const wrapper = item.closest("[data-action-item]") ?? item;
-    wrapper.hidden = score === null;
-  }
-}
-function withFields(request, fields) {
-  const value = JSON.parse(request);
-  const given = /* @__PURE__ */ new Map();
-  for (const [name, text] of fields) given.set(name, [...given.get(name) ?? [], text]);
-  if (!given.size) return request;
-  const base = typeof value.arguments === "object" && value.arguments !== null && !Array.isArray(value.arguments) ? value.arguments : {};
-  const merged = { ...base };
-  for (const [name, texts] of given) merged[name] = texts.length === 1 && !Array.isArray(base[name]) ? texts[0] : texts;
-  return JSON.stringify({ ...value, arguments: merged });
-}
-async function submit(action, signal, fields = []) {
-  const response = await fetch(url(action.route), { method: "POST", signal, credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "text/html" }, body: withFields(action.request, fields) });
-  if (!response.ok) throw new Error(`${action.label} failed (${response.status}). The form keeps its text.`);
-}
-async function runAction(action, fields = []) {
-  const reason = "reason" in action.availability ? action.availability.reason : action.availability.state;
-  if (!["enabled", "partial"].includes(action.availability.state)) {
-    status(`${action.label}: ${reason}`);
-    return;
-  }
-  if (!action.write) {
-    location.assign(url(action.href ?? action.route).href);
-    return;
-  }
-  await requests.run(`operation:${action.operation}`, (signal) => submit(action, signal, fields), () => {
-    status(`${action.label} completed`);
-    dialog("palette")?.close();
-  });
+  for (const item of all("[data-palette-navigation]", dialog("palette") ?? document)) item.hidden = matchScore(query, item.textContent ?? "") === null;
 }
 var prefix = "";
 var prefixExpires = 0;
@@ -264,7 +191,7 @@ function keydown(event) {
   }
   const directAction = resolveKey(event.key, event.ctrlKey);
   if (element?.id === "palette-query" && event.key.length > 1 && (directAction === "open" || directAction === "next")) {
-    const item = all("[data-action], [data-palette-navigation]", dialog("palette") ?? document).find((item2) => !item2.closest("[hidden]") && !item2.hasAttribute("disabled"));
+    const item = all("[data-palette-navigation]", dialog("palette") ?? document).find((item2) => !item2.hidden);
     if (item) {
       event.preventDefault();
       if (directAction === "open") item.click();
@@ -294,7 +221,7 @@ function keydown(event) {
     }
   }
   const palette = element?.closest("#palette");
-  const candidates = palette ? all("[data-action], [data-palette-navigation]", palette).filter((item) => !item.closest("[hidden]") && !item.hasAttribute("disabled")) : rows();
+  const candidates = palette ? all("[data-palette-navigation]", palette).filter((item) => !item.hidden) : rows();
   const index = candidates.indexOf(palette ? document.activeElement : focusedRow());
   switch (keyAction) {
     case "focus_query":
@@ -387,13 +314,6 @@ function keydown(event) {
       focusRow((index2 + (keyAction === "next_match" ? 1 : -1) + matches.length) % matches.length, matches);
       break;
     }
-    default: {
-      const action = all("[data-action]").find((button) => {
-        const action2 = JSON.parse(button.dataset.action ?? "null");
-        return action2?.key === event.key;
-      });
-      action?.click();
-    }
   }
 }
 function defineElements() {
@@ -415,24 +335,6 @@ function defineElements() {
       });
     }
   });
-}
-function submitAction(event) {
-  const action = event.submitter?.dataset.action;
-  if (!action) return;
-  event.preventDefault();
-  const form = event.target;
-  const fields = [];
-  if (form?.tagName === "FORM") {
-    for (const [name, value] of new FormData(form, event.submitter)) if (typeof value === "string") fields.push([name, value]);
-  }
-  void runAction(JSON.parse(action), fields).catch(report);
-}
-function clickedAction(element) {
-  const action = element?.closest("[data-action]");
-  if (!action?.dataset.action) return null;
-  const control = action;
-  if (control.form && control.type === "submit") return null;
-  return JSON.parse(action.dataset.action);
 }
 var SHORTCUTS_KEY = "web-shell:shortcuts";
 function safeStorage() {
@@ -460,22 +362,12 @@ function rememberShortcuts(checkbox, storage) {
   }
 }
 function boot() {
-  document.addEventListener("focusin", (event) => {
-    const row = target(event)?.closest("[data-row]");
-    if (row) lastFocusedRow = row;
-  });
   document.addEventListener("keydown", keydown);
-  document.addEventListener("submit", submitAction);
   document.addEventListener("click", (event) => {
     const element = target(event);
     if (element?.closest("[data-open-palette]")) openDialog("palette");
     if (element?.closest("[data-open-help]")) toggleHelp();
     if (element?.closest("[data-close-dialog]")) element.closest("dialog")?.close();
-    const action = clickedAction(element);
-    if (action) {
-      event.preventDefault();
-      void runAction(action).catch(report);
-    }
   });
   one("#palette-query")?.addEventListener("input", paletteFilter);
   const query = one("[data-query]");
@@ -520,13 +412,10 @@ if (typeof document !== "undefined") {
   else boot();
 }
 export {
-  clickedAction,
   copyTarget,
   keydown,
   openDialog,
   rememberShortcuts,
   resolveKey,
-  restoreShortcuts,
-  submitAction,
-  withFields
+  restoreShortcuts
 };

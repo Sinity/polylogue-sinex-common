@@ -10,7 +10,7 @@ autotests = false
 
 [features]
 # Generate declarations from the runtime wire types; products serve committed assets.
-typescript = ["dep:ts-rs", "command-surface/typescript"]
+typescript = ["dep:ts-rs"]
 
 [[bin]]
 name = "web-shell-types"

@@ -11,12 +11,10 @@ shows which product it belongs to.
 - **The daemon renders HTML** with maud, from the same typed answers the CLI
   and MCP render. A view is a Rust function over an answer. The browser
   never assembles a view from JSON.
-- **Pages are documents with controls**: ordinary links and GET forms; every
-  write is a POST of an operation-table request (see
-  [command-surface](../command-surface/README.md)). There is no web-only endpoint.
+- **Pages are documents with controls**: ordinary links and GET forms. The shell
+  sends no write, and there is no web-only endpoint.
 - **One TypeScript shell** carries the behaviour the server cannot: the key
-  table and palette, the copy menu and aborting superseded requests. Copying
-  is a custom element wrapping server-rendered markup (see
+  table and palette, the copy menu and query completion. Copying is a custom element wrapping server-rendered markup (see
   [Elements](#elements)); keys, the palette and navigation are global
   controllers.
   The shell is checked by `tsc --strict` and bundled by `esbuild`. The built
@@ -24,10 +22,8 @@ shows which product it belongs to.
   build. There is no npm, no framework and no third-party script at run
   time.
 - **Every view works without script.** The markup inside each element is the
-  working document: rows, links, tables and forms. Every write is a form that
-  works without the shell, which turns it into a JSON POST of the same
-  request. The shell only enhances, so it never accumulates view logic, and
-  the share file, `curl`, an agent reading HTML and a broken shell all keep
+  working document: rows, links, tables and forms. The shell only
+  enhances, so it never accumulates view logic, and the share file, `curl`, an agent reading HTML and a broken shell all keep
   working.
 - **One content security policy** on every route:
   `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`.
@@ -129,10 +125,6 @@ primary buttons; an accent never carries a state.
 - **States:** every view renders empty, loading, degraded and failure as a
   persistent line in the view, never a modal; the way out is a command the
   operator can run.
-- **Actions** carry their availability from the operation: `enabled`,
-  `disabled (reason)`, `partial (reason)`, `loading` or
-  `unavailable (reason)`. A disabled action stays visible with its reason. A
-  failed write keeps the form's text.
 
 ## Keys
 
@@ -172,12 +164,9 @@ arrows move.
 
 ## Palette
 
-`:` or `Ctrl-K` lists every action available for the current selection,
-generated from the operation table's rows and the view's navigation. Each
-entry shows its key, its CLI form and, when disabled, the reason. Typing
-filters by a subsequence match that scores adjacent letters and word starts
-higher. The palette runs
-operations; it never holds an action the operation table lacks.
+`:`, `Ctrl-K` or **Actions** opens the palette, which lists the product's
+navigation. Typing filters by a subsequence match that scores adjacent
+letters and word starts higher.
 
 ## Copy
 
@@ -192,8 +181,10 @@ clipboard service.
 
 ## Requests
 
+The shell requests only query completion.
+
 - A newer request aborts the older one, and a stale reply never overwrites a
-  newer selection.
+  newer one.
 - A tab that is hidden aborts its requests.
 
 ## Elements
@@ -215,31 +206,13 @@ its notices route and counterpart link.
 `Frame::new(product, title, query_route, command)` supplies a document frame
 whose footer shows the CLI command that reproduces the page, and `tool_call`
 its MCP call; both come from the operation table's forms of the request.
-Set navigation, optional rails, completion route, typed actions, status markup,
+Set navigation, optional rails, completion route, status markup,
 result handle, preferences, the `notices` route and the
 `counterpart` before calling `render(&answer, &view)`. `Counterpart::View`
 links the other product's view of the same thing (`g o`); `Counterpart::Absent`
 gives the reason there is none; a product running alone sets neither and
 renders nothing of the other product. A `View<A>` is a function from the product's typed answer to maud
 `Markup`. Captured text enters maud as text, never `PreEscaped`.
-
-An `Action` states one operation request: its operation, label, CLI command,
-route, `Availability` and whether it writes. A read action's `href` is an
-ordinary GET link that carries the whole request, and the shell navigates to
-it. The product must not give an action a shared key.
-Writes are ordinary POST forms with the request envelope in the hidden
-`request` field. The shell enhances writes to JSON POSTs of that same
-request. For selection-scoped actions, set `actions_route` to the existing
-operation view returning action HTML. The shell sends selected row references
-as the JSON-encoded `references` GET field before opening the palette. A row
-may override that route with `data-actions-route`. Products apply their table's
-selection semantics and return `Action::render` output. The original row is
-held while the palette is open, and superseded action lists cannot replace
-the current selection. Authentication, origin checks, grants and idempotent write identity
-stay with command-surface and the product. An unavailable action shows its
-reason. The text fields of a form whose button carries an action are sent as
-the action's arguments. The shell reports a completed write in the status
-line; the page shows its effect when it is loaded again.
 
 Wrap every product response, including redirects and errors, in
 `assets::secure`, or use `assets::document` for HTML. Route `/assets/*` to
@@ -299,10 +272,8 @@ lock. Another esbuild version can emit different bytes from the same source.
 
 The default build checks strict TypeScript, rebuilds with esbuild, and compares
 bytes with the committed artifacts. `--write` updates them. `--test` executes
-every `tests/*.test.mjs` under Node: requests, clipboard, matching,
-actions and keys.
+every `tests/*.test.mjs` under Node: requests, clipboard, matching
+and keys.
 Rust tests compare generated TypeScript with its committed file, render a
-typed answer in a page, exercise operation
-forms, validate palettes, and probe asset
-and security responses. Products additionally test their actual routes and
+typed answer in a page, validate palettes, and probe asset and security responses. Products additionally test their actual routes and
 layouts in a real browser against their daemon and visual baseline.

@@ -4,8 +4,8 @@
 use crate::escape;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
-/// The local kind and its body. The catalog or product decides what the kind
-/// names and therefore which shape to read.
+/// The local kind and its body. The product decides what the kind names and
+/// therefore which shape to read.
 pub fn split(text: &str) -> Option<(&str, &str)> {
     text.split_once(':')
 }

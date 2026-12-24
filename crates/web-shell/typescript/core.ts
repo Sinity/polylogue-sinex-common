@@ -18,7 +18,6 @@ export class LatestRequest {
       if (this.current.get(key) === request) this.current.delete(key);
     }
   }
-  cancel(key: string): void { this.current.get(key)?.controller.abort(); this.current.delete(key); }
   abortAll(): void { for (const request of this.current.values()) request.controller.abort(); this.current.clear(); }
 }
 /** Subsequence score, checked by `tests/matcher.json`. */
@@ -38,7 +37,7 @@ export function matchScore(query: string, label: string): number | null {
 }
 export function sameOrigin(value: string, base: string): URL {
   const url = new URL(value, base);
-  if (url.origin !== new URL(base).origin || !["http:", "https:"].includes(url.protocol)) throw new Error("Operation URL must be on this origin");
+  if (url.origin !== new URL(base).origin || !["http:", "https:"].includes(url.protocol)) throw new Error("Completion URL must be on this origin");
   return url;
 }
 export interface ClipboardPort { writeText(text: string): Promise<void> }

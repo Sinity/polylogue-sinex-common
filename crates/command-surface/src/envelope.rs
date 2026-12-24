@@ -653,18 +653,6 @@ impl<T: JsonSchema> JsonSchema for Answer<T> {
     }
 }
 
-/// Whether an action can be taken now, and why not.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Availability {
-    Enabled,
-    Disabled { reason: String },
-    Partial { reason: String },
-    Loading,
-    Unavailable { reason: String },
-}
-
 pub(crate) fn bad_request(message: impl Into<String>) -> Failure {
     Failure::new(FailureKind::BadRequest, message)
 }

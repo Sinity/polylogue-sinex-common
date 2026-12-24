@@ -42,7 +42,6 @@ pub enum TextStyle {
     Deserialize,
     JsonSchema,
 )]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     #[default]

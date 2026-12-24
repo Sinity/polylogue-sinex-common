@@ -16,8 +16,6 @@ default = ["runtime"]
 # failures, values, seen marks), which a product's pure protocol crate can
 # depend on without an async runtime.
 runtime = ["dep:tokio", "dep:tokio-util", "dep:canonical-json", "dep:blake3"]
-# TypeScript declarations of the wire types the web shell's script reads.
-typescript = ["dep:ts-rs"]
 
 [dependencies]
 blake3 = { version = "1", optional = true }
@@ -31,7 +29,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "time"], optional = true }
 tokio-util = { version = "0.7", features = ["rt"], optional = true }
-ts-rs = { version = "11", optional = true, features = ["serde-compat", "no-serde-warnings"] }
 
 [dev-dependencies]
 # Request rendering tests read argument objects in their written order.

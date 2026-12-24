@@ -97,10 +97,8 @@ dialog{color:var(--ink);background:var(--surface);border:1px solid var(--line);b
 dialog::backdrop{background:#0006}
 dialog h2{margin-top:0}
 dialog input{display:block;width:100%;margin-block:var(--space-2) var(--space-3)}
-[data-action-item] button,[data-action-item]>a,[data-palette-navigation],[data-copy-forms]>button{display:block;width:100%;text-align:left;margin-block:var(--space-1)}
+[data-palette-navigation],[data-copy-forms]>button{display:block;width:100%;text-align:left;margin-block:var(--space-1)}
 [data-palette-navigation]{padding:.3rem 0;text-decoration:none}
-[data-action-item]{padding-block:var(--space-2);border-bottom:1px solid var(--line)}
-[data-action-item] small{display:block;color:var(--muted-ink)}
 [data-copy-feedback]{font-size:var(--text-sm);color:var(--muted-ink);margin-inline:var(--space-2)}
 .copy-fallback{display:block;width:100%;min-height:8rem;white-space:pre}
 

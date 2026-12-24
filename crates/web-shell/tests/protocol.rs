@@ -1,6 +1,5 @@
-use command_surface::Availability;
 use http::{Method, Request as HttpRequest, Response, StatusCode};
-use web_shell::protocol::{Action, CopyForm, CopyTarget};
+use web_shell::protocol::{CopyForm, CopyTarget};
 use web_shell::{Frame, Product, ValueState, html, value_cell};
 
 #[test]
@@ -212,33 +211,6 @@ fn assets_validate_cache_and_font_identity() {
         assert_eq!(&font.body()[..4], b"wOF2");
         assert_eq!(font.headers()["content-type"], "font/woff2");
     }
-}
-
-fn action(write: bool, availability: Availability) -> Action {
-    Action {
-        operation: "read".into(),
-        label: "Read selected row".into(),
-        cli: "app read".into(),
-        key: None,
-        route: "/v1/read".into(),
-        write,
-        availability,
-        request: r#"{"operation":"read"}"#.into(),
-        href: (!write).then(|| "/v1/read?ref=row".into()),
-    }
-}
-#[test]
-fn actions_are_operation_requests_and_keep_unavailable_reasons() {
-    let disabled = Availability::Disabled {
-        reason: "source unavailable".into(),
-    };
-    let markup = action(true, disabled).render().into_string();
-    assert!(markup.contains("method=\"post\""));
-    assert!(markup.contains("name=\"request\""));
-    assert!(markup.contains("disabled"));
-    assert!(markup.contains("source unavailable"));
-    let read = action(false, Availability::Enabled).render().into_string();
-    assert!(read.contains("href=\"/v1/read?ref=row\""));
 }
 
 #[test]
