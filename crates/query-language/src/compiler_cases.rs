@@ -855,6 +855,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
     let diffed = |row: &Row, change: &str, old: Scalar, new: Scalar| {
         row.clone()
             .with("change", change)
+            .with(crate::diff::CHANGED_FIELDS, Scalar::Unknown)
             .with("old_rank", old)
             .with("new_rank", new)
     };

@@ -422,8 +422,9 @@ fn transforms_declare_the_fields_they_add() {
     let scope = typed("sessions | diff (origin:demo)");
     assert_eq!(
         scope.field("change").unwrap().field.values,
-        ["joined", "left", "moved"]
+        ["joined", "left", "changed", "moved"]
     );
+    assert!(scope.field("changed_fields").is_some());
     assert!(scope.field("old_rank").is_some() && scope.field("title").is_some());
     let scope = typed("messages | join near (tool_calls) within 2 steps");
     assert!(scope.field("match.tool").is_some() && scope.field("match.distance").is_some());

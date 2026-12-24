@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The field `| diff` names a changed row's changed fields in: their names,
+/// separated by `, `; unknown for other rows.
+pub const CHANGED_FIELDS: &str = "changed_fields";
+
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -12,16 +16,19 @@ pub enum ChangeKind {
     Joined,
     /// In the before answer only.
     Left,
-    /// In both, at a different rank.
+    /// In both, with other values, at whatever rank.
+    Changed,
+    /// In both with the same values, at a different rank.
     Moved,
 }
 impl ChangeKind {
     /// The closed set `| diff` writes to its `change` field.
-    pub const NAMES: [&'static str; 3] = ["joined", "left", "moved"];
+    pub const NAMES: [&'static str; 4] = ["joined", "left", "changed", "moved"];
     pub const fn name(self) -> &'static str {
         match self {
             Self::Joined => "joined",
             Self::Left => "left",
+            Self::Changed => "changed",
             Self::Moved => "moved",
         }
     }
@@ -37,7 +44,17 @@ pub struct Change<K> {
 /// Compare two answers given as row identities in rank order, each listed
 /// once. Joined and moved rows come in the after answer's order, then the
 /// rows that left, in the before answer's order. Unchanged rows are omitted.
+/// Identities say nothing of a row's values, so no row is `Changed` here.
 pub fn changes<K: Ord + Clone>(before: &[K], after: &[K]) -> Vec<Change<K>> {
+    changes_with(before, after, |_| false)
+}
+/// [`changes`] of answers whose rows have values: `differs` says whether a
+/// row that is in both has other values in the after answer.
+pub fn changes_with<K: Ord + Clone>(
+    before: &[K],
+    after: &[K],
+    differs: impl Fn(&K) -> bool,
+) -> Vec<Change<K>> {
     let old: BTreeMap<&K, usize> = before.iter().enumerate().map(|(i, k)| (k, i)).collect();
     let new: BTreeMap<&K, usize> = after.iter().enumerate().map(|(i, k)| (k, i)).collect();
     let mut out = Vec::new();
@@ -47,6 +64,12 @@ pub fn changes<K: Ord + Clone>(before: &[K], after: &[K]) -> Vec<Change<K>> {
                 key: key.clone(),
                 kind: ChangeKind::Joined,
                 old_rank: None,
+                new_rank: Some(rank + 1),
+            }),
+            Some(&previous) if differs(key) => out.push(Change {
+                key: key.clone(),
+                kind: ChangeKind::Changed,
+                old_rank: Some(previous + 1),
                 new_rank: Some(rank + 1),
             }),
             Some(&previous) if previous != rank => out.push(Change {

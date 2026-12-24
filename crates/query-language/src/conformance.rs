@@ -1753,23 +1753,43 @@ impl<'a> ReferenceEvaluator<'a> {
         })
     }
 }
-/// The rows of `A | diff (B)`: rows that joined (from A) or moved (from A,
+/// The rows of `A | diff (B)`: rows that joined, changed or moved (from A,
 /// with both ranks) in A's order, then rows that left (from B) in B's order.
 fn diff_rows(before: &[Row], after: Vec<Row>) -> Vec<Row> {
-    let old: Vec<String> = before.iter().map(|r| r.id.clone()).collect();
-    let new: Vec<String> = after.iter().map(|r| r.id.clone()).collect();
-    let rows: BTreeMap<&str, &Row> = after
-        .iter()
-        .chain(before)
-        .rev()
-        .map(|row| (row.id.as_str(), row))
-        .collect();
-    crate::diff::changes(&old, &new)
+    let ids = |rows: &[Row]| rows.iter().map(|r| r.id.clone()).collect::<Vec<String>>();
+    let by_id = |rows: &[Row]| -> BTreeMap<String, Row> {
+        rows.iter().map(|r| (r.id.clone(), r.clone())).collect()
+    };
+    let (old, new) = (by_id(before), by_id(&after));
+    let changed = |id: &String| -> Vec<&str> {
+        let (Some(old), Some(new)) = (old.get(id), new.get(id)) else {
+            return vec![];
+        };
+        new.fields
+            .iter()
+            .filter(|(name, value)| old.fields.get(*name).is_some_and(|was| was != *value))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    };
+    crate::diff::changes_with(&ids(before), &ids(&after), |id| !changed(id).is_empty())
         .into_iter()
         .map(|change| {
-            let mut row = rows[change.key.as_str()].clone();
+            let mut row = new
+                .get(&change.key)
+                .or_else(|| old.get(&change.key))
+                .expect("a change names a row of either side")
+                .clone();
+            let names = changed(&change.key).join(", ");
             row.fields
                 .insert("change".into(), Scalar::Text(change.kind.name().into()));
+            row.fields.insert(
+                crate::diff::CHANGED_FIELDS.into(),
+                if names.is_empty() {
+                    Scalar::Unknown
+                } else {
+                    Scalar::Text(names)
+                },
+            );
             let rank =
                 |rank: Option<usize>| rank.map_or(Scalar::Unknown, |r| Scalar::Number(r as f64));
             row.fields.insert("old_rank".into(), rank(change.old_rank));
