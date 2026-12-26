@@ -72,12 +72,14 @@ common master for cross-repository verification.
 The `Update product locks` workflow runs on pushes to `master`. It skips
 pushes confined to the CI workflows, AgentCTL descriptor, contributor
 instructions, this page and the development guide. A manual run always
-selects the current tip. The workflow opens or updates a draft pull request on
+selects the current tip. The workflow opens or updates a pull request on
 each product's `update-polylogue-sinex-common` branch to move every workspace
-lock to the new commit (including Sinex's `fuzz/Cargo.lock`). Request review after
-converting affected callers on the update branch. Later updates return a
-ready PR to draft before the push. They start from the branch's current
-tip and keep its caller commits and pull request description, and a
+lock to the new commit. A fresh branch with only direct pin changes enters
+the normal signed queue immediately. Cargo validates the new revision with
+registry versions locked. If dependency resolution must change, the workflow
+leaves the PR in draft for the caller edits. Existing drafts stay in draft.
+Updates start from the branch's current tip and keep its caller commits
+and pull request description, and a
 concurrent push rejects the update until the next run starts from the new
 tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with
 Contents and Pull requests read/write access to both products.

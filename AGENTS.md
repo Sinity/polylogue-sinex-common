@@ -40,16 +40,17 @@ integration PRs for routine batching. Passing every test
 is not a merge prerequisite: the full check, fuzzing and the product matrix
 run on master several times a day, and their failures become Beads issues
 fixed forward. After a failure rerun only what failed.
-Use `cargo xtask land <n>` and preserve protection. Open PRs as drafts.
-Comment `ready for review` when the change is ready. After `Changes requested`,
-fix the findings, push and repeat the comment. Mark ready only after the
-reviewer ends a reply with `Fine to mark ready`. Rebase for actual conflicts.
+Submit finished changes ready for landing. Keep incomplete changes in draft.
+Use `cargo xtask land <n>` on the host and preserve protection. Do not wait
+for a review phrase, a release window or approval from a second owner.
+Address concrete review findings. Push a correction to the same ready PR
+after a failed check. Rebase for actual conflicts.
 PRs describe behavior, reasons, verification and any product
 changes needed. Fix a broken default branch.
 
 The [dependency guide](README.md#depending-on-this-repository) owns pins and
 local linking. Link each affected product locally and unlink before
-committing its lock. Check both linked products locally. The scheduled
+committing its lock. Check the affected behavior in linked products once. The scheduled
 product matrix confirms both product tips against common master. Land common first, then publish the exact pin with the
 caller conversion, reusing the generated lock-update branch as appropriate.
 

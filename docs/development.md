@@ -39,8 +39,10 @@ Rust toolchain.
 
 A host may queue these commands through its own job runner.
 
-The landing queue requires a host-signed passing merge check at the submitted
-commit and checks the proposed merge tree. See [landing](../crates/devkit/README.md)
+The landing queue checks the proposed tree once and requires a host-signed
+result for what it publishes. Submit complete changes as soon as the focused
+checks justify them. Capacity belongs to the job runner. Leave corrected PRs
+ready so a push requeues the new head without a draft cycle. See [landing](../crates/devkit/README.md)
 for verification and reproduction. The scheduled `products` workflow resolves
 both product tips before linking to common master.
 
