@@ -35,22 +35,35 @@ pub fn die_with_parent(command: &mut Command) -> &mut Command {
 /// Commands may keep their own pipes, or use [Self::logged] for long runs.
 pub struct Daemon {
     child: Option<Child>,
-    group: bool,
+    #[cfg(target_os = "linux")]
+    group: Option<ProcessExit>,
 }
 
 impl Daemon {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         die_with_parent(command).spawn().map(|child| Self {
             child: Some(child),
-            group: false,
+            #[cfg(target_os = "linux")]
+            group: None,
         })
     }
 
-    /// Signal the whole private process group on stop and on early return.
+    /// Own the whole private process group, even after reaping its leader.
+    /// Requires Linux group signaling through a pidfd.
+    #[cfg(target_os = "linux")]
     pub fn group(command: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         let mut daemon = Self::spawn(command.process_group(0))?;
-        daemon.group = true;
+        let watch = ProcessExit::watch(daemon.id()).and_then(|watch| {
+            watch.signal_group(0)?;
+            Ok(watch)
+        });
+        if watch.is_err() {
+            // SAFETY: the freshly spawned leader has never been reaped. This
+            // is the only point where the numeric group ID is needed.
+            unsafe { libc::killpg(daemon.id() as libc::pid_t, libc::SIGKILL) };
+        }
+        daemon.group = Some(watch?);
         Ok(daemon)
     }
 
@@ -72,9 +85,12 @@ impl Daemon {
         if self.try_wait()?.is_some() {
             return Err(io::Error::other("daemon already exited"));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(group) = &self.group {
+            return group.signal_group(signal);
+        }
         // SAFETY: this unreaped child still owns the PID.
-        let pid = self.id() as libc::pid_t;
-        if unsafe { libc::kill(if self.group { -pid } else { pid }, signal) } == -1 {
+        if unsafe { libc::kill(self.id() as libc::pid_t, signal) } == -1 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -100,7 +116,16 @@ impl Daemon {
 
     pub fn stop(&mut self, deadline: Instant) -> io::Result<ExitStatus> {
         self.signal(libc::SIGTERM)?;
-        self.wait_until(deadline)
+        let status = self.wait_until(deadline)?;
+        #[cfg(target_os = "linux")]
+        if let Some(group) = &self.group
+            && group.kill_remaining()?
+        {
+            return Err(io::Error::other(
+                "daemon left a process in its group after SIGTERM",
+            ));
+        }
+        Ok(status)
     }
 }
 
@@ -119,10 +144,9 @@ impl std::ops::DerefMut for Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if self.group
-            && self.child.is_some()
-            && matches!(self.try_wait(), Ok(None))
-            && let Err(error) = self.signal(libc::SIGKILL)
+        #[cfg(target_os = "linux")]
+        if let Some(group) = &self.group
+            && let Err(error) = group.kill_remaining()
         {
             eprintln!("killing daemon group: {error}");
         }
@@ -155,6 +179,34 @@ impl ProcessExit {
         Ok(Self(unsafe {
             std::os::fd::OwnedFd::from_raw_fd(fd as i32)
         }))
+    }
+
+    fn signal_group(&self, signal: i32) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the owned descriptor pins the original group identity even
+        // after the leader exits. No user-supplied signal information is read.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                signal,
+                std::ptr::null::<libc::siginfo_t>(),
+                libc::PIDFD_SIGNAL_PROCESS_GROUP,
+            )
+        };
+        if result == -1 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn kill_remaining(&self) -> io::Result<bool> {
+        match self.signal_group(libc::SIGKILL) {
+            Ok(()) => Ok(true),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Wait for the whole process, including its other threads, to exit.

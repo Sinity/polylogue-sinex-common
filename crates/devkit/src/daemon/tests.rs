@@ -63,3 +63,66 @@ fn stop_reaps_and_keeps_stderr() {
     assert!(child.signal(libc::SIGTERM).is_err());
     assert_eq!(std::fs::read(log.path()).unwrap(), b"ready\n");
 }
+
+#[test]
+fn group_cleanup_survives_the_leader() {
+    use std::io::BufRead;
+    use std::process::Stdio;
+
+    for graceful in [true, false] {
+        // The worker announces itself only after installing SIG_IGN. The
+        // leader exits successfully on TERM without waiting for the worker.
+        let mut daemon = Daemon::group(
+            Command::new("sh")
+                .args([
+                    "-c",
+                    r#"trap 'exit 0' TERM
+sh -c 'trap "" TERM; echo $$; exec sleep 60' &
+wait"#,
+                ])
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
+        let mut pid = String::new();
+        io::BufReader::new(daemon.stdout.take().unwrap())
+            .read_line(&mut pid)
+            .unwrap();
+        let worker = ProcessExit::watch(pid.trim().parse().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        if graceful {
+            let error = daemon.stop(deadline).unwrap_err();
+            assert!(error.to_string().contains("left a process"), "{error}");
+            assert!(daemon.wait().unwrap().success());
+        } else {
+            daemon.kill().unwrap();
+            daemon.wait().unwrap();
+            drop(daemon);
+        }
+        worker.wait_until(Some(deadline)).unwrap();
+    }
+}
+
+#[test]
+fn group_stop_accepts_a_clean_exit() {
+    use std::io::Read;
+    let mut daemon = Daemon::group(
+        Command::new("sh")
+            .args(["-c", "trap 'exit 0' TERM; echo ready; read input"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped()),
+    )
+    .unwrap();
+    daemon
+        .stdout
+        .take()
+        .unwrap()
+        .read_exact(&mut [0; 6])
+        .unwrap();
+    let _input = daemon.stdin.take().unwrap();
+    assert!(
+        daemon
+            .stop(Instant::now() + Duration::from_secs(10))
+            .unwrap()
+            .success()
+    );
+}

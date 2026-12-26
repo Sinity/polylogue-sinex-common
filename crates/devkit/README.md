@@ -341,7 +341,8 @@ hashed-blobs' crash tests use it.
 
 Use `devkit::daemon::Daemon` for a test or benchmark child. `spawn` preserves
 the command's streams, `logged` appends stderr to a file and silences stdout,
-and `group` creates a private process group for group signals. On Linux the
+and `group` creates a private process group on Linux 6.9 or later. A worker
+that outlives the leader is killed and makes `stop` fail. On Linux the
 child dies with its spawning thread, even when the runner is killed.
 `stop(deadline)` sends SIGTERM and `wait_until(deadline)` waits for exit
 (on Linux through a pidfd). A timeout leaves the child owned for diagnostics.
