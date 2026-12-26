@@ -19,12 +19,14 @@ tree=$(git rev-parse "$commit^{tree}")
 lock=$(git show "$commit:flake.lock" | sha256sum | cut -d' ' -f1)
 digest=$(printf '%s' "$commit" | sha256sum | cut -d' ' -f1)
 echo "$commit $tree $digest" >> "$LAB/checks"
-if [[ $CASE == unavailable && $commit == "$OTHER" ]]; then
+if [[ $CASE == unavailable ]]; then
     echo '{"error":"host unavailable"}'
     exit 1
 fi
-if [[ $CASE == failure && $commit == "$HEAD_SHA" ]] ||
-   { [[ $CASE == moved && $commit != "$HEAD_SHA" ]] && git cat-file -e "$commit:change" 2>/dev/null; }; then
+if [[ $CASE == failure ]] ||
+   { [[ $CASE == four ]] && git cat-file -e "$commit:fourth" 2>/dev/null; } ||
+   { [[ $CASE == interaction ]] && git cat-file -e "$commit:extra" 2>/dev/null && git cat-file -e "$commit:change" 2>/dev/null; } ||
+   { [[ $CASE == moved || $CASE == badfirst ]] && git cat-file -e "$commit:change" 2>/dev/null; }; then
     printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","attempt":1,"junit_path":null,"verified":false,"outcome":"failure","lock_sha256":"%s"}\n' "$commit" "$tree" "$lock"
     exit 4
 fi
@@ -36,6 +38,8 @@ const GH: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
 pull() {
     local head=$HEAD_SHA draft=false number=${1:-17}
+    if [[ $number == 19 ]]; then head=$THIRD; fi
+    if [[ $number == 20 ]]; then head=$FOURTH; fi
     if [[ $number == 18 ]]; then
         head=$OTHER
         if [[ $CASE == moved && -s $LAB/checks ]]; then head=$NEW_HEAD; fi
@@ -60,9 +64,11 @@ case "$1 $2" in
                 else
                     echo '[[]]'
                 fi ;;
-            */issues/18/comments\?*) echo '[[]]' ;;
+            */issues/*/comments\?*) echo '[[]]' ;;
             */pulls\?*)
-                if [[ -n $OTHER ]]; then
+                if [[ $CASE == four ]]; then
+                    printf '[[%s,%s,%s,%s]]\n' "$(pull)" "$(pull 18)" "$(pull 19)" "$(pull 20)"
+                elif [[ -n $OTHER ]]; then
                     printf '[[%s,%s]]\n' "$(pull)" "$(pull 18)"
                 else
                     printf '[[%s]]\n' "$(pull)"
@@ -71,6 +77,8 @@ case "$1 $2" in
         esac ;;
     'api repos/owner/sample-project/pulls/17') pull ;;
     'api repos/owner/sample-project/pulls/18') pull 18 ;;
+    'api repos/owner/sample-project/pulls/19') pull 19 ;;
+    'api repos/owner/sample-project/pulls/20') pull 20 ;;
     'api repos/owner/sample-project/branches/master/protection/required_status_checks')
         echo '{"contexts":["local-check"]}' ;;
     'api --method')
@@ -160,17 +168,30 @@ fn exercise(case: &str) {
     );
     let replacement = git(publisher, &["rev-parse", "HEAD"]);
     git(publisher, &["checkout", "-q", "master"]);
-    fs::write(publisher.join("base"), "independent").unwrap();
-    git(publisher, &["add", "base"]);
-    git(publisher, &["commit", "-qm", "Advance master"]);
+    if case != "fresh" {
+        fs::write(publisher.join("base"), "independent").unwrap();
+        git(publisher, &["add", "base"]);
+        git(publisher, &["commit", "-qm", "Advance master"]);
+    }
     git(publisher, &["push", "-q", "origin", "master", "change"]);
     let base = git(publisher, &["rev-parse", "master"]);
     let mut other = String::new();
     if matches!(
         case,
-        "atomic" | "refused" | "moved" | "close-error" | "unavailable"
+        "atomic"
+            | "refused"
+            | "moved"
+            | "close-error"
+            | "unavailable"
+            | "interaction"
+            | "badfirst"
+            | "four"
     ) {
-        git(publisher, &["checkout", "-qb", "second"]);
+        if case == "badfirst" {
+            git(publisher, &["checkout", "-qb", "second", "master^"]);
+        } else {
+            git(publisher, &["checkout", "-qb", "second"]);
+        }
         fs::write(publisher.join("extra"), "second change").unwrap();
         git(publisher, &["add", "extra"]);
         git(publisher, &["commit", "-qm", "Independent edit"]);
@@ -192,6 +213,19 @@ fi
             fs::write(lab.join("refuse"), "").unwrap();
         }
     }
+    let add_branch = |name: &str| {
+        if case != "four" {
+            return String::new();
+        }
+        git(publisher, &["checkout", "-qb", name, "master"]);
+        fs::write(publisher.join(name), name).unwrap();
+        git(publisher, &["add", name]);
+        git(publisher, &["commit", "-qm", name]);
+        git(publisher, &["push", "-q", "origin", name]);
+        git(publisher, &["rev-parse", "HEAD"])
+    };
+    let third = add_branch("third");
+    let fourth = add_branch("fourth");
     git(&lab, &["clone", "-q", "origin.git", "controller"]);
     fs::write(controller.join("change"), "uncommitted").unwrap();
     let args = if case == "draft" {
@@ -209,6 +243,8 @@ fi
         .env("HEAD_SHA", &head)
         .env("NEW_HEAD", replacement)
         .env("OTHER", &other)
+        .env("THIRD", third)
+        .env("FOURTH", fourth)
         .env("DEVKIT_TEST_LAND_ARGS", args.join(" "))
         .output()
         .unwrap();
@@ -223,6 +259,7 @@ fi
     if !other.is_empty() {
         let updates = fs::read_to_string(lab.join("updates")).unwrap_or_default();
         if case == "unavailable" {
+            assert_eq!(checks.lines().count(), 1);
             assert!(!result.status.success());
             assert!(stderr.contains("host unavailable"), "{stderr}");
             assert!(writes.is_empty());
@@ -239,7 +276,21 @@ fi
             assert!(writes.contains("cargo xtask reproduce 42/sample_project-gate_check-abc"));
             assert!(updates.is_empty());
             assert_eq!(tip, base);
-            assert_eq!(checks.lines().filter(|l| l.starts_with(&head)).count(), 1);
+            assert_eq!(checks.lines().count(), 3);
+            assert!(!checks.lines().any(|l| l.starts_with(&head)));
+            assert!(!writes.contains("statuses/"));
+            return;
+        }
+        if case == "badfirst" {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(checks.lines().count(), 3);
+            assert_eq!(writes.matches("statuses/").count(), 1);
+            assert!(
+                writes.contains("sent back") && writes.contains("closed 18"),
+                "{writes}"
+            );
+            assert_eq!(git(origin, &["show", "master:extra"]), "second change");
+            assert_eq!(git(origin, &["rev-parse", "master^"]), base);
             return;
         }
         assert_eq!(updates.lines().count(), 1, "{stderr} {writes}");
@@ -249,10 +300,25 @@ fi
                 .lines()
                 .any(|l| l.split_whitespace().next() == Some(staged))
         );
-        for commit in [&head, &other, staged] {
-            assert!(writes.contains(&format!("statuses/{commit} ")), "{writes}");
-        }
+        assert_eq!(writes.matches("statuses/").count(), 1, "{writes}");
+        assert!(writes.contains(&format!("statuses/{staged} ")), "{writes}");
         assert!(git(origin, &["for-each-ref", "refs/heads/land-checked-*"]).is_empty());
+        if case == "interaction" {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(checks.lines().count(), 2);
+            assert_eq!(tip, staged);
+            assert_eq!(git(origin, &["rev-parse", "master^"]), base);
+            assert_eq!(git(origin, &["show", "master:change"]), "proposed");
+            assert!(writes.ends_with("closed 17\n"), "{writes}");
+            assert!(!writes.contains("sent back") && !writes.contains("closed 18"));
+            return;
+        }
+        assert_eq!(checks.lines().count(), if case == "four" { 2 } else { 1 });
+        assert_eq!(
+            checks.lines().last().unwrap().split_whitespace().next(),
+            Some(staged)
+        );
+        assert!(!writes.contains(&head) && !writes.contains(&other));
         if case == "refused" {
             assert!(!result.status.success());
             assert_eq!(tip, base);
@@ -279,7 +345,7 @@ fi
     if case == "failure" {
         // The host's merge check already excuses tests that fail at the
         // merge base; the queue checks nothing else before sending back.
-        assert_eq!(source[0], head);
+        assert_ne!(source[0], head);
         assert!(result.status.success(), "{stderr}");
         assert!(checks.next().is_none());
         assert_eq!(base, tip);
@@ -291,9 +357,6 @@ fi
         );
         return;
     }
-    let staged = checks.next().unwrap_or_else(|| panic!("{stderr}"));
-    assert_eq!(source[0], head);
-    assert_ne!(source[1], staged[1]);
     assert!(checks.next().is_none());
     if case == "mismatch" || case == "changed" {
         assert!(!result.status.success());
@@ -310,11 +373,13 @@ fi
     assert!(result.status.success(), "{stderr}");
     let mut events = writes.lines();
     let status = events.next().unwrap();
-    assert!(status.contains(&format!("statuses/{head}")));
+    assert!(status.contains(&format!("statuses/{}", source[0])));
     assert!(status.contains(&format!("sha256:{}", source[2])));
     if case == "draft" {
+        assert_eq!(source[0], head);
         assert_eq!(tip, base);
-    } else {
+    } else if case == "fresh" {
+        assert_eq!(source[0], head);
         assert!(
             events
                 .next()
@@ -323,7 +388,12 @@ fi
         );
 
         assert_eq!(git(origin, &["rev-parse", "master^"]), base);
-        assert_eq!(git(origin, &["rev-parse", "master^{tree}"]), staged[1]);
+        assert_eq!(git(origin, &["rev-parse", "master^{tree}"]), source[1]);
+    } else {
+        assert_ne!(source[0], head);
+        assert_eq!(source[0], tip);
+        assert_eq!(events.next(), Some("closed 17"));
+        assert_eq!(git(origin, &["rev-parse", "master^"]), base);
         assert_eq!(git(origin, &["show", "master:change"]), "proposed");
         assert_eq!(git(origin, &["show", "master:base"]), "independent");
     }
@@ -337,6 +407,13 @@ fn invoke_land() {
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        if matches!(
+            env::var("CASE").unwrap().as_str(),
+            "interaction" | "badfirst" | "four"
+        ) {
+            assert!(devkit::land::run(&args).is_err());
+            return;
+        }
         if env::var("CASE").unwrap() == "failure" {
             // The next cycle must recognize the comment from the failed cycle.
             assert!(devkit::land::run(&args).is_err());
@@ -393,4 +470,24 @@ fn an_error_after_publication_stops_the_controller() {
 #[test]
 fn a_host_error_stops_publication_of_the_batch() {
     exercise("unavailable");
+}
+
+#[test]
+fn fresh_single_uses_one_head_check_and_native_squash() {
+    exercise("fresh");
+}
+
+#[test]
+fn interaction_failure_lands_only_the_first_verified_half() {
+    exercise("interaction");
+}
+
+#[test]
+fn failed_single_is_sent_back_and_good_peer_lands() {
+    exercise("badfirst");
+}
+
+#[test]
+fn four_changes_split_into_halves_without_individual_checks() {
+    exercise("four");
 }

@@ -33,10 +33,10 @@ through the relevant clients and retire disposable run data.
 
 Change common and both callers as one batch. Branch from `origin/master`,
 stage explicit paths, preserve other edits, commit why.
-Master requires `local-check` on the exact pull request head: the host's
-signed merge check of a clean committed snapshot (lint, build and the tests
-the change can affect; a test that also fails at the merge base does not
-block). The queue checks the combined tree the same way. Passing every test
+Master requires a signed `local-check` on the commit submitted for landing.
+Use the queue for ready PRs. It checks the combined tree once and splits
+only failed groups. Do not pre-verify each source head or create manual
+integration PRs for routine batching. Passing every test
 is not a merge prerequisite: the full check, fuzzing and the product matrix
 run on master several times a day, and their failures become Beads issues
 fixed forward. After a failure rerun only what failed.

@@ -221,16 +221,17 @@ run on the default branch on a schedule and are fixed forward.
 AgentCTL signs successful results on the host and verifies the signature
 before returning or reusing one. Devkit requires a normal exit and
 matching project, commit and tree. It posts `local-check` with the signed
-result’s digest on that head only. A changed commit needs a new check even
+result’s digest on the checked commit only. A changed commit needs a new check even
 if its tree is identical. Private keys, reports and test output stay on
 the host.
 
 Git builds a chain of local squash commits on the current base and checks
-the whole batch once. A verified head with the same tree covers its
-single-change batch. For a failed batch, devkit matches JUnit failures to
-the tests each change could affect. It checks those changes separately
-and the remainder together. When a failure is unexplained, it checks each
-change alone.
+the whole batch once. There is no preliminary check of each head. Only a
+completed failure splits a batch. The queue checks the older half first,
+splitting failed halves recursively. It lands the first passing group and
+reconsiders the rest on the next cycle against the new base. JUnit
+attribution is diagnostic only. A failed combination cannot establish that
+an individual change is broken.
 
 AgentCTL keeps completed failures by commit and base as well as signed
 successes. An interruption cannot turn a failure into another automatic
@@ -245,11 +246,11 @@ command from a failure comment to check the original commit again without
 publishing or merging. `JOB` pairs the task number with a stable job ID
 (`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
-The queue selects the largest passing batch without a failed single,
-preferring earlier changes on a tie. It never joins independent passes.
-For one change it requests a protected squash merge of the submitted head
-and verifies the resulting tree. For several changes it publishes the signed
-status on the checked batch tip, revalidates its heads and base, then
+The queue never joins independent passes. For one change whose submitted
+tree already matches the proposal, it checks that head, requests a
+protected squash merge and verifies the resulting tree. Otherwise, even
+for one stale change, it publishes the signed status on the checked batch
+tip, revalidates the heads and base, then
 fast-forwards the protected branch to that exact commit in one atomic push.
 If the server refuses the push, no part of the batch lands. The queue
 closes each included PR with a link to the landed commit because the linear

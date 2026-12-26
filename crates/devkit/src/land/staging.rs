@@ -56,6 +56,7 @@ pub(super) struct Batch {
 pub(super) struct CheckedBatch {
     pub batch: Batch,
     pub check: gate::Check,
+    checked_head: bool,
 }
 impl CheckedBatch {
     pub fn diagnose(&self, base: &str) -> Result<failure::Failure, String> {
@@ -69,40 +70,48 @@ impl CheckedBatch {
 }
 
 impl Batch {
+    pub fn new(base: &str, members: &[Pull], indices: Vec<usize>, sha: String) -> Self {
+        let heads = indices.iter().map(|&i| members[i].head.clone()).collect();
+        Self {
+            indices,
+            base: base.to_owned(),
+            sha,
+            heads,
+        }
+    }
+
     pub fn build(
         base: &str,
         members: &[Pull],
         indices: Vec<usize>,
     ) -> Result<Option<Self>, String> {
         let mut sha = base.to_owned();
-        let mut heads = vec![];
         for &i in &indices {
             let Some(next) = squash(&sha, &members[i])? else {
                 return Ok(None);
             };
             sha = next;
-            heads.push(members[i].head.clone());
         }
-        Ok(Some(Self {
-            indices,
-            base: base.to_owned(),
-            sha,
-            heads,
-        }))
+        Ok(Some(Self::new(base, members, indices, sha)))
     }
 
-    pub fn check(self, repo: &str, proofs: &[gate::Check]) -> Result<CheckedBatch, String> {
-        // A verified head check can also prove the batch when its tree
-        // is unchanged. It cannot authorize another head's status.
-        let tree = git(&["rev-parse", &format!("{}^{{tree}}", self.sha)])?;
-        let check = if self.heads.len() == 1
-            && git(&["rev-parse", &format!("{}^{{tree}}", self.heads[0])])? == tree
-        {
-            proofs[self.indices[0]].clone()
+    pub fn check(self, repo: &str) -> Result<CheckedBatch, String> {
+        // Only a current single PR can use the native squash endpoint.
+        // Checking a stale head first would test a tree we cannot land.
+        let checked_head = self.heads.len() == 1
+            && git(&["rev-parse", &format!("{}^{{tree}}", self.heads[0])])?
+                == git(&["rev-parse", &format!("{}^{{tree}}", self.sha)])?;
+        let commit = if checked_head {
+            &self.heads[0]
         } else {
-            gate::check(repo, &self.sha, &self.base)?
+            &self.sha
         };
-        Ok(CheckedBatch { batch: self, check })
+        let check = gate::check(repo, commit, &self.base)?;
+        Ok(CheckedBatch {
+            batch: self,
+            check,
+            checked_head,
+        })
     }
 }
 
@@ -112,10 +121,11 @@ impl CheckedBatch {
         let branch = cycle.branch;
         let indices = &self.batch.indices;
         protection(repo, branch)?;
-        if let [i] = indices[..] {
+        if self.checked_head {
             // The protected PR endpoint compares the exact submitted SHA and
             // marks the PR merged. There is just one branch update.
-            let p = &members[i];
+            let p = &members[indices[0]];
+            gate::publish(repo, &p.head, &self.check)?;
             cycle.validate(members, indices)?;
             let reply: Value = serde_json::from_str(&cmd(
                 "gh",

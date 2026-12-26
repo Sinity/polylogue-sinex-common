@@ -13,11 +13,9 @@ mod failure;
 mod gate;
 mod pulls;
 mod staging;
-#[cfg(test)]
-mod tests;
 
 use pulls::Pull;
-use staging::{Batch, CheckedBatch};
+use staging::Batch;
 
 /// A task number can be reused. Pair it with its original AgentCTL job ID
 /// in every lookup, including the command in a failure comment.
@@ -170,42 +168,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-// Check suspects separately before blaming any change for a failed test.
-fn isolation(len: usize, suspects: &[usize]) -> Vec<Vec<usize>> {
-    let mut rest = vec![];
-    let mut sets = vec![];
-    for index in 0..len {
-        if suspects.is_empty() || suspects.contains(&index) {
-            sets.push(vec![index])
-        } else {
-            rest.push(index)
-        }
-    }
-    if !rest.is_empty() {
-        sets.push(rest)
-    }
-    sets
-}
-
-// A failed single cannot be rescued by an unrelated change. Never join
-// independently passing sets into a tree that was not checked.
-fn disposition<'a>(
-    checks: impl Iterator<Item = (&'a [usize], bool)>,
-) -> (Vec<usize>, Option<&'a [usize]>) {
-    let checks: Vec<_> = checks.collect();
-    let rejected: Vec<_> = checks
-        .iter()
-        .filter(|(indices, green)| !green && indices.len() == 1)
-        .map(|(g, _)| g[0])
-        .collect();
-    let best = checks
-        .into_iter()
-        .filter(|(indices, green)| *green && indices.iter().all(|i| !rejected.contains(i)))
-        .map(|(g, _)| g)
-        .max_by_key(|g| (g.len(), std::cmp::Reverse(*g)));
-    (rejected, best)
-}
-
 fn batch(
     repo: &str,
     branch: &str,
@@ -241,57 +203,30 @@ fn batch(
     if !verify {
         protection(repo, branch)?;
     }
-    // The required status belongs to the actual PR commit. Never transfer
-    // a green combined result to a head that has not passed on its own.
-    let results = thread::scope(|scope| {
-        let base = base.as_str();
-        let checks: Vec<_> = accepted
-            .iter()
-            .map(|p| scope.spawn(move || gate::check(repo, &p.head, base)))
-            .collect();
-        checks
-            .into_iter()
-            .map(|c| c.join().expect("head check"))
-            .collect::<Vec<_>>()
-    });
-    let mut members = vec![];
-    let mut proofs = vec![];
-    let mut failures = vec![];
-    let mut errors = Vec::new();
-    let mut cycle = Cycle {
+    let cycle = Cycle {
         repo,
         branch,
         base: &base,
         verify,
     };
-    for (p, result) in accepted.into_iter().zip(results) {
-        match result {
-            Ok(check) if check.digest.is_some() => {
-                members.push(p);
-                proofs.push(check)
-            }
-            Ok(check) => {
-                let failure = failure::diagnose(
-                    &check.job,
-                    check.junit.as_deref(),
-                    &base,
-                    std::slice::from_ref(&p.head),
-                )?;
-                match cycle.reject(&p, &check, &failure.summary) {
-                    Ok(message) => failures.push(message),
-                    Err(error) => errors.push(error),
-                }
-            }
-            Err(e) => errors.push(format!("#{}: {e}", p.number)),
+    if verify {
+        // Explicit draft verification qualifies only this submitted commit.
+        let p = &accepted[0];
+        let check = gate::check(repo, &p.head, &base)?;
+        if check.digest.is_none() {
+            let failure = failure::diagnose(
+                &check.job,
+                check.junit.as_deref(),
+                &base,
+                std::slice::from_ref(&p.head),
+            )?;
+            return Ok(vec![cycle.reject(p, &check, &failure.summary)?]);
         }
+        cycle.validate(&accepted, &[0])?;
+        gate::publish(repo, &p.head, &check)?;
+        return Ok(Vec::new());
     }
-    if !errors.is_empty() {
-        return Err(errors.join("\n"));
-    }
-    if !members.is_empty() {
-        cycle.decide(&members, &proofs, &mut failures)?;
-    }
-    Ok(failures)
+    cycle.decide(&accepted, parent)
 }
 
 struct Cycle<'a> {
@@ -302,7 +237,7 @@ struct Cycle<'a> {
 }
 
 impl Cycle<'_> {
-    fn reject(&mut self, p: &Pull, check: &gate::Check, summary: &str) -> Result<String, String> {
+    fn reject(&self, p: &Pull, check: &gate::Check, summary: &str) -> Result<String, String> {
         let message = format!("#{}: {summary}", p.number);
         if self.verify {
             return Ok(message);
@@ -372,127 +307,56 @@ fn send_back(repo: &str, p: &Pull, base: &str, job: &Job, summary: &str) -> Resu
 }
 
 impl Cycle<'_> {
-    fn check_sets(
-        &mut self,
-        members: &[Pull],
-        proofs: &[gate::Check],
-        sets: Vec<Vec<usize>>,
-        checked: &mut Vec<CheckedBatch>,
-        failures: &mut Vec<String>,
-    ) -> Result<(), String> {
-        let repo = self.repo;
-        let base = self.base;
-        let mut pending = vec![];
-        for indices in sets {
-            if checked.iter().any(|r| r.batch.indices == indices) {
-                continue;
-            }
-            if let Some(batch) = Batch::build(base, members, indices)? {
-                pending.push(batch)
-            }
-        }
-        let results = thread::scope(|s| {
-            let jobs: Vec<_> = pending
-                .into_iter()
-                .map(|p| s.spawn(move || p.check(repo, proofs)))
-                .collect();
-            jobs.into_iter()
-                .map(|job| job.join().expect("staging worker"))
-                .collect::<Vec<_>>()
-        });
-        let mut errors = Vec::new();
-        for result in results {
-            match result {
-                Ok(r) => {
-                    if r.check.digest.is_none()
-                        && let [i] = r.batch.indices[..]
-                    {
-                        let failure = r.diagnose(base)?;
-                        match self.reject(&members[i], &r.check, &failure.summary) {
-                            Ok(message) => failures.push(message),
-                            Err(e) => errors.push(e),
-                        }
-                    }
-                    checked.push(r);
+    /// Try the entire staged tree first. A failed set says nothing about
+    /// either half. Check the older half first, and publish at most one
+    /// passing set: all remaining work must be staged on the new base.
+    fn decide(&self, members: &[Pull], tip: String) -> Result<Vec<String>, String> {
+        let mut failures = Vec::new();
+        let mut pending = vec![(0..members.len(), Some(tip))];
+        while let Some((range, staged)) = pending.pop() {
+            let indices: Vec<_> = range.clone().collect();
+            let batch = match staged {
+                Some(sha) => Batch::new(self.base, members, indices, sha),
+                None => {
+                    let Some(batch) = Batch::build(self.base, members, indices)? else {
+                        // This half depends on changes in the omitted half.
+                        // Reconsider conflicts on the next queue cycle.
+                        continue;
+                    };
+                    batch
                 }
-                Err(e) => errors.push(e),
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("\n"))
-        }
-    }
-
-    fn decide(
-        &mut self,
-        members: &[Pull],
-        proofs: &[gate::Check],
-        failures: &mut Vec<String>,
-    ) -> Result<(), String> {
-        let n = members.len();
-        let mut checked = vec![];
-        self.check_sets(
-            members,
-            proofs,
-            vec![(0..n).collect()],
-            &mut checked,
-            failures,
-        )?;
-        let full = checked.last().ok_or("no staging result")?;
-        if full.batch.indices.len() != n {
-            return Err("combined staging commit unavailable".into());
-        }
-        if n > 1
-            && (full.check.digest.is_none()
-                || checked
-                    .iter()
-                    .any(|r| r.batch.indices.len() == 1 && r.check.digest.is_none()))
-        {
-            let diagnosis = if full.check.digest.is_none() {
-                let failure = full.diagnose(self.base)?;
-                failures.push(failure.summary);
-                failure.suspects
-            } else {
-                checked
-                    .iter()
-                    .filter(|r| r.check.digest.is_none() && r.batch.indices.len() == 1)
-                    .map(|r| r.batch.indices[0])
-                    .collect()
             };
-            self.check_sets(
-                members,
-                proofs,
-                isolation(n, &diagnosis),
-                &mut checked,
-                failures,
-            )?;
+            let result = batch.check(self.repo)?;
+            if result.check.digest.is_some() {
+                if !self.unchanged(members, &result.batch.indices)? {
+                    failures.push("base or ready heads changed during staging".into());
+                    break;
+                }
+                result.merge(self, members)?;
+                break;
+            }
+
+            let failure = result.diagnose(self.base)?;
+            if range.len() == 1 {
+                failures.push(self.reject(
+                    &members[range.start],
+                    &result.check,
+                    &failure.summary,
+                )?);
+            } else {
+                for suspect in failure.suspects {
+                    eprintln!(
+                        "land: failed tests may involve #{}",
+                        members[range.start + suspect].number
+                    );
+                }
+                failures.push(failure.summary);
+                let mid = range.start + range.len().div_ceil(2);
+                pending.push((mid..range.end, None));
+                pending.push((range.start..mid, None));
+            }
         }
-        let (_, best) = disposition(
-            checked
-                .iter()
-                .map(|r| (r.batch.indices.as_slice(), r.check.digest.is_some())),
-        );
-        if let Some(indices) = best {
-            // Someone pushed during the check. Nothing is published yet, so
-            // the next cycle starts over from the new commits.
-            if !self.unchanged(members, indices)? {
-                failures.push("base or ready heads changed during staging".into());
-                return Ok(());
-            }
-            for &i in indices {
-                gate::publish(self.repo, &members[i].head, &proofs[i])?
-            }
-            if !self.verify {
-                let selected = checked
-                    .iter()
-                    .find(|r| r.batch.indices == indices)
-                    .ok_or("missing selected check")?;
-                selected.merge(self, members)?;
-            }
-        }
-        Ok(())
+        Ok(failures)
     }
 }
 
