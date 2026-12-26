@@ -165,8 +165,11 @@ Each changed file selects by the narrowest rule that holds for it:
   "../../README.md" = ["readme_examples_run"]
   ```
 
-  Paths are relative to the package directory; names match as nextest's
-  `test(name)`.
+  Paths are relative to the package directory. A directory matches all
+  descendants by path component, including new and deleted files. Names
+  match as nextest's `test(name)`. After running all test targets in the
+  selected packages, `Workspace::check_input_readers` checks every declared
+  name against the package's reported tests, including filtered cases.
 - Other Markdown outside packages and hosted workflows under `.github/`
   select nothing; any other file outside packages selects the workspace.
 - A Cargo-declared integration-test file selects that package's test binary.

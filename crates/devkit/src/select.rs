@@ -252,6 +252,37 @@ impl Workspace {
         Ok(selection)
     }
 
+    /// Check the declared input readers against a complete test inventory
+    /// for each listed package. A narrowed run may omit entire packages.
+    /// Include ignored and filtered cases, which are still real tests.
+    pub fn check_input_readers(&self, tests: &[crate::TestOutcome]) -> Result<(), String> {
+        for package in &self.packages {
+            if package.read_by_tests.is_empty() {
+                continue;
+            }
+            let names: Vec<_> = tests
+                .iter()
+                .filter(|test| test.binary.split("::").next() == Some(package.name.as_str()))
+                .map(|test| test.name.as_str())
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            for (path, readers) in &package.read_by_tests {
+                for reader in readers {
+                    if !names.iter().any(|name| name.contains(reader)) {
+                        return Err(format!(
+                            "{}: {} declares a reader matching no test: {reader}",
+                            package.name,
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Workspace member names and their direct workspace dependencies.
     pub fn members(&self) -> impl Iterator<Item = (&str, &BTreeSet<String>)> {
         self.packages
@@ -345,7 +376,7 @@ fn select(
         let mut read = false;
         for package in packages {
             for (declared, names) in &package.read_by_tests {
-                if *declared == path {
+                if path.starts_with(declared) {
                     read = true;
                     tests
                         .functions
