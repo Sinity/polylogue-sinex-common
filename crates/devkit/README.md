@@ -337,6 +337,18 @@ run one worker test and returns once that worker has stopped itself at
 returns at once unless `process::is_held_worker()`, so ordinary runs pass it.
 hashed-blobs' crash tests use it.
 
+### Daemon children
+
+Use `devkit::daemon::Daemon` for a test or benchmark child. `spawn` preserves
+the command's streams, `logged` appends stderr to a file and silences stdout,
+and `group` creates a private process group on Linux 6.9 or later. A worker
+that outlives the leader is killed and makes `stop` fail. On Linux the
+child dies with its spawning thread, even when the runner is killed.
+`stop(deadline)` sends SIGTERM and `wait_until(deadline)` waits for exit
+(on Linux through a pidfd). A timeout leaves the child owned for diagnostics.
+Dropping the guard kills and reaps a remaining child. Use the development
+stack API for long-running services with signal forwarding.
+
 ### PostgreSQL
 
 With the `pg` feature, devkit provides PostgreSQL for products with

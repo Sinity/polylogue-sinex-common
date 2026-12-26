@@ -11,6 +11,7 @@
 //! and the run continues.
 
 mod cargo;
+pub mod daemon;
 mod files;
 #[cfg(feature = "runner")]
 mod junit;
