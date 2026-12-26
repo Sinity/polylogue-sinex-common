@@ -158,7 +158,7 @@ pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), Strin
     }
     let digest = check.digest.as_ref().ok_or("no verified result")?;
     let description = format!("Host verified {head:.12} · {digest}");
-    let response: Value = serde_json::from_str(&cmd(
+    let response = cmd(
         "gh",
         &[
             "api",
@@ -172,8 +172,24 @@ pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), Strin
             "-f",
             &format!("description={description}"),
         ],
-    )?)
-    .map_err(|e| e.to_string())?;
+    )
+    .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
+    let response = match response {
+        Ok(status) => status,
+        Err(error) => {
+            // Confirm only the current status for this verified result.
+            // Historical successes cannot override a newer failure.
+            let combined = super::api(&format!("repos/{repo}/commits/{head}/status"))?;
+            if combined["sha"] != head {
+                return Err(error);
+            }
+            combined["statuses"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["context"] == CONTEXT))
+                .cloned()
+                .ok_or(error)?
+        }
+    };
     if response["context"] != CONTEXT
         || response["state"] != "success"
         || response["description"] != description

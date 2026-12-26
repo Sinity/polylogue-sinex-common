@@ -1,6 +1,6 @@
 //! Admission is independent of the status this queue produces. A previously
 //! posted GitHub status never stands in for a verified host result.
-use super::{api, cmd};
+use super::{api, read};
 use serde_json::Value;
 #[cfg(test)]
 mod tests;
@@ -24,7 +24,7 @@ fn eligible(pr: &Value, repo: &str, branch: &str, verify: bool) -> bool {
 
 fn pages(path: &str) -> Result<Vec<Value>, String> {
     let pages: Vec<Vec<Value>> =
-        serde_json::from_str(&cmd("gh", &["api", "--paginate", "--slurp", path])?)
+        serde_json::from_str(&read("gh", &["api", "--paginate", "--slurp", path])?)
             .map_err(|e| e.to_string())?;
     Ok(pages.into_iter().flatten().collect())
 }

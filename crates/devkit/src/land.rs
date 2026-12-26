@@ -79,19 +79,50 @@ fn output(command: &mut Command) -> Result<String, String> {
 fn cmd(program: &str, args: &[&str]) -> Result<String, String> {
     output(Command::new(program).args(args)).map(|s| s.trim().to_string())
 }
+// Only repeat independent reads. In particular a lost write response is
+// not permission to issue another merge, status or comment.
+fn read(program: &str, args: &[&str]) -> Result<String, String> {
+    for delay in [1, 4] {
+        match cmd(program, args) {
+            Err(error)
+                if [
+                    "error connecting to api.github.com",
+                    "Could not resolve host",
+                    "Failed to connect",
+                    "Connection reset by peer",
+                    "TLS handshake timeout",
+                    "HTTP 502",
+                    "HTTP 503",
+                    "HTTP 504",
+                ]
+                .iter()
+                .any(|message| error.contains(message)) =>
+            {
+                eprintln!("land: {error}; retrying read in {delay}s");
+                thread::sleep(Duration::from_secs(delay));
+            }
+            result => return result,
+        }
+    }
+    cmd(program, args)
+}
+
 fn api(path: &str) -> Result<Value, String> {
-    serde_json::from_str(&cmd("gh", &["api", path])?).map_err(|e| e.to_string())
+    serde_json::from_str(&read("gh", &["api", path])?).map_err(|e| e.to_string())
 }
 fn git(args: &[&str]) -> Result<String, String> {
     cmd("git", args)
 }
 fn tip(branch: &str) -> Result<String, String> {
-    git(&[
-        "ls-remote",
-        "--exit-code",
-        "origin",
-        &format!("refs/heads/{branch}"),
-    ])?
+    read(
+        "git",
+        &[
+            "ls-remote",
+            "--exit-code",
+            "origin",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?
     .split_whitespace()
     .next()
     .map(str::to_owned)
@@ -118,7 +149,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if queue == number.is_some() || (verify && (queue || dry)) || (!queue && once) {
         return Err(usage.into());
     }
-    let info = cmd(
+    let info = read(
         "gh",
         &[
             "repo",
@@ -146,26 +177,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
             return Err("pull request not ready or already sent back".into());
         }
         // Failed checks are ordinary decisions. Infrastructure and publication
-        // errors stop the controller, including a lost reply after a push.
-        let failures = if members.is_empty() {
-            Vec::new()
+        // errors without confirmation stop the controller.
+        let outcome = if members.is_empty() {
+            Outcome::default()
         } else {
             batch(repo, branch, members, dry, verify)?
         };
         if once || dry || number.is_some() {
             drop(queue_lock);
-            return if failures.is_empty() {
+            return if outcome.failures.is_empty() {
                 Ok(())
             } else {
-                Err(failures.join("\n"))
+                Err(outcome.failures.join("\n"))
             };
         }
-        for failure in failures {
+        for failure in outcome.failures {
             eprintln!("land: {failure}");
         }
         println!("land: cycle complete");
-        thread::sleep(Duration::from_secs(60))
+        if !outcome.advanced {
+            thread::sleep(Duration::from_secs(60));
+        }
     }
+}
+
+#[derive(Default)]
+struct Outcome {
+    advanced: bool,
+    failures: Vec<String>,
 }
 
 fn batch(
@@ -174,31 +213,31 @@ fn batch(
     members: Vec<Pull>,
     dry: bool,
     verify: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Outcome, String> {
     let base = tip(branch)?;
     let mut fetch = vec!["fetch", "-q", "--no-tags", "origin", &base];
     fetch.extend(members.iter().map(|p| p.head.as_str()));
-    git(&fetch)?;
+    read("git", &fetch)?;
     let mut accepted = vec![];
     let mut parent = base.clone();
     for p in members {
-        match staging::squash(&parent, &p)? {
-            None => eprintln!("left out #{} (conflict): {}", p.number, p.title),
-            Some(commit) => {
-                parent = commit;
-                accepted.push(p)
-            }
+        if let Some(commit) = staging::squash(&parent, &p)? {
+            parent = commit;
+            accepted.push(p);
         }
     }
     if accepted.is_empty() {
-        return Ok(vec!["no clean merge".into()]);
+        return Ok(Outcome {
+            advanced: false,
+            failures: vec!["no clean merge".into()],
+        });
     }
     println!(
         "staging {:?} on {base}",
         accepted.iter().map(|p| p.number).collect::<Vec<_>>()
     );
     if dry {
-        return Ok(Vec::new());
+        return Ok(Outcome::default());
     }
     if !verify {
         protection(repo, branch)?;
@@ -220,11 +259,14 @@ fn batch(
                 &base,
                 std::slice::from_ref(&p.head),
             )?;
-            return Ok(vec![cycle.reject(p, &check, &failure.summary)?]);
+            return Ok(Outcome {
+                advanced: false,
+                failures: vec![cycle.reject(p, &check, &failure.summary)?],
+            });
         }
         cycle.validate(&accepted, &[0])?;
         gate::publish(repo, &p.head, &check)?;
-        return Ok(Vec::new());
+        return Ok(Outcome::default());
     }
     cycle.decide(&accepted, parent)
 }
@@ -310,7 +352,7 @@ impl Cycle<'_> {
     /// Try the entire staged tree first. A failed set says nothing about
     /// either half. Check the older half first, and publish at most one
     /// passing set: all remaining work must be staged on the new base.
-    fn decide(&self, members: &[Pull], tip: String) -> Result<Vec<String>, String> {
+    fn decide(&self, members: &[Pull], tip: String) -> Result<Outcome, String> {
         let mut failures = Vec::new();
         let mut pending = vec![(0..members.len(), Some(tip))];
         while let Some((range, staged)) = pending.pop() {
@@ -333,7 +375,10 @@ impl Cycle<'_> {
                     break;
                 }
                 result.merge(self, members)?;
-                break;
+                return Ok(Outcome {
+                    advanced: true,
+                    failures,
+                });
             }
 
             let failure = result.diagnose(self.base)?;
@@ -356,7 +401,10 @@ impl Cycle<'_> {
                 pending.push((range.start..mid, None));
             }
         }
-        Ok(failures)
+        Ok(Outcome {
+            advanced: false,
+            failures,
+        })
     }
 }
 

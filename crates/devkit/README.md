@@ -205,7 +205,11 @@ Run `cargo xtask land NUMBER` to check and land one ready pull request.
 without merging. `--dry-run` builds the proposal without checks or writes
 to GitHub. `--queue` takes up to eight ready same-repository changes,
 oldest first. `--once` stops after one cycle. A Git directory lock keeps
-two controllers from landing in the same checkout.
+two controllers from landing in the same checkout. After a confirmed advance
+the queue immediately reads the next batch, even when an earlier group
+failed. Without progress it waits one minute. Transient connection and
+gateway errors on reads get two retries with backoff. They never count
+as a failed check.
 
 AgentCTL runs the merge check of the exact commit against the base in a
 fresh committed snapshot with its locked Nix environment: the product's
@@ -256,7 +260,9 @@ If the server refuses the push, no part of the batch lands. The queue
 closes each included PR with a link to the landed commit because the linear
 squashes do not include the original commits as parents. If a head or the
 base changed during the check, nothing is published and the next cycle checks
-the new commits. A publication or confirmation error stops the controller.
+the new commits. The queue never repeats a write after losing its reply.
+It checks the current status digest, protected tip, merged head and tree,
+or closed PR head as appropriate. Unconfirmed publication stops the controller.
 
 ## History
 

@@ -51,7 +51,8 @@ pull() {
 case "$1 $2" in
     'pr close')
         if [[ $CASE == close-error ]]; then echo 'closure failed' >&2; exit 1; fi
-        echo "closed $3" >> "$LAB/writes" ;;
+        echo "closed $3" >> "$LAB/writes"
+        if [[ $CASE == lost-close ]]; then exit 1; fi ;;
     'pr comment')
         [[ $3 == 17 && $6 == --body ]]
         printf '%s\n' "$7" >> "$LAB/writes" ;;
@@ -66,6 +67,15 @@ case "$1 $2" in
                 fi ;;
             */issues/*/comments\?*) echo '[[]]' ;;
             */pulls\?*)
+                if [[ $CASE == transient && ! -e $LAB/retried ]]; then
+                    touch "$LAB/retried"
+                    echo 'error connecting to api.github.com' >&2
+                    exit 1
+                fi
+                if [[ $CASE == rescan && -s $LAB/writes ]]; then
+                    echo 'rescanned' >&2
+                    exit 1
+                fi
                 if [[ $CASE == four ]]; then
                     printf '[[%s,%s,%s,%s]]\n' "$(pull)" "$(pull 18)" "$(pull 19)" "$(pull 20)"
                 elif [[ -n $OTHER ]]; then
@@ -75,7 +85,14 @@ case "$1 $2" in
                 fi ;;
             *) exit 2 ;;
         esac ;;
-    'api repos/owner/sample-project/pulls/17') pull ;;
+    'api repos/owner/sample-project/pulls/17')
+        if [[ $CASE == lost-close ]] && grep -q 'closed 17' "$LAB/writes" 2>/dev/null; then
+            printf '{"state":"closed","head":{"sha":"%s"}}' "$HEAD_SHA"
+        elif [[ -f $LAB/merged ]]; then
+            printf '{"merged":true,"head":{"sha":"%s"},"base":{"ref":"master"},"merge_commit_sha":"%s"}' "$HEAD_SHA" "$(cat "$LAB/merged")"
+        else
+            pull
+        fi ;;
     'api repos/owner/sample-project/pulls/18') pull 18 ;;
     'api repos/owner/sample-project/pulls/19') pull 19 ;;
     'api repos/owner/sample-project/pulls/20') pull 20 ;;
@@ -86,6 +103,10 @@ case "$1 $2" in
         if [[ $3 == POST ]]; then
             [[ $4 == repos/owner/sample-project/statuses/* && $6 == state=success && $8 == context=local-check ]]
             description=${10}
+            if [[ $CASE == lost-status || $CASE == wrong-status ]]; then
+                printf '%s' "${description#description=}" > "$LAB/status"
+                exit 1
+            fi
             printf '{"context":"local-check","state":"success","description":"%s"}\n' "${description#description=}"
         else
             [[ $3 == PUT && $4 == repos/owner/sample-project/pulls/17/merge && $6 == merge_method=squash && $8 == "sha=$HEAD_SHA" ]]
@@ -93,8 +114,17 @@ case "$1 $2" in
             git merge --squash "$HEAD_SHA" >&2
             git commit -qm 'Merged change'
             git push -q origin master
+            if [[ $CASE == lost-merge ]]; then
+                git rev-parse HEAD > "$LAB/merged"
+                exit 1
+            fi
             printf '{"merged":true,"sha":"%s"}\n' "$(git rev-parse HEAD)"
         fi ;;
+    'api repos/owner/sample-project/commits/'*/status)
+        sha=${2%/status}
+        description=$(cat "$LAB/status")
+        if [[ $CASE == wrong-status ]]; then description=unrelated; fi
+        printf '{"sha":"%s","statuses":[{"context":"local-check","state":"success","description":"%s"}]}' "${sha##*/}" "$description" ;;
     'api repos/owner/sample-project/git/commits/'*)
         printf '{"tree":{"sha":"%s"}}\n' "$(git -C "$LAB/publisher" rev-parse "${2##*/}^{tree}")" ;;
     *) echo "unexpected gh $*" >&2; exit 2 ;;
@@ -168,7 +198,7 @@ fn exercise(case: &str) {
     );
     let replacement = git(publisher, &["rev-parse", "HEAD"]);
     git(publisher, &["checkout", "-q", "master"]);
-    if case != "fresh" {
+    if !matches!(case, "fresh" | "lost-merge") {
         fs::write(publisher.join("base"), "independent").unwrap();
         git(publisher, &["add", "base"]);
         git(publisher, &["commit", "-qm", "Advance master"]);
@@ -179,6 +209,7 @@ fn exercise(case: &str) {
     if matches!(
         case,
         "atomic"
+            | "lost-push"
             | "refused"
             | "moved"
             | "close-error"
@@ -228,8 +259,24 @@ fi
     let fourth = add_branch("fourth");
     git(&lab, &["clone", "-q", "origin.git", "controller"]);
     fs::write(controller.join("change"), "uncommitted").unwrap();
+    if case == "lost-push" {
+        let shim = lab.join("git");
+        fs::write(
+            &shim,
+            r#"#!/usr/bin/env bash
+set -eu
+PATH="${PATH#*:}"
+git "$@"
+if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(shim, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let args = if case == "draft" {
         ["--verify", "17"]
+    } else if case == "rescan" {
+        ["--queue", ""]
     } else {
         ["--queue", "--once"]
     };
@@ -358,6 +405,17 @@ fi
         return;
     }
     assert!(checks.next().is_none());
+    if case == "wrong-status" {
+        assert!(!result.status.success());
+        assert!(
+            stderr.contains("status publication not confirmed"),
+            "{stderr}"
+        );
+        assert_eq!(writes.lines().count(), 1);
+        assert_eq!(tip, base);
+        assert!(git(origin, &["for-each-ref", "refs/heads/land-checked-*"]).is_empty());
+        return;
+    }
     if case == "mismatch" || case == "changed" {
         assert!(!result.status.success());
         let reason = if case == "mismatch" {
@@ -378,7 +436,7 @@ fi
     if case == "draft" {
         assert_eq!(source[0], head);
         assert_eq!(tip, base);
-    } else if case == "fresh" {
+    } else if matches!(case, "fresh" | "lost-merge") {
         assert_eq!(source[0], head);
         assert!(
             events
@@ -412,6 +470,13 @@ fn invoke_land() {
             "interaction" | "badfirst" | "four"
         ) {
             assert!(devkit::land::run(&args).is_err());
+            return;
+        }
+        if env::var("CASE").unwrap() == "rescan" {
+            let start = std::time::Instant::now();
+            let error = devkit::land::run(&args).unwrap_err();
+            assert!(error.contains("rescanned"), "{error}");
+            assert!(start.elapsed() < std::time::Duration::from_secs(60));
             return;
         }
         if env::var("CASE").unwrap() == "failure" {
@@ -490,4 +555,35 @@ fn failed_single_is_sent_back_and_good_peer_lands() {
 #[test]
 fn four_changes_split_into_halves_without_individual_checks() {
     exercise("four");
+}
+
+#[test]
+fn a_confirmed_advance_rescans_before_the_idle_interval() {
+    exercise("rescan");
+}
+
+#[test]
+fn a_transient_listing_error_does_not_reject_or_recheck_a_candidate() {
+    exercise("transient");
+}
+
+#[test]
+fn a_lost_atomic_push_reply_closes_only_the_confirmed_batch() {
+    exercise("lost-push");
+}
+
+#[test]
+fn a_lost_squash_reply_requires_the_merged_head_and_checked_tree() {
+    exercise("lost-merge");
+}
+
+#[test]
+fn a_lost_status_reply_requires_the_current_signed_digest() {
+    exercise("lost-status");
+    exercise("wrong-status");
+}
+
+#[test]
+fn a_lost_close_reply_is_confirmed_on_the_same_head() {
+    exercise("lost-close");
 }

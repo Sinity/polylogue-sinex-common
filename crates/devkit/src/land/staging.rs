@@ -30,13 +30,23 @@ pub(super) fn squash(parent: &str, p: &Pull) -> Result<Option<String>, String> {
             "merge-tree",
             "--write-tree",
             "--no-messages",
+            "--name-only",
             parent,
             &p.head,
         ])
         .output()
         .map_err(|e| e.to_string())?;
     match merged.status.code() {
-        Some(1) => Ok(None),
+        Some(1) => {
+            let paths = String::from_utf8_lossy(&merged.stdout);
+            eprintln!(
+                "left out #{} (conflict in {}): {}",
+                p.number,
+                paths.lines().skip(1).collect::<Vec<_>>().join(", "),
+                p.title
+            );
+            Ok(None)
+        }
         Some(0) => commit(
             parent,
             String::from_utf8_lossy(&merged.stdout).trim(),
@@ -127,7 +137,7 @@ impl CheckedBatch {
             let p = &members[indices[0]];
             gate::publish(repo, &p.head, &self.check)?;
             cycle.validate(members, indices)?;
-            let reply: Value = serde_json::from_str(&cmd(
+            let response = cmd(
                 "gh",
                 &[
                     "api",
@@ -139,12 +149,33 @@ impl CheckedBatch {
                     "-f",
                     &format!("sha={}", p.head),
                 ],
-            )?)
-            .map_err(|e| e.to_string())?;
-            if reply["merged"] != true {
-                return Err(format!("merge refused for #{}", p.number));
-            }
-            let sha = reply["sha"].as_str().ok_or("missing merge SHA")?;
+            )
+            .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
+            let sha = match response {
+                Ok(reply) if reply["merged"] == true && reply["sha"].is_string() => {
+                    reply["sha"].as_str().expect("string SHA").to_owned()
+                }
+                Ok(reply) if reply["merged"] == false => {
+                    return Err(format!("merge refused for #{}", p.number));
+                }
+                other => {
+                    let pr = api(&format!("repos/{repo}/pulls/{}", p.number))?;
+                    let error = other
+                        .err()
+                        .unwrap_or_else(|| format!("unconfirmed merge of #{}", p.number));
+                    if pr["merged"] != true
+                        || pr["head"]["sha"] != p.head
+                        || pr["base"]["ref"] != branch
+                    {
+                        return Err(error);
+                    }
+                    let sha = pr["merge_commit_sha"].as_str().ok_or("missing merge SHA")?;
+                    if tip(branch)? != sha {
+                        return Err(error);
+                    }
+                    sha.to_owned()
+                }
+            };
             let landed = api(&format!("repos/{repo}/git/commits/{sha}"))?;
             let tree = git(&["rev-parse", &format!("{}^{{tree}}", self.batch.sha)])?;
             if landed["tree"]["sha"] != tree {
@@ -166,19 +197,26 @@ impl CheckedBatch {
         let publish = (|| {
             gate::publish(repo, sha, &self.check)?;
             cycle.validate(members, indices)?;
-            git(&[
+            let update = git(&[
                 "push",
                 "--atomic",
                 "origin",
                 &format!("{sha}:{target}"),
                 &format!(":{temporary}"),
-            ])?;
+            ]);
+            // The remote may have committed the atomic update before the
+            // transport failed. Only its exact checked tip proves success.
+            if tip(branch)? != *sha {
+                return Err(update.err().unwrap_or_else(|| {
+                    format!("could not confirm {branch} at {sha} after atomic push")
+                }));
+            }
             Ok::<_, String>(())
         })();
         if let Err(error) = publish {
             // An interrupted push may have reached the server. Never retry
             // the branch update. Remove only our own unchanged staging ref.
-            let refs = git(&["ls-remote", "origin", &temporary])?;
+            let refs = super::read("git", &["ls-remote", "origin", &temporary])?;
             if refs.split_whitespace().next() == Some(sha) {
                 git(&[
                     "push",
@@ -189,11 +227,6 @@ impl CheckedBatch {
                 .map_err(|cleanup| format!("{error}; staging cleanup failed: {cleanup}"))?;
             }
             return Err(error);
-        }
-        if tip(branch)? != *sha {
-            return Err(format!(
-                "could not confirm {branch} at {sha} after atomic push"
-            ));
         }
         println!("advanced {branch} to the tested commit {sha}");
         // Linear squashes do not contain the original heads as parents.
@@ -207,8 +240,8 @@ impl CheckedBatch {
                     p.number, p.head
                 ));
             }
-            if pr["state"] == "open" {
-                cmd(
+            if pr["state"] == "open"
+                && let Err(error) = cmd(
                     "gh",
                     &[
                         "pr",
@@ -219,7 +252,12 @@ impl CheckedBatch {
                         "--comment",
                         &format!("Landed `{}` in the checked batch at {sha}.", p.head),
                     ],
-                )?;
+                )
+            {
+                let current = api(&format!("repos/{repo}/pulls/{}", p.number))?;
+                if current["state"] != "closed" || current["head"]["sha"] != p.head {
+                    return Err(error);
+                }
             }
         }
         Ok(())
