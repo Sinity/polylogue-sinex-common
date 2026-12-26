@@ -1,49 +1,37 @@
 //! Type-aware scalar spelling, preserving numeric-looking text as text.
+use crate::check::{Checker, Scope, typing::Stage};
 use crate::{
     ast::*,
     catalog::{Catalog, Field, FieldKind, UnknownRule},
 };
-use std::collections::BTreeMap;
-type Fields = BTreeMap<String, Field>;
-pub(super) fn canonicalize(query: &mut Query, catalog: &Catalog) {
-    canonicalize_into(query, catalog);
+type Scopes<'a> = std::slice::Iter<'a, Vec<Stage>>;
+
+pub(super) fn canonicalize(query: &mut Query, catalog: &Catalog) -> Result<(), crate::Error> {
+    // Formatting also compares syntax before saved outputs are available.
+    // Use binding's scope walk, but preserve the written tree: elaborating a
+    // time bound, for example, would hide a wrongly supplied time field.
+    let mut checker = Checker::for_tree(catalog);
+    let mut syntax = query.clone();
+    // A subquery can be identified on its own. Its implicit unit was
+    // inherited when parsed and need not be the catalog default.
+    if let Source::Unit { implicit, .. } = &mut syntax.source {
+        *implicit = false;
+    }
+    checker.query(&mut syntax, None)?;
+    let mut scopes = checker.captures.iter();
+    canonicalize_into(query, &checker, &mut scopes);
+    debug_assert!(scopes.next().is_none());
+    Ok(())
 }
-fn fields(catalog: &Catalog, unit: &str) -> Fields {
-    catalog
-        .unit(unit)
-        .map(|u| {
-            u.fields
-                .iter()
-                .cloned()
-                .map(|f| (f.name.clone(), f))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-fn field(scope: &Fields, expression: &Expression, catalog: &Catalog) -> Option<Field> {
+
+fn field(scope: &Scope, expression: &Expression, checker: &Checker) -> Option<Field> {
     crate::depth::deeper(|| match expression {
-        Expression::Field { name } => scope.get(name).cloned(),
+        Expression::Field { name } => checker.scope_field(scope, name).cloned(),
         Expression::Function { name, arguments } if name == "case_eq" || name == "abs" => arguments
             .get(if name == "abs" { 0 } else { 2 })
-            .and_then(|argument| field(scope, argument, catalog)),
-        Expression::Function { name, .. } => Some(Field {
-            kind: catalog
-                .function(name)
-                .ok()
-                .flatten()
-                .map_or(FieldKind::Json, |function| function.result),
-            ..Field::default()
-        }),
-        Expression::Arithmetic {
-            operator,
-            left,
-            right,
-        } => Some(Field {
-            kind: crate::scope::arithmetic_kind(
-                *operator,
-                &field(scope, left, catalog)?.kind,
-                &field(scope, right, catalog)?.kind,
-            )?,
+            .and_then(|argument| field(scope, argument, checker)),
+        Expression::Function { .. } | Expression::Arithmetic { .. } => Some(Field {
+            kind: checker.declared_kind(scope, expression)?,
             ..Field::default()
         }),
         _ => None,
@@ -128,7 +116,7 @@ fn distance(d: &mut Distance) {
     }
 }
 /// Literals inside expressions take the spelling of their own literal kind.
-fn expression(e: &mut Expression, scope: &Fields, catalog: &Catalog) {
+fn expression(e: &mut Expression, scope: &Scope, checker: &Checker) {
     crate::depth::deeper(|| match e {
         Expression::Value {
             value:
@@ -153,8 +141,8 @@ fn expression(e: &mut Expression, scope: &Fields, catalog: &Catalog) {
             }
         }
         Expression::Function { name, arguments } if name == "case_eq" && arguments.len() == 3 => {
-            let left = field(scope, &arguments[0], catalog);
-            let right = field(scope, &arguments[1], catalog);
+            let left = field(scope, &arguments[0], checker);
+            let right = field(scope, &arguments[1], checker);
             for (index, argument) in arguments.iter_mut().enumerate() {
                 let contextual = match index {
                     0 => right.as_ref(),
@@ -166,48 +154,48 @@ fn expression(e: &mut Expression, scope: &Fields, catalog: &Catalog) {
                 {
                     value(v, declared);
                 } else {
-                    expression(argument, scope, catalog);
+                    expression(argument, scope, checker);
                 }
             }
         }
         Expression::Function { arguments, .. } => {
             for argument in arguments {
-                expression(argument, scope, catalog);
+                expression(argument, scope, checker);
             }
         }
         Expression::Arithmetic { left, right, .. } => {
-            expression(left, scope, catalog);
-            expression(right, scope, catalog);
+            expression(left, scope, checker);
+            expression(right, scope, checker);
         }
         _ => {}
     })
 }
-fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
+fn condition(c: &mut Condition, scope: &Scope, checker: &Checker, scopes: &mut Scopes<'_>) {
     crate::depth::deeper(|| match &mut c.kind {
         ConditionKind::And { conditions } | ConditionKind::Or { conditions } => {
             for c in conditions {
-                condition(c, scope, catalog);
+                condition(c, scope, checker, scopes);
             }
         }
-        ConditionKind::Not { condition: c } => condition(c, scope, catalog),
+        ConditionKind::Not { condition: c } => condition(c, scope, checker, scopes),
         ConditionKind::Match {
             field: name,
             value: v,
         } => {
-            if let Some(f) = scope.get(name) {
+            if let Some(f) = checker.scope_field(scope, name) {
                 value(v, f);
             }
         }
         ConditionKind::Compare { left, right, .. } => {
-            let declared = field(scope, left, catalog);
-            expression(left, scope, catalog);
+            let declared = field(scope, left, checker);
+            expression(left, scope, checker);
             match right {
                 // The compared side, not the quotes, types this value.
                 Expression::Value { value: v } => match declared {
                     Some(f) => value(v, &f),
                     None => unquote(v),
                 },
-                other => expression(other, scope, catalog),
+                other => expression(other, scope, checker),
             }
         }
         ConditionKind::Since {
@@ -218,29 +206,29 @@ fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
             field: name,
             value: v,
         } => {
-            if let Some(f) = scope.get(name) {
+            if let Some(f) = checker.scope_field(scope, name) {
                 value(v, f);
             }
         }
         ConditionKind::Between { left, from, to } => {
-            if let Some(f) = field(scope, left, catalog) {
+            if let Some(f) = field(scope, left, checker) {
                 value(from, &f);
                 value(to, &f);
             }
-            expression(left, scope, catalog);
+            expression(left, scope, checker);
         }
-        ConditionKind::TimeRange { left, .. } => expression(left, scope, catalog),
+        ConditionKind::TimeRange { left, .. } => expression(left, scope, checker),
         ConditionKind::Exists { unit, condition: c }
         | ConditionKind::Count {
             unit, condition: c, ..
         } => {
             if let Some(c) = c {
-                condition(c, &fields(catalog, unit), catalog);
+                condition(c, &Scope::new(unit.clone()), checker, scopes);
             }
         }
         ConditionKind::In { left, query } => {
-            expression(left, scope, catalog);
-            canonicalize_into(query, catalog);
+            expression(left, scope, checker);
+            canonicalize_into(query, checker, scopes);
         }
         ConditionKind::Order {
             query,
@@ -248,29 +236,11 @@ fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
             pick,
             ..
         } => {
-            let mut candidate = canonicalize_into(query, catalog);
+            let inner = canonicalize_into(query, checker, scopes);
             if let MatchChoice::FirstBy { keys } = pick {
-                let distance_kind = if matches!(within, Some(Distance::Steps { .. })) {
-                    FieldKind::Integer
-                } else {
-                    FieldKind::Duration
-                };
-                for (name, kind) in [
-                    ("match.distance", distance_kind),
-                    ("match.id", FieldKind::Reference),
-                    ("match.coarse", FieldKind::Bool),
-                ] {
-                    candidate.insert(
-                        name.into(),
-                        Field {
-                            name: name.into(),
-                            kind,
-                            ..Field::default()
-                        },
-                    );
-                }
+                let candidate = checker.match_scope(&inner, within.as_ref());
                 for key in keys {
-                    expression(&mut key.expression, &candidate, catalog);
+                    expression(&mut key.expression, &candidate, checker);
                 }
             }
             if let Some(within) = within {
@@ -281,7 +251,7 @@ fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
             unit, steps, gaps, ..
         } => {
             for c in steps {
-                condition(c, &fields(catalog, unit), catalog);
+                condition(c, &Scope::new(unit.clone()), checker, scopes);
             }
             for gap in gaps {
                 if let Gap::Within { distance: d } = gap {
@@ -291,51 +261,40 @@ fn condition(c: &mut Condition, scope: &Fields, catalog: &Catalog) {
         }
         ConditionKind::Extension { arguments, .. } => arguments
             .iter_mut()
-            .for_each(|a| argument(a, scope, catalog)),
+            .for_each(|a| argument(a, scope, checker, scopes)),
         _ => {}
     })
 }
-fn argument(a: &mut ExtensionArgument, scope: &Fields, catalog: &Catalog) {
+fn argument(a: &mut ExtensionArgument, scope: &Scope, checker: &Checker, scopes: &mut Scopes<'_>) {
     match a {
-        ExtensionArgument::Condition(c) => condition(c, scope, catalog),
+        ExtensionArgument::Condition(c) => condition(c, scope, checker, scopes),
         ExtensionArgument::Query(q) => {
-            canonicalize_into(q, catalog);
+            canonicalize_into(q, checker, scopes);
         }
-        ExtensionArgument::Expression(e) => expression(e, scope, catalog),
+        ExtensionArgument::Expression(e) => expression(e, scope, checker),
         ExtensionArgument::Optional(arguments) | ExtensionArgument::List(arguments) => arguments
             .iter_mut()
-            .for_each(|a| argument(a, scope, catalog)),
+            .for_each(|a| argument(a, scope, checker, scopes)),
         _ => {}
     }
 }
-fn canonicalize_into(query: &mut Query, catalog: &Catalog) -> Fields {
+// Binding records queries in syntax preorder, including nested operands.
+fn canonicalize_into(query: &mut Query, checker: &Checker, scopes: &mut Scopes<'_>) -> Scope {
     crate::depth::deeper(|| {
-        let mut scope = match &query.source {
-            Source::Unit { unit, .. } => fields(catalog, unit),
-            Source::Saved { .. } | Source::Result { .. } => catalog
-                .source_output(&query.source)
-                .map(|output| {
-                    output
-                        .fields
-                        .iter()
-                        .cloned()
-                        .map(|f| (f.name.clone(), f))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
+        let typed = scopes.next().expect("each bound query has a scope");
+        let scope = &typed[0].scope;
         match &mut query.source {
             Source::Unit {
                 unit,
                 implicit,
                 condition: c,
             } => {
-                if let Some(u) = catalog.unit(unit) {
+                if let Some(u) = checker.catalog.unit(unit) {
                     *unit = u.name.clone();
                     *implicit = false;
                 }
                 if let Some(c) = c {
-                    condition(c, &scope, catalog);
+                    condition(c, scope, checker, scopes);
                 }
             }
             Source::Saved {
@@ -343,119 +302,49 @@ fn canonicalize_into(query: &mut Query, catalog: &Catalog) -> Fields {
             }
             | Source::Result {
                 condition: Some(c), ..
-            } => condition(c, &scope, catalog),
+            } => condition(c, scope, checker, scopes),
             _ => {}
         }
         for attachment in &mut query.attach {
             for window in &mut attachment.windows {
                 if let Window::Where(c) = window {
-                    condition(c, &fields(catalog, &attachment.unit), catalog);
+                    condition(c, &Scope::new(attachment.unit.clone()), checker, scopes);
                 }
             }
         }
-        let mut group_input = None;
-        for transform in &mut query.transforms {
+        for (index, transform) in query.transforms.iter_mut().enumerate() {
+            let scope = &typed[index].scope;
             match &mut transform.kind {
-                TransformKind::Where { condition: c } => {
-                    condition(c, &scope, catalog);
-                    group_input = None;
-                }
-                TransformKind::Scope { unit, condition: c } => {
-                    group_input = None;
-                    scope = fields(catalog, unit);
-                    if let Some(c) = c {
-                        condition(c, &scope, catalog);
-                    }
-                }
-                TransformKind::Matches => {
-                    scope.clear();
-                    group_input = None;
-                }
+                TransformKind::Where { condition: c } => condition(c, scope, checker, scopes),
+                TransformKind::Scope {
+                    condition: Some(c), ..
+                } => condition(c, &typed[index + 1].scope, checker, scopes),
                 TransformKind::Sort { keys } => {
                     for key in keys {
-                        expression(&mut key.expression, &scope, catalog);
+                        expression(&mut key.expression, scope, checker);
                     }
-                    group_input = None;
                 }
-                TransformKind::Group { keys } => {
-                    group_input = Some(scope.clone());
-                    let mut grouped: Fields = keys
-                        .iter()
-                        .filter_map(|k| {
-                            field(&scope, &k.expression, catalog).map(|mut f| {
-                                f.name = k.column();
-                                (k.column(), f)
-                            })
-                        })
-                        .collect();
-                    for key in keys.iter_mut() {
-                        expression(&mut key.expression, &scope, catalog);
+                TransformKind::Group { keys } | TransformKind::Fields { columns: keys } => {
+                    for key in keys {
+                        expression(&mut key.expression, scope, checker);
                     }
-                    grouped.insert(
-                        "count".into(),
-                        Field {
-                            name: "count".into(),
-                            kind: FieldKind::Integer,
-                            ..Field::default()
-                        },
-                    );
-                    scope = grouped;
                 }
                 TransformKind::Aggregate { aggregates } => {
-                    let grouped = group_input.is_some();
-                    let input = group_input.take().unwrap_or_else(|| scope.clone());
-                    if !grouped {
-                        scope.clear();
-                    }
+                    let input = scope.group_input.as_deref().unwrap_or(scope);
                     for aggregate in aggregates {
-                        let (kind, _) = crate::scope::aggregate_kind(
-                            &aggregate.function,
-                            aggregate
-                                .arguments
-                                .first()
-                                .and_then(|argument| field(&input, argument, catalog))
-                                .map(|field| field.kind)
-                                .as_ref(),
-                        );
                         for argument in &mut aggregate.arguments {
-                            expression(argument, &input, catalog);
+                            expression(argument, input, checker);
                         }
                         if let AggregateFunction::Share(c) = &mut aggregate.function {
-                            condition(c, &input, catalog);
+                            condition(c, input, checker, scopes);
                         }
-                        let name = aggregate.column();
-                        scope.insert(
-                            name.clone(),
-                            Field {
-                                name,
-                                kind,
-                                ..Field::default()
-                            },
-                        );
                     }
-                }
-                TransformKind::Fields { columns } => {
-                    let projected: Fields = columns
-                        .iter()
-                        .filter_map(|column| {
-                            field(&scope, &column.expression, catalog).map(|mut f| {
-                                f.name = column.column();
-                                (column.column(), f)
-                            })
-                        })
-                        .collect();
-                    for column in columns.iter_mut() {
-                        expression(&mut column.expression, &scope, catalog);
-                    }
-                    scope = projected;
-                    group_input = None;
                 }
                 TransformKind::Combine { query, .. } | TransformKind::Diff { query } => {
-                    canonicalize_into(query, catalog);
-                    group_input = None;
+                    canonicalize_into(query, checker, scopes);
                 }
                 TransformKind::Join { query, on } => {
-                    canonicalize_into(query, catalog);
+                    canonicalize_into(query, checker, scopes);
                     if let JoinOn::Order {
                         within: Some(within),
                         ..
@@ -463,16 +352,13 @@ fn canonicalize_into(query: &mut Query, catalog: &Catalog) -> Fields {
                     {
                         distance(within);
                     }
-                    group_input = None;
                 }
                 TransformKind::Extension { arguments, .. } => arguments
                     .iter_mut()
-                    .for_each(|a| argument(a, &scope, catalog)),
-                _ => {
-                    group_input = None;
-                }
+                    .for_each(|a| argument(a, scope, checker, scopes)),
+                _ => {}
             }
         }
-        scope
+        typed[query.transforms.len()].scope.clone()
     })
 }

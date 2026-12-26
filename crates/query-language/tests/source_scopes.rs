@@ -316,6 +316,11 @@ fn nested_implicit_units_inherit_the_row_domain_and_explicit_units_keep_their_ow
     assert!(
         matches!(&inner.source, Source::Unit { unit, implicit: true, .. } if unit == "commands")
     );
+    let named = parse("commands where outcome:error", &catalog).unwrap();
+    assert_eq!(
+        query_language::identity::normal_form(inner, &catalog).unwrap(),
+        query_language::identity::normal_form(&named, &catalog).unwrap()
+    );
     let text = format_query(&query, &catalog).unwrap();
     assert!(!text.contains("(commands where"));
     assert!(bind(&query, &catalog).is_ok());

@@ -402,6 +402,10 @@ The crate holds fusion as a pure function over complete lists
   boundary even after identical operands reduce to one. A repeated
   top-level `exists` or `seq` conjunct stays repeated, because the number
   of top-level patterns decides whether `matches` may follow.
+Scalar spelling uses the same scopes as binding, including the input rows
+restored by grouped `first` and the parent and step fields of `matches`.
+Formatting can compare trees before saved outputs have been resolved.
+
 The normal form has an explicit semantic encoding, independent of Rust AST
 serialization: each construct has one tag and one shape. Source spans,
 known-output markers and display spellings are absent; parameter declarations

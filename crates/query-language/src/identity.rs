@@ -21,7 +21,7 @@ impl std::fmt::Display for QueryId {
 /// Relative time expressions deliberately remain expressions.
 pub fn normal_form(query: &Query, catalog: &Catalog) -> Result<Value, Error> {
     let mut query = query.clone();
-    scalars::canonicalize(&mut query, catalog);
+    scalars::canonicalize(&mut query, catalog)?;
     let mut value = encoding::query(&query);
     normalize(&mut value);
     Ok(value)

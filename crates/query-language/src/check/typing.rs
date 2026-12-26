@@ -10,7 +10,7 @@ use crate::scope::{
 /// One incoming scope and the projections checked against it. The final
 /// stage contains just the query's output scope.
 pub(crate) struct Stage {
-    scope: Scope,
+    pub(crate) scope: Scope,
     expressions: Vec<Vec<OperandNode>>,
 }
 impl Checker<'_> {
@@ -65,7 +65,7 @@ impl Checker<'_> {
     }
     // Dimension checks need neither column names nor physical origins. Keep
     // an unresolved operand distinct from a known JSON projection.
-    pub(super) fn declared_kind(
+    pub(crate) fn declared_kind(
         &self,
         scope: &Scope,
         expression: &Expression,

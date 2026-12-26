@@ -117,11 +117,11 @@ fn selection_and_parameter_types_change_identity() {
 }
 #[test]
 fn normal_form_keeps_relative_time_and_namespace_literals() {
-    let a = query(vec![
-        condition("since", "7d", 0),
-        condition("text", "sx.events", 20),
-    ]);
-    let text = normal_form(&a, &catalog()).unwrap().to_string();
+    let mut c = catalog();
+    c.units[0].main_time = Some("started".into());
+    let a = query_language::parse::parse(r#"events where since:7d AND source:"sx.events""#, &c)
+        .unwrap();
+    let text = normal_form(&a, &c).unwrap().to_string();
     assert!(text.contains("7d"));
     assert!(text.contains("sx.events"));
     assert!(a.namespaces().is_empty());
@@ -413,4 +413,26 @@ fn dollar_amounts_are_not_parameters() {
         panic!("not a comparison: {condition:?}");
     }
     assert!(query_language::format::format_query(&written, &native).is_err());
+}
+
+#[test]
+fn restored_and_expanded_rows_type_their_literals() {
+    let c = catalog();
+    let form =
+        |text: &str| normal_form(&query_language::parse::parse(text, &c).unwrap(), &c).unwrap();
+    for (source, field) in [
+        ("events | group by host | first 1", "duration"),
+        (
+            "events where exists events(host:x) | matches",
+            "step.duration",
+        ),
+        (
+            "events where exists events(host:x) | matches",
+            "parent.duration",
+        ),
+    ] {
+        let with = |value: &str| form(&format!("{source} | where {field} = {value}"));
+        assert_eq!(with("1s"), with("1000ms"));
+        assert_ne!(with("1s"), with("2s"));
+    }
 }
