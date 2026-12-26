@@ -141,6 +141,14 @@ impl Drop for Daemon {
 #[cfg(target_os = "linux")]
 pub struct ProcessExit(std::os::fd::OwnedFd);
 
+// An async runtime can wait on the same watch alongside service notifications.
+#[cfg(target_os = "linux")]
+impl std::os::fd::AsRawFd for ProcessExit {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
 #[cfg(target_os = "linux")]
 impl ProcessExit {
     #[allow(unsafe_code)]
@@ -166,7 +174,7 @@ impl ProcessExit {
     fn wait_until(self, deadline: Option<Instant>) -> io::Result<()> {
         use std::os::fd::AsRawFd;
         let mut event = libc::pollfd {
-            fd: self.0.as_raw_fd(),
+            fd: self.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
