@@ -805,3 +805,19 @@ async fn opening_a_notice_runs_the_open_command_with_its_reference_and_token() {
     };
     assert_eq!(written, "token-7 https://example.invalid/notices/a");
 }
+
+#[tokio::test]
+async fn expired_probe_does_not_clear_a_restored_owner() {
+    let bus = PrivateBus::start();
+    let mut state = NotificationState::default();
+    state.set_server_owner(Some(":1.42".into()));
+    let mut settings = config();
+    settings.deadline = Duration::ZERO;
+    let deliverer = Deliverer::new(bus.connect().await, settings, state);
+    let (requests, received) = mpsc::unbounded_channel();
+    let (updates, mut updated) = mpsc::unbounded_channel();
+    drop(requests);
+    let worker = tokio::spawn(run(deliverer, received, updates));
+    assert!(updated.recv().await.is_none());
+    worker.await.unwrap().unwrap();
+}

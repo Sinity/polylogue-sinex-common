@@ -276,14 +276,18 @@ impl Deliverer {
             let deadline = self.deadline();
             // A vanished notification server cannot undo local deactivation.
             // Still attempt every remaining ID, even if one close times out.
-            timeout_at(deadline, async {
+            let closed = timeout_at(deadline, async {
                 zbus::Proxy::new_owned(connection.clone(), owner.clone(), PATH, DESTINATION)
                     .await?
                     .call::<_, _, ()>("CloseNotification", &(id,))
                     .await
             })
-            .await
-            .ok();
+            .await;
+            match closed {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => eprintln!("closing notification {id}: {error}"),
+                Err(_) => eprintln!("closing notification {id}: deadline exceeded"),
+            }
         }
     }
     /// The condition cleared or the operator acted: deactivate the occurrence,
@@ -356,8 +360,10 @@ impl Deliverer {
             }
         });
     }
-    async fn probe_owner(&mut self) -> Option<String> {
-        let connection = self.connection.clone()?;
+    async fn probe_owner(&mut self, connection: &zbus::Connection) -> zbus::Result<Option<String>> {
+        if self.config.deadline.is_zero() {
+            return Err(zbus::Error::Failure("owner probe deadline".into()));
+        }
         let result = timeout_at(
             self.deadline(),
             connection.call_method(
@@ -369,12 +375,16 @@ impl Deliverer {
             ),
         )
         .await
-        .ok()?;
+        .map_err(|_| zbus::Error::Failure("owner probe deadline".into()))?;
         self.owner_position = match &result {
             Ok(m) | Err(zbus::Error::MethodError(_, _, m)) => Some(m.recv_position()),
             _ => self.owner_position,
         };
-        result.ok()?.body().deserialize().ok()
+        match result {
+            Ok(reply) => Ok(Some(reply.body().deserialize()?)),
+            Err(error) if dbus_reason(&error) == "no_notification_server" => Ok(None),
+            Err(error) => Err(error),
+        }
     }
     /// The action a server reported, as the event the product records.
     fn action_event(&self, id: u32, action: &str) -> Option<DesktopEvent> {
@@ -454,27 +464,24 @@ pub async fn run(
     )
     .await?;
     let mut owners = bus.receive_signal("NameOwnerChanged").await?;
-    let server_owner = deliverer.probe_owner().await;
-    let retry_waiting = deliverer.state.attempts().values().any(|a| {
-        a.active
-            && !a.retried
-            && a.desktop == Some(AttemptResult::NotSent("no_notification_server".into()))
-    });
-    if let Some(server_owner) = server_owner {
-        if deliverer.state.server_owner() != Some(server_owner.as_str()) || retry_waiting {
-            deliverer.state.set_server_owner(Some(server_owner));
-            if !appearance(&mut deliverer, &updates).await {
-                return Ok(());
+    let mut probe = Some(Instant::now());
+    loop {
+        if probe.is_some_and(|at| at <= Instant::now()) {
+            match deliverer.probe_owner(&connection).await {
+                Ok(owner) => {
+                    probe = None;
+                    if !observed_owner(&mut deliverer, owner, &updates).await {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("notification owner probe failed: {error}");
+                    probe = Some(Instant::now() + std::time::Duration::from_secs(1));
+                }
             }
         }
-    } else if deliverer.state.server_owner().is_some() {
-        deliverer.state.set_server_owner(None);
-        if !persist(&mut deliverer, Vec::new(), &updates).await {
-            return Ok(());
-        }
-    }
-    loop {
         tokio::select! {
+            () = tokio::time::sleep_until(probe.unwrap_or_else(Instant::now)), if probe.is_some() => continue,
             request = requests.recv() => {
                 let Some(request) = request else { break };
                 if !handle_request(&mut deliverer, request, &updates).await { break; }
@@ -487,6 +494,7 @@ pub async fn run(
                 if let Ok((name, _, new)) = signal.body().deserialize::<(String, String, String)>()
                     && name == DESTINATION
                 {
+                    probe = None;
                     if new.is_empty() {
                         deliverer.state.set_server_owner(None);
                         if !persist(&mut deliverer, Vec::new(), &updates).await { break; }
@@ -521,6 +529,32 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+async fn observed_owner(
+    deliverer: &mut Deliverer,
+    server_owner: Option<String>,
+    updates: &mpsc::UnboundedSender<NotificationUpdate>,
+) -> bool {
+    let retry_waiting = deliverer.state.attempts().values().any(|a| {
+        a.active
+            && !a.retried
+            && a.desktop == Some(AttemptResult::NotSent("no_notification_server".into()))
+    });
+    if let Some(server_owner) = server_owner {
+        if deliverer.state.server_owner() != Some(server_owner.as_str()) || retry_waiting {
+            deliverer.state.set_server_owner(Some(server_owner));
+            if !appearance(deliverer, updates).await {
+                return false;
+            }
+        }
+    } else if deliverer.state.server_owner().is_some() {
+        deliverer.state.set_server_owner(None);
+        if !persist(deliverer, Vec::new(), updates).await {
+            return false;
+        }
+    }
+    true
 }
 
 async fn appearance(

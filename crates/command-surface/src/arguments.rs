@@ -852,7 +852,7 @@ pub(crate) fn parse_arguments(
                             .entry(argument.name.clone())
                             .or_insert_with(|| Value::Array(vec![]))
                             .as_array_mut()
-                            .expect("repeated values are a list")
+                            .ok_or_else(|| bad_request(format!("expected a list for {flag}")))?
                             .extend(items);
                     }
                     _ => {

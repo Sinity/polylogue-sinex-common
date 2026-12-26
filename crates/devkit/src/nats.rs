@@ -108,17 +108,18 @@ impl Server {
             .process_group(0)
             .spawn()
             .map_err(|e| format!("nats-server: {e}"))?;
-        // The server has its own process group, led by itself.
-        crate::owner::watch(
-            std::process::id(),
-            &dir,
-            &crate::owner::group_cleanup(child.id(), &dir),
-        );
         let server = Self {
             url: format!("nats://127.0.0.1:{port}"),
             port,
             owned: Some(Owned { child, dir }),
         };
+        let owned = server.owned.as_ref().expect("owned server");
+        crate::owner::watch(
+            std::process::id(),
+            &owned.dir,
+            &crate::owner::group_cleanup(owned.child.id(), &owned.dir),
+        )
+        .map_err(|error| format!("NATS watchdog: {error}"))?;
         server.wait_ready()?;
         Ok(server)
     }

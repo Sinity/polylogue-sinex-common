@@ -67,3 +67,29 @@ fn test_prefixes_are_unique_and_follow_the_environment() {
         format!("{}_CONFIRMED", a.prefix()).to_ascii_uppercase()
     );
 }
+
+#[test]
+fn missing_watchdog_refuses_server_start() {
+    if std::env::var_os("DEVKIT_TEST_NO_SHELL").is_some() {
+        let Err(error) = Server::try_start(&Options::default()) else {
+            panic!("started a server without a watchdog");
+        };
+        assert!(error.contains("watchdog"), "{error}");
+        return;
+    }
+    let bin = tempfile::tempdir().unwrap();
+    let nats = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("nats-server"))
+        .find(|path| path.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(nats, bin.path().join("nats-server")).unwrap();
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("missing_watchdog_refuses_server_start")
+            .env("DEVKIT_TEST_NO_SHELL", "1")
+            .env("PATH", bin.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+}

@@ -41,3 +41,8 @@ snooze ending) is a new attempt under the same identity.
 The tests run a private `dbus-daemon` with a fake notification server that
 implements capabilities, `replaces_id`, actions, close reasons and
 `ActivationToken`, and synthetic away commands.
+
+An unanswered startup owner probe leaves the restored owner intact. The
+worker retries the probe while serving requests until a reply or owner
+change settles it. Local deactivation survives a remote close failure.
+The worker reports failed closes on standard error.

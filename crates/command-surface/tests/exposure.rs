@@ -697,3 +697,31 @@ impl Operation for RequestIdentity {
         Box::pin(async move { Answer::ok(context.request_id) })
     }
 }
+
+#[test]
+fn scalar_before_repeated_flag_is_refused() {
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Tags {
+        tag_names: Vec<String>,
+    }
+    let mut builder = OperationDeclarations::builder("example", Deadlines::default());
+    let mut spec = OperationSpec::request("find", &["find"], "", "Find", "Find rows");
+    spec.kind = OperationKind::Request { tool: None };
+    spec.arguments = vec![ArgumentSpec::new(
+        "tag_names",
+        ArgumentForm::Repeated,
+        "tags",
+    )];
+    builder
+        .declare::<Tags, Value>(spec, |value, _| value.to_string())
+        .unwrap();
+    assert!(
+        builder
+            .finish()
+            .parse_cli(
+                &words(&["find", "--tag_names", "5", "--tag-names", "a"]),
+                "id"
+            )
+            .is_err()
+    );
+}

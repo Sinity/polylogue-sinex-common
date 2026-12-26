@@ -202,7 +202,8 @@ impl Server {
             std::process::id(),
             &root,
             &format!("pg_ctl -D {quoted_data} -m immediate -w stop; rm -rf {quoted_root}"),
-        );
+        )
+        .map_err(|error| format!("PostgreSQL watchdog: {error}"))?;
         server.wait_ready()?;
         server.verify(options)?;
         Ok(server)
