@@ -375,7 +375,7 @@ impl Deliverer {
             ),
         )
         .await
-        .map_err(|_| zbus::Error::Failure("owner probe deadline".into()))?;
+        .map_err(|error| zbus::Error::Failure(format!("owner probe deadline: {error}")))?;
         self.owner_position = match &result {
             Ok(m) | Err(zbus::Error::MethodError(_, _, m)) => Some(m.recv_position()),
             _ => self.owner_position,
