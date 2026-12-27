@@ -298,8 +298,8 @@ A refusal, unexpected result or change of base stops publication. The next
 cycle stages open changes on the observed tip. Never retry a PUT in place.
 
 The devkit history database records each merge attempt in `landings`.
-`intent` holds the scope, title, source commits and authors, job identities
-and digests. A pending row precedes the request. Before selecting more work
+`intent` holds the scope, title, source commits, parents, authors, author
+dates, committers, controller and check job identities and digests. A pending row precedes the request. Before selecting more work
 the controller reconciles any pending row with the PR and actual commit.
 `observation` includes the parent, tree, commit, actual subject, authorship,
 reviews and GitHub signature verdict. Use GitHub’s `merged_at` for integration

@@ -204,8 +204,9 @@ fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_DATE", "2001-02-03T04:05:06+05:30")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.org")
-        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_NAME", "Integrator")
         .env("GIT_COMMITTER_EMAIL", "fixture@example.org");
     if let Some(path) = env::var_os("LD_LIBRARY_PATH") {
         cmd.env("LD_LIBRARY_PATH", path);
@@ -349,6 +350,7 @@ fn exercise(case: &str) {
             .env("HOME", &lab)
             .env("LAB", &lab)
             .env("CASE", case)
+            .env("AGENTCTL_JOB_ID", "queue-fixture")
             .env("PATH", &path)
             .env("HEAD_SHA", &head)
             .env("NEW_HEAD", &replacement)
@@ -574,6 +576,16 @@ fn exercise(case: &str) {
                 "Peer <peer@example.org>"
             );
             assert_eq!(intent["sources"][0]["name"], "Fixture");
+            assert_eq!(intent["controller_job"], "queue-fixture");
+            assert_eq!(intent["sources"][0]["committer"]["name"], "Integrator");
+            assert_eq!(
+                intent["sources"][0]["authored"],
+                "2001-02-03T04:05:06+05:30"
+            );
+            assert_eq!(
+                intent["sources"][0]["parents"][0],
+                git(origin, &["rev-parse", &format!("{head}^")])
+            );
             assert_eq!(actual["title"], "Edit (#17)");
             assert_eq!(actual["verified"], true);
             assert_eq!(actual["coauthors"][0], "Peer <peer@example.org>");

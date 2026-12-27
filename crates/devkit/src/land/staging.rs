@@ -148,6 +148,7 @@ impl CheckedBatch {
             let subject = format!("{} (#{})", p.title, p.number);
             let intent = json!({"scope":scope,"subject":subject,"title":p.title,
                 "sources":receipt::sources(cycle.base,p)?,"job":check.job.to_string(),
+                "controller_job":std::env::var("AGENTCTL_JOB_ID").ok(),
                 "attempt":check.attempt,"digest":check.digest});
             if !cycle.unchanged(members, &[i], &parent)? {
                 eprintln!(

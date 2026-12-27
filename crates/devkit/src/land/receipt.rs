@@ -41,7 +41,7 @@ pub(super) fn sources(base: &str, p: &Pull) -> Result<Value, String> {
         "--reverse",
         "--topo-order",
         "-z",
-        "--format=%H%x00%an%x00%ae%x00%(trailers:key=Co-authored-by,valueonly,separator=%x0A)",
+        "--format=%H%x00%an%x00%ae%x00%aI%x00%P%x00%cn%x00%ce%x00%(trailers:key=Co-authored-by,valueonly,separator=%x0A)",
         &format!("{base}..{}", p.head),
     ])?;
     let mut commits = vec![];
@@ -49,12 +49,24 @@ pub(super) fn sources(base: &str, p: &Pull) -> Result<Value, String> {
     while let Some(sha) = fields.next() {
         let name = fields.next().ok_or("missing source author")?;
         let email = fields.next().ok_or("missing source email")?;
+        let authored = fields.next().ok_or("missing source author time")?;
+        let parents: Vec<_> = fields
+            .next()
+            .ok_or("missing source parents")?
+            .split_whitespace()
+            .collect();
+        let committer = fields.next().ok_or("missing source committer")?;
+        let committer_email = fields.next().ok_or("missing source committer email")?;
         let coauthors: Vec<_> = fields
             .next()
             .ok_or("missing source trailers")?
             .lines()
             .collect();
-        commits.push(json!({"sha":sha, "name":name, "email":email, "coauthors":coauthors}));
+        commits.push(json!({
+            "sha":sha, "parents":parents, "name":name, "email":email,
+            "authored":authored, "coauthors":coauthors,
+            "committer":{"name":committer,"email":committer_email}
+        }));
     }
     Ok(json!(commits))
 }
