@@ -152,12 +152,12 @@ fn parse(project: &str, commit: &str, tree: &str, code: Option<i32>, report: &Va
     }))
 }
 
+/// Marks `head` as covered by `check`: the checked commit itself, or a member
+/// of the checked batch that the caller merges next.
 pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), String> {
-    if head != check.commit {
-        return Err("check belongs to a different commit".into());
-    }
     let digest = check.digest.as_ref().ok_or("no verified result")?;
-    let description = format!("Host verified {head:.12} · {digest}");
+    // A batch member's status names the checked commit, not the member.
+    let description = format!("Host verified {:.12} · {digest}", check.commit);
     let response = cmd(
         "gh",
         &[

@@ -236,8 +236,9 @@ run on the default branch on a schedule and are fixed forward.
 AgentCTL signs successful results on the host and verifies the signature
 before returning or reusing one. Devkit requires a normal exit and
 matching project, commit and tree. It posts `local-check` with the signed
-result’s digest on the checked commit only. A changed commit needs a new check even
-if its tree is identical. Private keys, reports and test output stay on
+result’s digest on each pull request head just before merging it. The
+description names the checked commit, which for a batch is its local tip.
+The queue never reads this status as proof. Private keys, reports and test output stay on
 the host.
 
 Git builds a chain of local squash commits on the current base and checks
@@ -261,19 +262,18 @@ command from a failure comment to check the original commit again without
 publishing or merging. `JOB` pairs the task number with a stable job ID
 (`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
-The queue never joins independent passes. For one change whose submitted
-tree already matches the proposal, it checks that head, requests a
-protected squash merge and verifies the resulting tree. Otherwise, even
-for one stale change, it publishes the signed status on the checked batch
-tip, revalidates the heads and base, then
-fast-forwards the protected branch to that exact commit in one atomic push.
-If the server refuses the push, no part of the batch lands. The queue
-closes each included PR with a link to the landed commit because the linear
-squashes do not include the original commits as parents. If a head or the
-base changed during the check, nothing is published and the next cycle checks
-the new commits. The queue never repeats a write after losing its reply.
-It checks the current status digest, protected tip, merged head and tree,
-or closed PR head as appropriate. Unconfirmed publication stops the controller.
+The queue never joins independent passes. It merges the members of the
+passing group one at a time, oldest first, through GitHub's squash merge.
+Each pull request is recorded as merged, and its commit keeps the title,
+description, author and co-authors. The server enforces the branch
+protection and the exact head. After each merge the queue confirms the
+landed parent and tree against the checked chain, so the last commit has
+the tested tree. For a few seconds in between, the default branch holds a
+prefix of the group that was not tested by itself. If a head or the base
+changes, the rest waits for the next cycle. GitHub can refuse a merge while
+it recomputes mergeability, and only that definite refusal is asked again.
+After a lost reply the queue looks for the merge instead of repeating it.
+Unconfirmed publication stops the controller.
 
 ## History
 

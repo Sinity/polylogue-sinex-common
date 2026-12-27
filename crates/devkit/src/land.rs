@@ -294,20 +294,20 @@ impl Cycle<'_> {
         Ok(message)
     }
 
-    /// Whether the checked base and heads are still the current ones.
-    fn unchanged(&self, members: &[Pull], indices: &[usize]) -> Result<bool, String> {
+    /// Whether `base` and the checked heads are still the current ones.
+    fn unchanged(&self, members: &[Pull], indices: &[usize], base: &str) -> Result<bool, String> {
         let numbers: Vec<_> = indices.iter().map(|&i| members[i].number).collect();
         let current = pulls::ready(self.repo, self.branch, &numbers, self.verify)?;
         Ok(indices.iter().all(|&i| {
             current
                 .iter()
                 .any(|q| q.number == members[i].number && q.head == members[i].head)
-        }) && tip(self.branch)? == self.base)
+        }) && tip(self.branch)? == base)
     }
 
     /// Refuse to publish onto a base or heads other than the checked ones.
     fn validate(&self, members: &[Pull], indices: &[usize]) -> Result<(), String> {
-        if self.unchanged(members, indices)? {
+        if self.unchanged(members, indices, self.base)? {
             Ok(())
         } else {
             Err("base or ready heads changed during staging".into())
@@ -370,13 +370,12 @@ impl Cycle<'_> {
             };
             let result = batch.check(self.repo)?;
             if result.check.digest.is_some() {
-                if !self.unchanged(members, &result.batch.indices)? {
+                if !self.unchanged(members, &result.batch.indices, self.base)? {
                     failures.push("base or ready heads changed during staging".into());
                     break;
                 }
-                result.merge(self, members)?;
                 return Ok(Outcome {
-                    advanced: true,
+                    advanced: result.merge(self, members)?,
                     failures,
                 });
             }
