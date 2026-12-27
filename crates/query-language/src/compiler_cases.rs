@@ -6,10 +6,10 @@
 //! row identities, values, matched rows and totals, not the reference interpreter.
 //! Fixture unit/field names are caller supplied so both product catalogs can
 //! run the same cases. Product-specific transport parity and refusals add cases.
-use crate::Error;
 use crate::ast::*;
 use crate::conformance::{Answer, Dataset, Extent, Row, Scalar};
 use crate::cursor::{PageRequest, SealedCursor};
+use crate::{Error, ErrorKind};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -431,7 +431,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
         right: Box::new(Expression::value(Value::scalar("2"))),
     };
     let more_than_five = c(ConditionKind::Compare {
-        left: doubled,
+        left: doubled.clone(),
         op: Op::Gt,
         right: Expression::value(Value::scalar("5")),
     });
@@ -453,7 +453,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
     let column = aggregate.column();
     let category = Column::field(&v.category).column();
     let unknown_number = format!("unknown_{}", Expression::field(&v.number).column());
-    let east = Row::new("group:[Text(\"east\")]")
+    let east_group = Row::new("group:[Text(\"east\")]")
         .with(&category, "east")
         .with("count", 2.)
         .with(&column, 4.)
@@ -469,7 +469,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
                     keys: vec![Column::field(&v.category)],
                 }),
                 t(TransformKind::Aggregate {
-                    aggregates: vec![aggregate],
+                    aggregates: vec![aggregate.clone()],
                 }),
                 t(TransformKind::Where {
                     condition: comparison(&column, Op::Gt, "3"),
@@ -478,7 +478,7 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
                 t(TransformKind::Limit { count: 1 }),
             ],
         ),
-        vec![east],
+        vec![east_group.clone()],
     ));
     let percentile = Aggregate {
         function: AggregateFunction::Percentile(50),
@@ -977,8 +977,182 @@ pub fn cases(v: &Vocabulary) -> Vec<Case> {
         ),
         vec![rows[2].clone(), rows[3].clone()],
     ));
+    // The number is known in three rows; the fourth comes last both ways.
+    for descending in [false, true] {
+        let mut known = rows[..3].to_vec();
+        if descending {
+            known.reverse();
+        }
+        known.push(rows[3].clone());
+        output.push(case(
+            "ql.order.unknown-last",
+            query(v, &v.outer, None, vec![sort(&v.number, descending)]),
+            known,
+        ));
+    }
+    let grouped = || {
+        t(TransformKind::Group {
+            keys: vec![Column::field(&v.category)],
+        })
+    };
+    output.push(case(
+        "ql.group.first",
+        query(
+            v,
+            &v.outer,
+            None,
+            vec![grouped(), t(TransformKind::First { count: 1 })],
+        ),
+        vec![rows[0].clone(), rows[2].clone()],
+    ));
+    // Once the groups are aggregated, `first` takes groups, not their rows.
+    output.push(case(
+        "ql.group.first-after-aggregate",
+        query(
+            v,
+            &v.outer,
+            Some(comparison(&v.number, Op::Lt, "5")),
+            vec![
+                grouped(),
+                t(TransformKind::Aggregate {
+                    aggregates: vec![aggregate],
+                }),
+                t(TransformKind::First { count: 2 }),
+            ],
+        ),
+        vec![east_group],
+    ));
+    // A projected column takes the name of the field it was computed from.
+    output.push(case(
+        "ql.fields.shadow",
+        query(
+            v,
+            &v.outer,
+            None,
+            vec![
+                t(TransformKind::Fields {
+                    columns: vec![
+                        Column::field("id"),
+                        Column {
+                            expression: doubled,
+                            name: Some(v.number.clone()),
+                        },
+                    ],
+                }),
+                t(TransformKind::Where {
+                    condition: comparison(&v.number, Op::Gt, "5"),
+                }),
+            ],
+        ),
+        vec![
+            Row::new("b").with(&v.number, 6.),
+            Row::new("c").with(&v.number, 10.),
+        ],
+    ));
     output
 }
+
+/// Text that reads like another kind of value stays text beside a text field.
+pub fn literal_cases(v: &Vocabulary) -> Vec<Case> {
+    let texts = ["5", "5.0", "05", "$5", "true", "5m", "2026-09-14"];
+    let rows = texts
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            Row::new(format!("row-{index}"))
+                .with(&v.number, index as f64 + 1.)
+                .with(&v.text, text)
+        })
+        .collect::<Vec<_>>();
+    let fixture = BTreeMap::from([(v.outer.clone(), rows.clone())]);
+    texts
+        .into_iter()
+        .zip(rows)
+        .map(|(text, row)| Case {
+            name: "ql.filter.text-literal".into(),
+            query: query(v, &v.outer, Some(comparison(&v.text, Op::Eq, text)), vec![]),
+            fixture: fixture.clone(),
+            expected: answer(vec![row]),
+        })
+        .collect()
+}
+
+/// A query every product must refuse, as written, and the kind of error it
+/// answers.
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    pub name: String,
+    pub text: String,
+    pub kind: ErrorKind,
+}
+
+/// Names out of scope and values of the wrong kind.
+pub fn refusals(v: &Vocabulary) -> Vec<Refusal> {
+    let Vocabulary {
+        outer,
+        number,
+        category,
+        text,
+        ..
+    } = v;
+    [
+        (
+            "ql.refuse.undeclared-field",
+            format!("{outer} where no_such_field = 1"),
+            ErrorKind::UnknownField,
+        ),
+        (
+            "ql.refuse.projected-away",
+            format!("{outer} | fields {category} | where {number} > 1"),
+            ErrorKind::UnknownField,
+        ),
+        (
+            "ql.refuse.grouped-away",
+            format!("{outer} | group by {category} | where {number} > 1"),
+            ErrorKind::UnknownField,
+        ),
+        (
+            "ql.refuse.sum-of-text",
+            format!("{outer} | agg sum({text})"),
+            ErrorKind::InvalidQuery,
+        ),
+        (
+            "ql.refuse.average-of-text",
+            format!("{outer} | group by {category} | agg avg({text})"),
+            ErrorKind::InvalidQuery,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, text, kind)| Refusal {
+        name: name.into(),
+        text,
+        kind,
+    })
+    .collect()
+}
+
+/// Offers each text to `accept`, the product's own path from text to a
+/// compiled query. An accepted query or another kind of error is a violation.
+pub fn check_refusals(
+    refusals: &[Refusal],
+    mut accept: impl FnMut(&str) -> Result<(), Error>,
+) -> Vec<Violation> {
+    refusals
+        .iter()
+        .filter_map(|refusal| {
+            let answer = match accept(&refusal.text) {
+                Ok(()) => "accepted".to_owned(),
+                Err(error) if error.kind == refusal.kind => return None,
+                Err(error) => format!("refused as {:?}: {error}", error.kind),
+            };
+            Some(Violation {
+                name: refusal.name.clone(),
+                detail: format!("{}: {answer}, expected {:?}", refusal.text, refusal.kind),
+            })
+        })
+        .collect()
+}
+
 /// Run input rotations and reversals, and independently page
 /// every case with page sizes one, two and larger than the answer. An absent or
 /// repeated continuation, a wrong count, values or matched rows is a violation.

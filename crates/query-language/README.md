@@ -21,7 +21,8 @@ Runtime builds keep parsing, binding, identity, time and `semantics::Truth`.
 The optional `conformance` feature adds `conformance` (fixture rows and the
 reference evaluator) and `compiler_cases` (independent compiler/executor cases).
 Both products enable it in their tests and run the compiler cases through their
-own query path. Production execution does not depend on the fixture
+own query path: `cases`, `prefix_cases`, `path_prefix_cases` and `literal_cases`
+have answers, `refusals` must be refused. Production execution does not depend on the fixture
 representation.
 Run `cargo xtask test -p query-language` for the full language suite. The
 common test command enables every selected package feature unless the caller
@@ -238,7 +239,7 @@ Four operators, each with one meaning in both products:
 | `group by K, … \| first N` | the first N original input rows of each group in their input order; their original fields and provenance remain available |
 | `distinct [by F]` | deduplication over the declared identity or a field |
 | `group by K, …` | grouped relation; keys are fields, expressions or time buckets |
-| `agg A, …`, `count` | `count`, `sum(F)`, `avg(F)`, `min(F)`, `max(F)`, `pNN(F)`, `count_distinct(F)`, `histogram(F)`, `corr(F, G)`, `covered(start, end)`, the length of the union of the intervals, so overlapping intervals are not counted twice, and `share(C)` (below). Those over a field report `unknown_F` and `partial_F` |
+| `agg A, …`, `count` | `count`, `sum(F)`, `avg(F)`, `min(F)`, `max(F)`, `pNN(F)`, `count_distinct(F)`, `histogram(F)`, `corr(F, G)`, `covered(start, end)`, the length of the union of the intervals, so overlapping intervals are not counted twice, and `share(C)` (below). `sum` and `avg` of text, a reference or a list are refused. Those over a field report `unknown_F` and `partial_F` |
 | `fill` | after a time-bucketed group: every bucket of a finite range, each with the product's coverage state for it (below) |
 | `fields F [as N], E as N, …` | projection and computed columns |
 | `with CHILD(fields)[cond, first:k\|last:k]` | attached child lists; never changes the parents |

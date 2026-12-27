@@ -1302,6 +1302,29 @@ impl<'a> Checker<'a> {
         if let AggregateFunction::Share(condition) = function {
             check_row_condition(condition)?;
         }
+        if matches!(function, AggregateFunction::Sum | AggregateFunction::Avg)
+            && let Some(kind) = arguments.first().and_then(|a| self.declared_kind(rows, a))
+            && matches!(
+                kind,
+                FieldKind::Text
+                    | FieldKind::Exact
+                    | FieldKind::Substring
+                    | FieldKind::Words
+                    | FieldKind::Subtree
+                    | FieldKind::Reference
+                    | FieldKind::List(_)
+            )
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidQuery,
+                format!(
+                    "{} takes numbers, not {}",
+                    function.name(),
+                    kind_name(&kind)
+                ),
+                at,
+            ));
+        }
         if *function == AggregateFunction::Covered {
             let mut kinds = arguments.iter().filter_map(|a| self.declared_kind(rows, a));
             let interval = |k: &FieldKind| {

@@ -258,9 +258,13 @@ impl Executor<Query> for Reference {
         data: &Dataset,
         request: &PageRequest,
     ) -> Result<Page, Error> {
-        let answer = ReferenceEvaluator::new(data)
+        let mut answer = ReferenceEvaluator::new(data)
             .with_catalog(&reference_catalog())
             .execute(query)?;
+        // A projected `id` is the row's identity, as in both products' adapters.
+        for row in &mut answer.rows {
+            row.fields.remove("id");
+        }
         let sliced = page(
             &answer,
             request.cursor.as_ref().map(SealedCursor::as_str),
@@ -316,6 +320,7 @@ fn compiler_cases_run_against_both_product_vocabularies() {
         let parsed = query_language::parse::parse(&text, &catalog).unwrap();
         let mut cases = compiler_cases::cases(&vocabulary);
         cases.extend(compiler_cases::prefix_cases(&vocabulary));
+        cases.extend(compiler_cases::literal_cases(&vocabulary));
         assert_eq!(
             ReferenceEvaluator::new(&cases[0].fixture)
                 .execute(&parsed)
@@ -324,7 +329,18 @@ fn compiler_cases_run_against_both_product_vocabularies() {
         );
         let failures = compiler_cases::check(&Reference, &mut Reference, &cases);
         assert!(failures.is_empty(), "{failures:#?}");
+        let failures =
+            compiler_cases::check_refusals(&compiler_cases::refusals(&vocabulary), |text| {
+                query_language::parse::parse(text, &catalog).map(drop)
+            });
+        assert!(failures.is_empty(), "{failures:#?}");
     }
+}
+#[test]
+fn refusal_cases_detect_a_product_that_accepts_everything() {
+    let refusals = compiler_cases::refusals(&Vocabulary::default());
+    let failures = compiler_cases::check_refusals(&refusals, |_| Ok(()));
+    assert_eq!(failures.len(), refusals.len(), "{failures:#?}");
 }
 #[test]
 fn case_harness_detects_a_backend_that_ignores_filters_and_paging() {
@@ -647,6 +663,13 @@ compiler_case!(covered, "ql.covered");
 compiler_case!(rank_unranked_kept, "ql.rank.unranked-kept");
 compiler_case!(expr_unknown, "ql.expr.unknown");
 compiler_case!(match_natural, "ql.match.natural");
+compiler_case!(order_unknown_last, "ql.order.unknown-last");
+compiler_case!(group_first, "ql.group.first");
+compiler_case!(
+    group_first_after_aggregate,
+    "ql.group.first-after-aggregate"
+);
+compiler_case!(fields_shadow, "ql.fields.shadow");
 
 #[test]
 fn parsed_grouped_implicit_count_can_filter_and_sort_in_both_catalogs() {
