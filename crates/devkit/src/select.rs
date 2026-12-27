@@ -401,6 +401,11 @@ fn select(
             }
             return Selection::Workspace;
         };
+        // A production edit already covers every test in this package.
+        // Still check other packages' declared input readers above.
+        if tests.with_dependents.contains(&package.name) {
+            continue;
+        }
         if let Some((binary, _)) = package.tests.iter().find(|(_, source)| *source == path) {
             tests
                 .binaries
@@ -434,13 +439,9 @@ fn test_only(package: &Package, path: &Path) -> bool {
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    if named_in_strings(&package.directory, file_name).unwrap_or(true) {
-        return false;
-    }
-    if path.starts_with(package.directory.join("tests")) {
-        return true;
-    }
-    under_cfg_test(package, path, 0)
+    // Only a candidate test module needs the package-wide include scan.
+    (path.starts_with(package.directory.join("tests")) || under_cfg_test(package, path, 0))
+        && named_in_strings(&package.directory, file_name) == Some(false)
 }
 
 fn under_cfg_test(package: &Package, path: &Path, depth: usize) -> bool {
@@ -705,6 +706,17 @@ pub(crate) fn nextest_args(
         .map(|(binary, name)| format!("(binary_id(={binary}) & test(={name}))"))
         .collect::<Vec<_>>()
         .join(" | ");
+    // Nextest names a library by its package alone. A rerun of only
+    // library failures need not build the application and its integration
+    // tests at the comparison revision. Keep explicit scopes intact.
+    if failed.iter().all(|(binary, _)| !binary.contains("::"))
+        && remaining
+            .iter()
+            .all(|arg| matches!(arg.as_str(), "--locked" | "--tests"))
+        && let Some(target) = remaining.iter_mut().find(|arg| *arg == "--tests")
+    {
+        *target = "--lib".into();
+    }
     remaining = intersect_filter(&remaining, &filter)?;
     if !names_packages(&remaining) {
         let packages: BTreeSet<&str> = failed

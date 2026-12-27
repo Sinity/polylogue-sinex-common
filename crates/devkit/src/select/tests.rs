@@ -132,6 +132,24 @@ fn a_file_declared_read_by_tests_selects_those_tests() {
 }
 
 #[test]
+fn a_production_change_still_checks_later_inputs_read_by_another_package() {
+    let mut members = packages();
+    members[2].read_by_tests.push((
+        PathBuf::from("/w/crates/store/src/format.rs"),
+        ["format_example".to_owned()].into(),
+    ));
+    assert_eq!(
+        select(
+            Path::new("/w"),
+            &files(&["crates/store/src/lib.rs", "crates/store/src/format.rs"]),
+            &members,
+            no_functions,
+        ),
+        tests(&["store"], &[], &[], &[("xtask", &["format_example"])]),
+    );
+}
+
+#[test]
 fn a_directory_selects_new_and_deleted_inputs_by_component() {
     let mut members = packages();
     members[1]
@@ -681,6 +699,24 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
             files(&["-E", failed, "-p", "polylogue", "-p", "polylogue-store"]),
             false
         )
+    );
+    std::fs::write(
+        &report,
+        r#"<testsuites tests="1"><testsuite name="client">
+        <testcase name="restart"><failure/></testcase></testsuite></testsuites>"#,
+    )
+    .unwrap();
+    let filter = "(binary_id(=client) & test(=restart))";
+    assert_eq!(
+        nextest_args(dir.path(), &files(&["--locked", "--tests"]), &rerun).unwrap(),
+        (
+            files(&["--locked", "--lib", "-E", filter, "-p", "client"]),
+            false
+        )
+    );
+    assert_eq!(
+        nextest_args(dir.path(), &files(&["--tests", "--workspace"]), &rerun).unwrap(),
+        (files(&["--tests", "--workspace", "-E", filter]), false)
     );
     std::fs::write(
         &report,
