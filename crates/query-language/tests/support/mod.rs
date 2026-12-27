@@ -76,6 +76,7 @@ pub fn polylogue() -> Catalog {
             unit.fields.push(Field {
                 name: "session".into(),
                 kind: FieldKind::Reference,
+                unit: Some("sessions".into()),
                 ..Field::default()
             });
         }

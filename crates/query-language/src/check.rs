@@ -1137,13 +1137,29 @@ impl<'a> Checker<'a> {
         if same {
             return Ok(());
         }
-        Err(Error::new(
+        let error = Error::new(
             ErrorKind::InvalidQuery,
             format!(
                 "{word} needs rows of one unit or the same projected fields and types; project both sides with `| fields …`"
             ),
             at,
-        ))
+        );
+        // A projected reference alone does not preserve native membership.
+        let target = &self.catalog.default_unit;
+        let reaches = |scope: &Scope| {
+            scope.columns.include_unit
+                && (scope.unit == *target
+                    || self.catalog.unit(&scope.unit).is_some_and(|unit| {
+                        unit.fields.iter().any(|field| {
+                            field.kind == FieldKind::Reference
+                                && field.unit.as_ref() == Some(target)
+                        })
+                    }))
+        };
+        if reaches(outer) && reaches(inner) {
+            return Err(error.hint(format!("To compare {target}, append `| {target}` to each operand that selects another unit.")));
+        }
+        Err(error)
     }
     fn same_projected_type(&self, left: &Field, right: &Field) -> bool {
         if left.kind != right.kind

@@ -243,7 +243,7 @@ Four operators, each with one meaning in both products:
 | `fields F [as N], E as N, …` | projection and computed columns |
 | `with CHILD(fields)[cond, first:k\|last:k]` | attached child lists; never changes the parents |
 | `matches` | one row per step of each match of the relation's one top-level `exists` or `seq`: `parent` (the row that matched), `match` (its number within the parent), `position` (the step's place in the match), `step` (a reference to the matched row) and the step row's fields as `step.F`. A relation without such a pattern is refused, and one with two is ambiguous; a saved definition can carry its captured top-level match units in its declared semantic output; without that provenance it is refused. A kept result remains opaque and reads its retained `.matches` part |
-| `UNIT [where C]` | switch to the related rows of another unit (`messages … \| sessions` lifts to the containing sessions) |
+| `UNIT [where C]` | switch to the related rows of another unit (`messages … \| sessions` lifts to the containing sessions). A set mismatch between native rows referencing the default unit suggests that common grain |
 | `union (Q)`, `intersect (Q)`, `except (Q)` | set algebra over one unit, or over identical projected schemas |
 | `fuse (Q)` | adds Q's order as one more ranked list without adding rows |
 | `join REL (Q) within D`, `join (Q) on F = G` | pair relations: one row per matching pair, or the exact-key join (commit hash, URL, path, native ID) |

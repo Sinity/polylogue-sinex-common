@@ -559,3 +559,23 @@ fn correction_chains_reach_a_runnable_question() {
         );
     }
 }
+
+#[test]
+fn different_native_units_offer_their_common_grain() {
+    let c = support::polylogue();
+    let error = parse("sessions | union (messages)", &c).unwrap_err();
+    assert!(error.hint.as_deref().unwrap().contains("| sessions"));
+    parses(&c, "sessions | union (messages | sessions)");
+    let error = parse(
+        "messages | fields text | union (sessions | fields title)",
+        &c,
+    )
+    .unwrap_err();
+    assert!(error.hint.is_none());
+}
+
+#[test]
+fn implicit_conjunction_points_to_the_later_field_in_bytes() {
+    let error = parse("café boguz:value", &support::polylogue()).unwrap_err();
+    assert_eq!((error.position, error.length), (6, 5));
+}
