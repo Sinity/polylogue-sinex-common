@@ -289,13 +289,6 @@ fn child(allocate: usize, file: &Path) -> Process {
         .env("DEVKIT_MEASURE_FILE", file)
 }
 
-fn systemd_user_manager() -> bool {
-    Command::new("systemctl")
-        .args(["--user", "show-environment"])
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 #[test]
 fn a_run_under_memory_max_reports_peak_memory_and_io_from_the_unit() {
     let dir = tempfile::tempdir().unwrap();
@@ -306,7 +299,7 @@ fn a_run_under_memory_max_reports_peak_memory_and_io_from_the_unit() {
     assert_eq!(fs::metadata(&file).unwrap().len(), 8 << 20);
     let a = &measured.accounting;
     assert!(a.wall_seconds.is_some_and(|s| s > 0.0), "{a:?}");
-    if systemd_user_manager() {
+    if crate::user_manager::available().is_ok() {
         assert!(a.unit.is_some());
         assert_eq!(a.memory_max.as_deref(), Some("512M"));
         assert!(a.not_applied.is_none());

@@ -22,6 +22,8 @@ The `runner` feature adds `Run`, result/diagnostic types, changed-test
 selection and local dependency linking. `history` includes `runner`; the
 default `cli` feature includes history, and `bench` includes history too.
 `serve` adds the source watcher and restarts of a development stack.
+`user_manager` asks the systemd user manager and reads its answers without any
+feature. Units, limits and the fallback without a manager stay with callers.
 Products opt into CLI or runner features in their xtask dependency.
 `cargo xtask check` compiles fixture-only, service-fixture and runner builds
 separately before checking and testing every feature together.

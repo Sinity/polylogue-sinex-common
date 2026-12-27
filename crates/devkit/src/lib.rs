@@ -76,5 +76,6 @@ pub mod fuzz;
 pub mod process;
 pub mod wait;
 
+pub mod user_manager;
 #[cfg(feature = "cli")]
 pub mod vm;

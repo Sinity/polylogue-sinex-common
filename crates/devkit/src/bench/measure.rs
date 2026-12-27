@@ -16,6 +16,7 @@
 //! says that no limit was applied and why.
 use super::LoadMonitor;
 use super::load::LoadInterval;
+use crate::user_manager::{self, systemctl};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -148,33 +149,10 @@ impl Measured {
 /// measurement could not be made; a process that failed or was killed at
 /// its limit is a [`Measured`] with that outcome.
 pub fn measure(process: &Process, limit: &Limit) -> Result<Measured, String> {
-    match user_manager() {
+    match user_manager::available() {
         Ok(()) => in_unit(process, limit),
-        Err(reason) => direct(process, reason),
+        Err(reason) => direct(process, format!("no systemd user manager: {reason}")),
     }
-}
-
-fn systemctl(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .output()
-        .map_err(|e| format!("systemctl: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(format!(
-            "systemctl --user {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
-}
-
-fn user_manager() -> Result<(), String> {
-    systemctl(&["show-environment"])
-        .map(drop)
-        .map_err(|e| format!("no systemd user manager: {e}"))
 }
 
 /// The unit this process runs in, when the user manager knows it: its
@@ -183,11 +161,11 @@ fn user_manager() -> Result<(), String> {
 fn enclosing() -> Option<(String, Vec<String>)> {
     let unit = systemctl(&["whoami"]).ok()?;
     let shown = systemctl(&["show", &unit, "-p", "Slice,CPUWeight,IOWeight"]).ok()?;
-    let properties = parse_properties(&shown);
+    let properties = user_manager::properties(&shown);
     let slice = properties.get("Slice").filter(|s| !s.is_empty())?;
     let mut taken = vec![format!("Slice={slice}"), format!("BindsTo={unit}")];
     for weight in ["CPUWeight", "IOWeight"] {
-        if let Some(value) = properties.get(weight).and_then(|v| unit_number(v)) {
+        if let Some(value) = properties.get(weight).and_then(|v| user_manager::number(v)) {
             taken.push(format!("{weight}={value}"));
         }
     }
@@ -303,7 +281,7 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
              ExecMainExitTimestampMonotonic",
         ]);
         let properties = match shown {
-            Ok(text) => parse_properties(&text),
+            Ok(text) => user_manager::properties(&text),
             Err(e) => {
                 if let Err(stop) = systemctl(&["stop", &name]) {
                     return Err(format!("{e}, stopping the measurement also failed: {stop}"));
@@ -331,7 +309,7 @@ fn in_unit(process: &Process, limit: &Limit) -> Result<Measured, String> {
         systemctl(&["stop", &name])?;
     }
     let load = load?;
-    let number = |key: &str| properties.get(key).and_then(|v| unit_number(v));
+    let number = |key: &str| properties.get(key).and_then(|v| user_manager::number(v));
     let wall_seconds = number("ExecMainStartTimestampMonotonic")
         .zip(number("ExecMainExitTimestampMonotonic"))
         .and_then(|(start, end)| end.checked_sub(start))
@@ -379,19 +357,6 @@ fn program(process: &Process) -> PathBuf {
             .unwrap_or_else(|| process.program.clone()),
         _ => process.program.clone(),
     }
-}
-
-fn parse_properties(text: &str) -> std::collections::BTreeMap<String, String> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect()
-}
-
-/// A numeric unit property; systemd shows an unknown one as `[not set]` or
-/// as the largest 64-bit value.
-fn unit_number(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|n| *n != u64::MAX)
 }
 
 fn direct(process: &Process, reason: String) -> Result<Measured, String> {
