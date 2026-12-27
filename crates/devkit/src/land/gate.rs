@@ -7,7 +7,8 @@ use std::{path::PathBuf, process::Command};
 pub(super) const CONTEXT: &str = "local-check";
 #[derive(Clone)]
 pub(super) struct Check {
-    commit: String,
+    pub commit: String,
+    pub attempt: Option<u64>,
     pub job: Job,
     pub junit: Option<PathBuf>,
     pub digest: Option<String>,
@@ -100,6 +101,10 @@ fn invoke(project: &str, commit: &str, base: Option<&str>, fresh: bool) -> Outco
             String::from_utf8_lossy(&out.stderr)
         )
     })?;
+    let expected = base.map(|b| git(&["merge-base", commit, b])).transpose()?;
+    if report.get("error").is_none() && report.get("base") != Some(&serde_json::json!(expected)) {
+        return Err("gate checked another base".into());
+    }
     parse(project, commit, &tree, out.status.code(), &report)
 }
 
@@ -146,18 +151,24 @@ fn parse(project: &str, commit: &str, tree: &str, code: Option<i32>, report: &Va
     };
     Ok(Ok(Check {
         commit: commit.into(),
+        attempt: report["attempt"].as_u64(),
         job,
         junit,
         digest,
     }))
 }
 
+// Both hashes fit the status description. The second also binds the actual
+// parent (which GitHub assigns only after the previous squash).
+fn description(digest: &str, scope: &Value) -> String {
+    format!("{digest} {}", blake3::hash(scope.to_string().as_bytes()))
+}
+
 /// Marks `head` as covered by `check`: the checked commit itself, or a member
 /// of the checked batch that the caller merges next.
-pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), String> {
+pub(super) fn publish(repo: &str, head: &str, check: &Check, scope: &Value) -> Result<(), String> {
     let digest = check.digest.as_ref().ok_or("no verified result")?;
-    // A batch member's status names the checked commit, not the member.
-    let description = format!("Host verified {:.12} · {digest}", check.commit);
+    let description = description(digest, scope);
     let response = cmd(
         "gh",
         &[
@@ -174,22 +185,18 @@ pub(super) fn publish(repo: &str, head: &str, check: &Check) -> Result<(), Strin
         ],
     )
     .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
-    let response = match response {
-        Ok(status) => status,
-        Err(error) => {
-            // Confirm only the current status for this verified result.
-            // Historical successes cannot override a newer failure.
-            let combined = super::api(&format!("repos/{repo}/commits/{head}/status"))?;
-            if combined["sha"] != head {
-                return Err(error);
-            }
-            combined["statuses"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|row| row["context"] == CONTEXT))
-                .cloned()
-                .ok_or(error)?
-        }
-    };
+    // A successful POST can already have been superseded. Only the current
+    // value can confirm publication, including after a lost response.
+    let combined = super::api(&format!("repos/{repo}/commits/{head}/status"))?;
+    let response = combined["statuses"]
+        .as_array()
+        .filter(|_| combined["sha"] == head)
+        .and_then(|rows| rows.iter().find(|row| row["context"] == CONTEXT))
+        .ok_or_else(|| {
+            response
+                .err()
+                .unwrap_or_else(|| "missing current status".to_owned())
+        })?;
     if response["context"] != CONTEXT
         || response["state"] != "success"
         || response["description"] != description

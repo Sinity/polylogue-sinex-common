@@ -245,9 +245,11 @@ run on the default branch on a schedule and are fixed forward.
 
 AgentCTL signs successful results on the host and verifies the signature
 before returning or reusing one. Devkit requires a normal exit and
-matching project, commit and tree. It posts `local-check` with the signed
+matching project, commit, tree and merge base. It posts `local-check` with the signed
 result’s digest on each pull request head just before merging it. The
-description names the checked commit, which for a batch is its local tip.
+description pairs the signed digest with a BLAKE3 hash of the scope, including
+the original base, ordered heads, position, expected parent, staged tree
+and checked commit. The controller confirms the current status after posting.
 The queue never reads this status as proof. Private keys, reports and test output stay on
 the host.
 
@@ -272,18 +274,38 @@ command from a failure comment to check the original commit again without
 publishing or merging. `JOB` pairs the task number with a stable job ID
 (`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
-The queue never joins independent passes. It merges the members of the
-passing group one at a time, oldest first, through GitHub's squash merge.
-Each pull request is recorded as merged, and its commit keeps the title,
-description, author and co-authors. The server enforces the branch
-protection and the exact head. After each merge the queue confirms the
-landed parent and tree against the checked chain, so the last commit has
-the tested tree. For a few seconds in between, the default branch holds a
-prefix of the group that was not tested by itself. If a head or the base
-changes, the rest waits for the next cycle. GitHub can refuse a merge while
-it recomputes mergeability, and only that definite refusal is asked again.
-After a lost reply the queue looks for the merge instead of repeating it.
-Unconfirmed publication stops the controller.
+The queue uses GitHub squash merges, oldest first. Put mutually dependent
+changes in one PR. Before the first merge, one AgentCTL job checks
+each intermediate tree in order in a private clone, reusing one Cargo target.
+It runs the product’s `xtask compile --tests` on affected packages, including
+dependents, or on the workspace when selection is broad or empty. This adds
+up to N−1 type checks for N requests. A failure stops the batch before
+publication. The queue records the prefix job separately from the signed
+combined check.
+
+A refusal can leave a type-checked prefix public until a later cycle lands
+the rest. Only the combined tree passed the merge gate. Type checking
+includes test code but does not link or run it. A prefix can therefore
+fail at runtime, fail to link or fail a test. As with other failures
+discovered by scheduled checks on the default branch, fix these forward.
+
+The queue skips titles without letters and supplies the squash subject.
+GitHub supplies the body and authorship. The controller rechecks protection,
+the head, title and base before requesting each merge. GitHub enforces the
+head but offers no expected-base argument for this request. Use a single
+publisher. A competing push inside the request can only be detected afterward.
+A refusal, unexpected result or change of base stops publication. The next
+cycle stages open changes on the observed tip. Never retry a PUT in place.
+
+The devkit history database records each merge attempt in `landings`.
+`intent` holds the scope, title, source commits and authors, job identities
+and digests. A pending row precedes the request. Before selecting more work
+the controller reconciles any pending row with the PR and actual commit.
+`observation` includes the parent, tree, commit, actual subject, authorship,
+reviews and GitHub signature verdict. Use GitHub’s `merged_at` for integration
+time. The observed ref and `observed_ms` describe a separate local read,
+possibly after restart. `recorded_ms` dates the journal update. Neither the
+local staging date nor PR closure establishes publication time.
 
 ## Diagnosis
 

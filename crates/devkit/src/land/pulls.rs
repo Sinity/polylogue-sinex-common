@@ -22,7 +22,7 @@ fn eligible(pr: &Value, repo: &str, branch: &str, verify: bool) -> bool {
         && pr["mergeable"] != false
 }
 
-fn pages(path: &str) -> Result<Vec<Value>, String> {
+pub(super) fn pages(path: &str) -> Result<Vec<Value>, String> {
     let pages: Vec<Vec<Value>> =
         serde_json::from_str(&read("gh", &["api", "--paginate", "--slurp", path])?)
             .map_err(|e| e.to_string())?;
@@ -68,10 +68,15 @@ pub(super) fn ready(
             eprintln!("#{number} sent back; push a new head");
             continue;
         }
+        let title = pr["title"].as_str().ok_or("missing title")?.trim();
+        if title.contains(['\n', '\r']) || !title.chars().any(char::is_alphabetic) {
+            eprintln!("left out #{number}: descriptive title required");
+            continue;
+        }
         ready.push(Pull {
             number,
             head: head.into(),
-            title: pr["title"].as_str().ok_or("missing title")?.into(),
+            title: title.into(),
         });
         if ready.len() == 8 {
             break;

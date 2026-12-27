@@ -1,8 +1,8 @@
 //! Build a deterministic local sequence of squashes to check, then merge its
 //! pull requests through GitHub in the same order.
-use super::{AUTHOR, Cycle, Pull, api, cmd, failure, gate, git, output, protection, tip};
-use serde_json::Value;
-use std::{process::Command, thread, time::Duration};
+use super::{AUTHOR, Cycle, Pull, cmd, failure, gate, git, output, protection, receipt};
+use serde_json::{Value, json};
+use std::process::Command;
 
 fn commit(parent: &str, tree: &str, message: &str) -> Result<String, String> {
     let date = format!("@{} +0000", git(&["show", "-s", "--format=%ct", parent])?);
@@ -51,7 +51,7 @@ pub(super) fn squash(parent: &str, p: &Pull) -> Result<Option<String>, String> {
         Some(0) => commit(
             parent,
             String::from_utf8_lossy(&merged.stdout).trim(),
-            &format!("#{}\n\nSource head: {}", p.number, p.head),
+            &format!("{} (#{})\n\nSource head: {}", p.title, p.number, p.head),
         )
         .map(Some),
         _ => Err(String::from_utf8_lossy(&merged.stderr).into()),
@@ -130,10 +130,25 @@ impl CheckedBatch {
         if staged.len() != self.batch.indices.len() {
             return Err(format!("{range} does not hold one squash per member"));
         }
+        let prefix_job = super::prefix::check(cycle.base, &staged)?.map(|job| job.to_string());
+        let check = &self.check;
         let mut parent = self.batch.base.clone();
-        for (&i, staged) in self.batch.indices.iter().zip(staged) {
+        let order: Vec<_> = self
+            .batch
+            .indices
+            .iter()
+            .map(|&i| json!({"number":members[i].number,"head":members[i].head}))
+            .collect();
+        for (index, (&i, staged)) in self.batch.indices.iter().zip(staged).enumerate() {
             let p = &members[i];
-            // The remaining changes are staged again on the new base.
+            let tree = git(&["rev-parse", &format!("{staged}^{{tree}}")])?;
+            let scope = json!({"repo":cycle.repo,"branch":cycle.branch,"base":cycle.base,
+                "order":order,"position":index,"number":p.number,"head":p.head,"parent":parent,
+                "tree":tree,"staged":staged,"checked":check.commit,"combined":self.batch.sha,"prefix_job":prefix_job});
+            let subject = format!("{} (#{})", p.title, p.number);
+            let intent = json!({"scope":scope,"subject":subject,"title":p.title,
+                "sources":receipt::sources(cycle.base,p)?,"job":check.job.to_string(),
+                "attempt":check.attempt,"digest":check.digest});
             if !cycle.unchanged(members, &[i], &parent)? {
                 eprintln!(
                     "land: #{} or {} changed before merging",
@@ -141,80 +156,42 @@ impl CheckedBatch {
                 );
                 return Ok(parent != self.batch.base);
             }
-            // Only the next head to merge carries the batch's result.
-            gate::publish(cycle.repo, &p.head, &self.check)?;
-            let sha = squash_merge(cycle, p)?;
-            let landed = api(&format!("repos/{}/git/commits/{sha}", cycle.repo))?;
-            let tree = git(&["rev-parse", &format!("{staged}^{{tree}}")])?;
-            if landed["tree"]["sha"] != tree || landed["parents"][0]["sha"] != parent {
-                return Err(format!(
-                    "{} after #{} differs from the tested chain",
-                    cycle.branch, p.number
-                ));
+            gate::publish(cycle.repo, &p.head, check, &scope)?;
+            protection(cycle.repo, cycle.branch)?;
+            if !cycle.unchanged(members, &[i], &parent)? {
+                return Err("base or ready heads changed after status".into());
             }
-            println!("merged #{} at {sha}, verified tree {tree}", p.number);
-            parent = sha;
+            let attempt = receipt::Attempt::begin(cycle.repo, cycle.branch, p, intent)?;
+            parent = attempt.observe(squash_merge(cycle, p, &subject))?;
+            println!("merged #{} at {parent}, verified tree {tree}", p.number);
         }
         Ok(true)
     }
 }
 
-// GitHub refuses a merge while it still computes mergeability on a base that
-// just moved. That refusal is definite, so it is safe to ask again.
-fn awaits_mergeability(error: &str) -> bool {
-    error.contains("HTTP 405")
-        && (error.contains("Base branch was modified") || error.contains("not mergeable"))
-}
-
-fn squash_merge(cycle: &Cycle<'_>, p: &Pull) -> Result<String, String> {
-    let path = format!("repos/{}/pulls/{}", cycle.repo, p.number);
-    let mut delays = [2, 4, 8, 16].into_iter();
-    let response = loop {
-        // The endpoint compares the exact submitted head.
-        let response = cmd(
-            "gh",
-            &[
-                "api",
-                "--method",
-                "PUT",
-                &format!("{path}/merge"),
-                "-f",
-                "merge_method=squash",
-                "-f",
-                &format!("sha={}", p.head),
-            ],
-        );
-        match (&response, delays.next()) {
-            (Err(error), Some(delay)) if awaits_mergeability(error) => {
-                thread::sleep(Duration::from_secs(delay));
-            }
-            _ => break response,
-        }
-    };
-    let error = match response
-        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
-    {
-        Ok(reply) => match (reply["merged"].as_bool(), reply["sha"].as_str()) {
-            (Some(true), Some(sha)) => return Ok(sha.to_owned()),
-            (Some(false), _) => return Err(format!("merge refused for #{}", p.number)),
-            _ => format!("unconfirmed merge of #{}", p.number),
-        },
-        Err(error) => error,
-    };
-    // A lost reply is not permission to merge again. Look for its result.
-    let pr = api(&path)?;
-    match pr["merge_commit_sha"].as_str() {
-        Some(sha)
-            if pr["merged"] == true
-                && pr["head"]["sha"] == p.head
-                && pr["base"]["ref"] == cycle.branch
-                && tip(cycle.branch)? == sha =>
-        {
-            Ok(sha.to_owned())
-        }
-        _ => Err(error),
+// Even a definite refusal ends this cycle. Re-read the live base and
+// remaining requests before making another decision.
+fn squash_merge(cycle: &Cycle<'_>, p: &Pull, subject: &str) -> Result<String, String> {
+    let path = format!("repos/{}/pulls/{}/merge", cycle.repo, p.number);
+    let response = cmd(
+        "gh",
+        &[
+            "api",
+            "--method",
+            "PUT",
+            &path,
+            "-f",
+            "merge_method=squash",
+            "-f",
+            &format!("sha={}", p.head),
+            "-f",
+            &format!("commit_title={subject}"),
+        ],
+    )?;
+    let reply: Value = serde_json::from_str(&response).map_err(|e| e.to_string())?;
+    match (reply["merged"].as_bool(), reply["sha"].as_str()) {
+        (Some(true), Some(sha)) => Ok(sha.to_owned()),
+        (Some(false), _) => Err(format!("merge refused for #{}", p.number)),
+        _ => Err(format!("unconfirmed merge of #{}", p.number)),
     }
 }
-
-#[cfg(test)]
-mod tests;

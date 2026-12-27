@@ -1,5 +1,5 @@
 //! Protected squash landing from host-verified, committed snapshots.
-//! Each batch advances the protected branch once, to a checked tree.
+//! Type-check visible prefixes and run the merge gate on the combined tree.
 //!
 //! Every check is the host's merge check against the current tip: lint, the
 //! build and the tests the change can affect since its merge base. A test
@@ -11,7 +11,9 @@ use std::{fs::File, process::Command, thread, time::Duration};
 
 mod failure;
 mod gate;
+mod prefix;
 mod pulls;
+mod receipt;
 mod staging;
 
 use pulls::Pull;
@@ -131,6 +133,11 @@ fn tip(branch: &str) -> Result<String, String> {
 
 /// Run in the repository root. Verification can qualify a draft but never merge it.
 pub fn run(args: &[String]) -> Result<(), String> {
+    if let [mode, source, base, prefixes @ ..] = args
+        && mode == "--prefixes"
+    {
+        return prefix::compile(std::path::Path::new(source), base, prefixes);
+    }
     let usage =
         "usage: cargo xtask land [--dry-run | --verify] NUMBER | --queue [--once] [--dry-run]";
     let (mut number, mut queue, mut once, mut dry, mut verify) = (None, false, false, false, false);
@@ -170,6 +177,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("landing queue lock for {dir}: {e}"))?;
         Some(file)
     };
+    if queue_lock.is_some() {
+        receipt::recover(repo, branch)?;
+    }
     let numbers = number.into_iter().collect::<Vec<_>>();
     loop {
         let members = pulls::ready(repo, branch, &numbers, verify)?;
@@ -265,7 +275,12 @@ fn batch(
             });
         }
         cycle.validate(&accepted, &[0])?;
-        gate::publish(repo, &p.head, &check)?;
+        gate::publish(
+            repo,
+            &p.head,
+            &check,
+            &serde_json::json!([repo, branch, base, p.number, p.head, "verify"]),
+        )?;
         return Ok(Outcome::default());
     }
     cycle.decide(&accepted, parent)
@@ -299,9 +314,11 @@ impl Cycle<'_> {
         let numbers: Vec<_> = indices.iter().map(|&i| members[i].number).collect();
         let current = pulls::ready(self.repo, self.branch, &numbers, self.verify)?;
         Ok(indices.iter().all(|&i| {
-            current
-                .iter()
-                .any(|q| q.number == members[i].number && q.head == members[i].head)
+            current.iter().any(|q| {
+                q.number == members[i].number
+                    && q.head == members[i].head
+                    && q.title == members[i].title
+            })
         }) && tip(self.branch)? == base)
     }
 

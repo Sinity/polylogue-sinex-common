@@ -60,3 +60,20 @@ fn replay_uses_the_gate_object_even_when_checkout_head_differs() {
     job["operation"] = json!("focused");
     assert!(replay_commit("common", &reference, &job).is_err());
 }
+
+#[test]
+fn the_status_names_the_exact_scope_even_for_equal_trees() {
+    let scope = json!({"base":"b","order":["a","z"],"head":"z","tree":"t","parent":"p"});
+    let digest = format!("sha256:{}", "1".repeat(64));
+    let expected = description(&digest, &scope);
+    assert!(expected.len() <= 140);
+    for field in ["base", "order", "head", "tree", "parent"] {
+        let mut changed = scope.clone();
+        changed[field] = if field == "order" {
+            json!(["z", "a"])
+        } else {
+            json!("other")
+        };
+        assert_ne!(expected, description(&digest, &changed), "{field}");
+    }
+}
