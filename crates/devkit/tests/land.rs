@@ -1,6 +1,6 @@
 //! Exercise the landing command against a real, disposable Git remote.
 //! Only the two external services are replaced. The publisher performs its
-//! own squash in a separate checkout, independent of the batch builder.
+//! own squashes in a separate checkout, independent of the batch builder.
 #![cfg(feature = "cli")]
 
 use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
@@ -36,23 +36,28 @@ printf '{"project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_
 
 const GH: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
+head() {
+    case "$1" in
+        17) if [[ $CASE == changed && -s $LAB/checks ]]; then echo "$NEW_HEAD"; else echo "$HEAD_SHA"; fi ;;
+        18)
+            if [[ $CASE == moved && -s $LAB/checks ]] || [[ $CASE == peer && -f $LAB/merged-17 ]]; then
+                echo "$NEW_HEAD"
+            else
+                echo "$OTHER"
+            fi ;;
+        19) echo "$THIRD" ;;
+        20) echo "$FOURTH" ;;
+    esac
+}
 pull() {
-    local head=$HEAD_SHA draft=false number=${1:-17}
-    if [[ $number == 19 ]]; then head=$THIRD; fi
-    if [[ $number == 20 ]]; then head=$FOURTH; fi
-    if [[ $number == 18 ]]; then
-        head=$OTHER
-        if [[ $CASE == moved && -s $LAB/checks ]]; then head=$NEW_HEAD; fi
-    fi
-    if [[ $CASE == changed && -s $LAB/checks ]]; then head=$NEW_HEAD; fi
+    local number=$1 draft=false state=open merged=false sha=null
     if [[ $CASE == draft ]]; then draft=true; fi
-    printf '{"number":%s,"state":"open","draft":%s,"mergeable":true,"title":"Edit","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$number" "$draft" "$head"
+    if [[ -f $LAB/merged-$number ]]; then
+        state=closed merged=true sha="\"$(cat "$LAB/merged-$number")\""
+    fi
+    printf '{"number":%s,"state":"%s","merged":%s,"merge_commit_sha":%s,"draft":%s,"mergeable":true,"title":"Edit","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$number" "$state" "$merged" "$sha" "$draft" "$(head "$number")"
 }
 case "$1 $2" in
-    'pr close')
-        if [[ $CASE == close-error ]]; then echo 'closure failed' >&2; exit 1; fi
-        echo "closed $3" >> "$LAB/writes"
-        if [[ $CASE == lost-close ]]; then exit 1; fi ;;
     'pr comment')
         [[ $3 == 17 && $6 == --body ]]
         printf '%s\n' "$7" >> "$LAB/writes" ;;
@@ -61,7 +66,7 @@ case "$1 $2" in
         case "$4" in
             */issues/17/comments\?*)
                 if [[ -s $LAB/writes ]]; then
-                    printf '[[{"body":"%s"}]]\n' "$(head -1 "$LAB/writes")"
+                    printf '[[{"body":"%s"}]]\n' "$(command head -1 "$LAB/writes")"
                 else
                     echo '[[]]'
                 fi ;;
@@ -77,25 +82,15 @@ case "$1 $2" in
                     exit 1
                 fi
                 if [[ $CASE == four ]]; then
-                    printf '[[%s,%s,%s,%s]]\n' "$(pull)" "$(pull 18)" "$(pull 19)" "$(pull 20)"
+                    printf '[[%s,%s,%s,%s]]\n' "$(pull 17)" "$(pull 18)" "$(pull 19)" "$(pull 20)"
                 elif [[ -n $OTHER ]]; then
-                    printf '[[%s,%s]]\n' "$(pull)" "$(pull 18)"
+                    printf '[[%s,%s]]\n' "$(pull 17)" "$(pull 18)"
                 else
-                    printf '[[%s]]\n' "$(pull)"
+                    printf '[[%s]]\n' "$(pull 17)"
                 fi ;;
             *) exit 2 ;;
         esac ;;
-    'api repos/owner/sample-project/pulls/17')
-        if [[ $CASE == lost-close ]] && grep -q 'closed 17' "$LAB/writes" 2>/dev/null; then
-            printf '{"state":"closed","head":{"sha":"%s"}}' "$HEAD_SHA"
-        elif [[ -f $LAB/merged ]]; then
-            printf '{"merged":true,"head":{"sha":"%s"},"base":{"ref":"master"},"merge_commit_sha":"%s"}' "$HEAD_SHA" "$(cat "$LAB/merged")"
-        else
-            pull
-        fi ;;
-    'api repos/owner/sample-project/pulls/18') pull 18 ;;
-    'api repos/owner/sample-project/pulls/19') pull 19 ;;
-    'api repos/owner/sample-project/pulls/20') pull 20 ;;
+    'api repos/owner/sample-project/pulls/'*) pull "${2##*/}" ;;
     'api repos/owner/sample-project/branches/master/protection/required_status_checks')
         echo '{"contexts":["local-check"]}' ;;
     'api --method')
@@ -109,15 +104,25 @@ case "$1 $2" in
             fi
             printf '{"context":"local-check","state":"success","description":"%s"}\n' "${description#description=}"
         else
-            [[ $3 == PUT && $4 == repos/owner/sample-project/pulls/17/merge && $6 == merge_method=squash && $8 == "sha=$HEAD_SHA" ]]
-            cd "$LAB/publisher"
-            git merge --squash "$HEAD_SHA" >&2
-            git commit -qm 'Merged change'
-            git push -q origin master
-            if [[ $CASE == lost-merge ]]; then
-                git rev-parse HEAD > "$LAB/merged"
+            number=${4#repos/owner/sample-project/pulls/}
+            number=${number%/merge}
+            [[ $3 == PUT && $4 == */merge && $6 == merge_method=squash && $8 == "sha=$(head "$number")" ]]
+            if [[ $CASE == refused ]]; then
+                echo 'gh: Changes must be made through the merge queue (HTTP 405)' >&2
                 exit 1
             fi
+            if [[ $CASE == recomputing && $number == 18 && ! -e $LAB/retried ]]; then
+                touch "$LAB/retried"
+                echo 'gh: Base branch was modified. Review and try the merge again. (HTTP 405)' >&2
+                exit 1
+            fi
+            cd "$LAB/publisher"
+            git checkout -q master
+            git merge --squash "${8#sha=}" >&2
+            git commit -qm "Merged $number"
+            git push -q origin master
+            git rev-parse HEAD > "$LAB/merged-$number"
+            if [[ $CASE == lost-merge ]]; then exit 1; fi
             printf '{"merged":true,"sha":"%s"}\n' "$(git rev-parse HEAD)"
         fi ;;
     'api repos/owner/sample-project/commits/'*/status)
@@ -126,7 +131,7 @@ case "$1 $2" in
         if [[ $CASE == wrong-status ]]; then description=unrelated; fi
         printf '{"sha":"%s","statuses":[{"context":"local-check","state":"success","description":"%s"}]}' "${sha##*/}" "$description" ;;
     'api repos/owner/sample-project/git/commits/'*)
-        printf '{"tree":{"sha":"%s"}}\n' "$(git -C "$LAB/publisher" rev-parse "${2##*/}^{tree}")" ;;
+        git -C "$LAB/publisher" show -s --format='{"tree":{"sha":"%T"},"parents":[{"sha":"%P"}]}' "${2##*/}" ;;
     *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 "#;
@@ -159,6 +164,16 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&result.stderr)
     );
     String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+/// The pull requests of the merge requests in `writes`, in order.
+fn merged(writes: &str) -> Vec<&str> {
+    writes
+        .lines()
+        .filter_map(|line| line.split_once("--method PUT repos/owner/sample-project/pulls/"))
+        .filter_map(|(_, rest)| rest.split_once("/merge"))
+        .map(|(number, _)| number)
+        .collect()
 }
 
 fn exercise(case: &str) {
@@ -208,11 +223,11 @@ fn exercise(case: &str) {
     let mut other = String::new();
     if matches!(
         case,
-        "atomic"
-            | "lost-push"
+        "ordered"
+            | "recomputing"
+            | "peer"
             | "refused"
             | "moved"
-            | "close-error"
             | "unavailable"
             | "interaction"
             | "badfirst"
@@ -228,21 +243,6 @@ fn exercise(case: &str) {
         git(publisher, &["commit", "-qm", "Independent edit"]);
         git(publisher, &["push", "-q", "origin", "second"]);
         other = git(publisher, &["rev-parse", "HEAD"]);
-        let hook = origin.join("hooks/update");
-        fs::write(
-            &hook,
-            r#"#!/usr/bin/env bash
-if [[ $1 == refs/heads/master ]]; then
-    echo "$2 $3" >> ../updates
-    if [[ -f ../refuse ]]; then exit 1; fi
-fi
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
-        if case == "refused" {
-            fs::write(lab.join("refuse"), "").unwrap();
-        }
     }
     let add_branch = |name: &str| {
         if case != "four" {
@@ -259,20 +259,6 @@ fi
     let fourth = add_branch("fourth");
     git(&lab, &["clone", "-q", "origin.git", "controller"]);
     fs::write(controller.join("change"), "uncommitted").unwrap();
-    if case == "lost-push" {
-        let shim = lab.join("git");
-        fs::write(
-            &shim,
-            r#"#!/usr/bin/env bash
-set -eu
-PATH="${PATH#*:}"
-git "$@"
-if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(shim, fs::Permissions::from_mode(0o700)).unwrap();
-    }
     let args = if case == "draft" {
         ["--verify", "17"]
     } else if case == "rescan" {
@@ -304,7 +290,6 @@ if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
     );
     let checks = fs::read_to_string(lab.join("checks")).unwrap_or_else(|_| panic!("{stderr}"));
     if !other.is_empty() {
-        let updates = fs::read_to_string(lab.join("updates")).unwrap_or_default();
         if case == "unavailable" {
             assert_eq!(checks.lines().count(), 1);
             assert!(!result.status.success());
@@ -321,7 +306,6 @@ if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
                 "{writes}"
             );
             assert!(writes.contains("cargo xtask reproduce 42/sample_project-gate_check-abc"));
-            assert!(updates.is_empty());
             assert_eq!(tip, base);
             assert_eq!(checks.lines().count(), 3);
             assert!(!checks.lines().any(|l| l.starts_with(&head)));
@@ -333,56 +317,57 @@ if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
             assert_eq!(checks.lines().count(), 3);
             assert_eq!(writes.matches("statuses/").count(), 1);
             assert!(
-                writes.contains("sent back") && writes.contains("closed 18"),
+                writes.contains("sent back") && merged(&writes) == ["18"],
                 "{writes}"
             );
             assert_eq!(git(origin, &["show", "master:extra"]), "second change");
             assert_eq!(git(origin, &["rev-parse", "master^"]), base);
             return;
         }
-        assert_eq!(updates.lines().count(), 1, "{stderr} {writes}");
-        let staged = updates.split_whitespace().nth(1).unwrap();
-        assert!(
-            checks
-                .lines()
-                .any(|l| l.split_whitespace().next() == Some(staged))
-        );
-        assert_eq!(writes.matches("statuses/").count(), 1, "{writes}");
-        assert!(writes.contains(&format!("statuses/{staged} ")), "{writes}");
-        assert!(git(origin, &["for-each-ref", "refs/heads/land-checked-*"]).is_empty());
-        if case == "interaction" {
-            assert!(result.status.success(), "{stderr}");
-            assert_eq!(checks.lines().count(), 2);
-            assert_eq!(tip, staged);
-            assert_eq!(git(origin, &["rev-parse", "master^"]), base);
-            assert_eq!(git(origin, &["show", "master:change"]), "proposed");
-            assert!(writes.ends_with("closed 17\n"), "{writes}");
-            assert!(!writes.contains("sent back") && !writes.contains("closed 18"));
-            return;
-        }
-        assert_eq!(checks.lines().count(), if case == "four" { 2 } else { 1 });
+        // Only the last check passed, and every status refers to it.
+        let landed: &[&str] = match case {
+            "refused" => &[],
+            "interaction" | "peer" => &["17"],
+            _ => &["17", "18"],
+        };
+        let passed: Vec<_> = checks.lines().last().unwrap().split_whitespace().collect();
         assert_eq!(
-            checks.lines().last().unwrap().split_whitespace().next(),
-            Some(staged)
+            checks.lines().count(),
+            if matches!(case, "four" | "interaction") {
+                2
+            } else {
+                1
+            }
         );
-        assert!(!writes.contains(&head) && !writes.contains(&other));
+        let statuses: Vec<_> = writes.lines().filter(|l| l.contains("statuses/")).collect();
+        assert!(!writes.contains("sent back"), "{writes}");
+        assert!(statuses.iter().all(|l| l.contains(passed[2])), "{writes}");
+        assert_eq!(
+            result.status.success(),
+            case != "refused",
+            "{stderr} {writes}"
+        );
         if case == "refused" {
-            assert!(!result.status.success());
+            assert!(stderr.contains("merge queue"), "{stderr}");
+            assert_eq!(merged(&writes), ["17"], "a refusal is not repeated");
             assert_eq!(tip, base);
-            assert!(!writes.contains("closed"));
             return;
         }
-        assert_eq!(tip, staged);
-        assert_eq!(git(origin, &["rev-parse", "master~2"]), base);
-        assert_eq!(git(origin, &["show", "master:extra"]), "second change");
-        assert_eq!(git(origin, &["show", "master:change"]), "proposed");
-        if case == "close-error" {
-            assert!(!result.status.success());
-            assert!(stderr.contains("closure failed"), "{stderr}");
+        assert_eq!(statuses.len(), landed.len(), "{writes}");
+        let attempts: &[&str] = if case == "recomputing" {
+            &["17", "18", "18"]
         } else {
-            assert!(result.status.success(), "{stderr}");
-            assert!(writes.ends_with("closed 17\nclosed 18\n"), "{writes}");
-        }
+            landed
+        };
+        assert_eq!(merged(&writes), attempts, "{writes}");
+        let first = format!("master~{}", landed.len());
+        assert_eq!(git(origin, &["rev-parse", &first]), base);
+        assert_eq!(git(origin, &["show", "master:change"]), "proposed");
+        // A member left behind keeps the tested tree from being reached.
+        assert_eq!(
+            git(origin, &["rev-parse", "master^{tree}"]) == passed[1],
+            case != "peer"
+        );
         return;
     }
     let mut checks = checks
@@ -413,7 +398,6 @@ if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
         );
         assert_eq!(writes.lines().count(), 1);
         assert_eq!(tip, base);
-        assert!(git(origin, &["for-each-ref", "refs/heads/land-checked-*"]).is_empty());
         return;
     }
     if case == "mismatch" || case == "changed" {
@@ -431,29 +415,17 @@ if [[ $1 == push && $2 == --atomic ]]; then exit 1; fi
     assert!(result.status.success(), "{stderr}");
     let mut events = writes.lines();
     let status = events.next().unwrap();
-    assert!(status.contains(&format!("statuses/{}", source[0])));
+    assert!(status.contains(&format!("statuses/{head} ")));
     assert!(status.contains(&format!("sha256:{}", source[2])));
     if case == "draft" {
         assert_eq!(source[0], head);
         assert_eq!(tip, base);
-    } else if matches!(case, "fresh" | "lost-merge") {
-        assert_eq!(source[0], head);
-        assert!(
-            events
-                .next()
-                .unwrap()
-                .contains("PUT repos/owner/sample-project/pulls/17/merge")
-        );
-
+    } else {
+        // A stale change is checked as it would land.
+        assert_eq!(source[0] == head, matches!(case, "fresh" | "lost-merge"));
+        assert_eq!(merged(events.next().unwrap()), ["17"]);
         assert_eq!(git(origin, &["rev-parse", "master^"]), base);
         assert_eq!(git(origin, &["rev-parse", "master^{tree}"]), source[1]);
-    } else {
-        assert_ne!(source[0], head);
-        assert_eq!(source[0], tip);
-        assert_eq!(events.next(), Some("closed 17"));
-        assert_eq!(git(origin, &["rev-parse", "master^"]), base);
-        assert_eq!(git(origin, &["show", "master:change"]), "proposed");
-        assert_eq!(git(origin, &["show", "master:base"]), "independent");
     }
     assert!(events.next().is_none(), "{writes}");
 }
@@ -513,23 +485,28 @@ fn a_failure_posts_the_exact_job_once_and_waits_for_a_new_head() {
 }
 
 #[test]
-fn two_requests_advance_master_once_to_the_checked_commit() {
-    exercise("atomic");
+fn a_checked_batch_merges_each_request_in_order() {
+    exercise("ordered");
 }
 
 #[test]
-fn refusing_the_atomic_update_leaves_both_changes_unmerged() {
+fn a_merge_refused_while_mergeability_is_recomputed_is_asked_again() {
+    exercise("recomputing");
+}
+
+#[test]
+fn a_member_that_changes_midway_waits_for_the_next_cycle() {
+    exercise("peer");
+}
+
+#[test]
+fn a_refused_merge_stops_the_controller() {
     exercise("refused");
 }
 
 #[test]
 fn a_changed_peer_does_not_hide_a_failed_single() {
     exercise("moved");
-}
-
-#[test]
-fn an_error_after_publication_stops_the_controller() {
-    exercise("close-error");
 }
 
 #[test]
@@ -568,11 +545,6 @@ fn a_transient_listing_error_does_not_reject_or_recheck_a_candidate() {
 }
 
 #[test]
-fn a_lost_atomic_push_reply_closes_only_the_confirmed_batch() {
-    exercise("lost-push");
-}
-
-#[test]
 fn a_lost_squash_reply_requires_the_merged_head_and_checked_tree() {
     exercise("lost-merge");
 }
@@ -581,9 +553,4 @@ fn a_lost_squash_reply_requires_the_merged_head_and_checked_tree() {
 fn a_lost_status_reply_requires_the_current_signed_digest() {
     exercise("lost-status");
     exercise("wrong-status");
-}
-
-#[test]
-fn a_lost_close_reply_is_confirmed_on_the_same_head() {
-    exercise("lost-close");
 }
