@@ -437,10 +437,14 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         source.replace("helper(), 1", "helper(), 2"),
     )
     .unwrap();
+    // A span's offset counts all source text the thread still holds.
+    let next_span = || format!("{:?}", syn::parse_str::<syn::Ident>("x").unwrap().span());
+    let before = next_span();
     assert_eq!(
         changed(root, "HEAD").unwrap().filterset().unwrap(),
         "(package(=test-selection) & (test(reads)))"
     );
+    assert_eq!(next_span(), before, "a selection retains the files it read");
     let mut relative = PathBuf::new();
     for _ in std::env::current_dir().unwrap().ancestors().skip(1) {
         relative.push("..");

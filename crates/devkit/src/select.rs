@@ -248,6 +248,9 @@ impl Workspace {
                 functions::changed_tests(&self.root, changes.merge_base(), file, package)
             },
         );
+        // proc-macro2 keeps the text of every file parsed on this thread. The
+        // selection holds no spans, and the landing queue selects for hours.
+        proc_macro2::extra::invalidate_current_thread_spans();
         changes.verify_source()?;
         Ok(selection)
     }
