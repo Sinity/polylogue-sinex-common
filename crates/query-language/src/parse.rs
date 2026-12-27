@@ -1471,18 +1471,15 @@ impl Parser<'_> {
                     if self.take("ago") {
                         phrase.push_str(" ago");
                     }
-                } else if crate::time::month_number(&t.text).is_some()
+                } else if (crate::time::month_number(&t.text).is_some()
                     && self.peek().is_some_and(|next| {
                         !next.quoted
                             && matches!(next.text.len(), 1..=2)
                             && next.text.bytes().all(|c| c.is_ascii_digit())
-                    })
-                {
-                    phrase.push(' ');
-                    phrase.push_str(&self.next()?.text);
-                } else if t.text.len() == 10
-                    && t.text.as_bytes().get(4) == Some(&b'-')
-                    && self.peek().is_some_and(|t| is_clock(&t.text))
+                    }))
+                    || (t.text.len() == 10
+                        && t.text.as_bytes().get(4) == Some(&b'-')
+                        && self.peek().is_some_and(|t| is_clock(&t.text)))
                 {
                     phrase.push(' ');
                     phrase.push_str(&self.next()?.text);
