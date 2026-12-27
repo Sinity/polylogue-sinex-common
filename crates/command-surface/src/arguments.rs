@@ -1098,7 +1098,7 @@ impl Forms {
         } else if !references.is_empty() {
             words.push("-".into());
         }
-        for value in values {
+        for (index, value) in values.iter().enumerate() {
             steps.validate_step(value)?;
             let verb = value["verb"].as_str().expect("validated step");
             let declaration = steps
@@ -1128,9 +1128,30 @@ impl Forms {
                     },
                 )?;
             words.push(quote_argument(verb));
-            let forced = positional.iter().any(|word| {
-                word.starts_with('-') || steps.verbs().iter().any(|step| step.verb() == word)
-            });
+            let mut declared = declaration
+                .arguments()
+                .iter()
+                .filter(|field| field.form == ArgumentForm::Positional);
+            // A required positional takes a verb's name as it stands; an
+            // optional one would leave it to begin the next step.
+            let mut forced = false;
+            for word in &positional {
+                let field = declared.next().expect("a word for each positional");
+                forced |= word.starts_with('-')
+                    || (!required(&declaration.description, &field.name)
+                        && steps.verbs().iter().any(|step| step.verb() == word));
+            }
+            // After `--` every positional is filled before the step ends, so
+            // one left out would take the next step's verb.
+            if forced
+                && index + 1 < values.len()
+                && let Some(omitted) = declared.next()
+            {
+                return Err(bad_request(format!(
+                    "{verb} needs {} before another step on the command line",
+                    omitted.name
+                )));
+            }
             if forced {
                 words.extend(flags);
                 words.push("--".into());

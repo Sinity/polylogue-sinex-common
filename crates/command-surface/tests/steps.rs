@@ -670,13 +670,10 @@ fn line_commands_refuse_unrepresentable_fields() {
     );
 }
 #[test]
-fn line_commands_force_literal_verb_words_and_option_words() {
+fn line_commands_force_option_words_but_not_required_verb_words() {
     let table = line_table();
     for (text, expected) in [
-        (
-            "read",
-            "example --request-id literal -- sessions note -- read",
-        ),
+        ("read", "example --request-id literal -- sessions note read"),
         (
             "--hidden",
             "example --request-id literal -- sessions note -- --hidden",
@@ -1062,4 +1059,119 @@ fn double_dash_ends_option_parsing_when_splitting_as_when_parsing() {
             expected
         );
     }
+}
+
+#[test]
+fn printed_steps_keep_each_steps_positionals_apart() {
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Field {
+        name: String,
+        instruction: Option<String>,
+        #[serde(default)]
+        loud: bool,
+    }
+    let declarations = || {
+        let mut steps = StepDeclarations::default();
+        steps
+            .declare::<Field>(
+                "field",
+                Access::Read,
+                vec![
+                    ArgumentSpec::new("name", ArgumentForm::Positional, "name"),
+                    ArgumentSpec::new("instruction", ArgumentForm::Positional, "instruction"),
+                    ArgumentSpec::new("loud", ArgumentForm::Flag, "loud"),
+                ],
+            )
+            .unwrap();
+        steps
+    };
+    let mut builder = builder();
+    builder
+        .declare::<LineRows, Value>(
+            OperationSpec {
+                kind: OperationKind::Request { tool: None },
+                ..OperationSpec::request("lines", &["lines"], "", "A line", "Rows and verbs")
+            },
+            |value, _| value.to_string(),
+        )
+        .unwrap();
+    builder
+        .declare_steps(
+            "lines",
+            "steps",
+            declarations().cli_selection("selection", "references"),
+        )
+        .unwrap();
+    let table = builder.finish();
+    let print = |steps: &[Value]| {
+        table.cli_command(&RunnableRequest {
+            operation: "lines".into(),
+            arguments: json!({"selection":"sessions","steps":steps}),
+            request_id: "r".into(),
+            deadline: Deadline::Default,
+            budget_tokens: TokenBudget::Default,
+            cursor: None,
+            fresh: false,
+            format: Format::default(),
+        })
+    };
+    let prefix = "example --request-id r -- sessions ";
+    // Every pair of steps over plain, verb and option words is either
+    // printed as a line that splits into the same steps, or refused because
+    // a literal name without its instruction would take the next verb.
+    let mut steps = vec![];
+    for name in ["plain", "field", "--loud", "-"] {
+        for instruction in [None, Some("plain"), Some("field"), Some("--"), Some("-x")] {
+            for loud in [false, true] {
+                let mut step = json!({"verb":"field","name":name});
+                if let Some(instruction) = instruction {
+                    step["instruction"] = instruction.into();
+                }
+                if loud {
+                    step["loud"] = true.into();
+                }
+                steps.push(step);
+            }
+        }
+    }
+    for first in &steps {
+        for second in &steps {
+            let pair = [first.clone(), second.clone()];
+            let unwritable =
+                first["name"].as_str().unwrap().starts_with('-') && first["instruction"].is_null();
+            let printed = print(&pair);
+            if unwritable {
+                assert_eq!(
+                    printed.unwrap_err().message,
+                    "field needs instruction before another step on the command line",
+                    "{pair:?}"
+                );
+                continue;
+            }
+            let line = printed.unwrap();
+            let args = words(
+                &line
+                    .strip_prefix(prefix)
+                    .unwrap()
+                    .split(' ')
+                    .collect::<Vec<_>>(),
+            );
+            let mut start = 0;
+            for expected in &pair {
+                let split = declarations()
+                    .split_step(&args, start, |_, _, _| {
+                        Ok::<_, std::convert::Infallible>(false)
+                    })
+                    .unwrap();
+                assert_eq!(&split.step, expected, "{line}");
+                start = split.end;
+            }
+            assert_eq!(start, args.len(), "{line}");
+        }
+    }
+    // Nothing follows the last step, so its literal name needs no instruction.
+    assert_eq!(
+        print(&[json!({"verb":"field","name":"--loud"})]).unwrap(),
+        format!("{prefix}field -- --loud")
+    );
 }
