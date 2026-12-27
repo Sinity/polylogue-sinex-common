@@ -16,6 +16,7 @@ fn package(name: &str, directory: &str, dependencies: &[&str]) -> Package {
         roots: vec![PathBuf::from(directory).join("src/lib.rs")],
         dependencies: dependencies.iter().map(|d| (*d).to_owned()).collect(),
         read_by_tests: vec![],
+        git_dependencies: BTreeSet::new(),
     }
 }
 
@@ -422,36 +423,6 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     );
     assert!(changed(root, "missing-ref").is_err());
     assert!(changed_files(root, "missing-ref").is_err());
-}
-
-#[test]
-fn a_linked_checkout_of_the_shared_crates_selects_the_workspace() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    git_ok(root, &["init", "-q", "-b", "master"]);
-    std::fs::write(root.join(".gitignore"), "/.cargo/local.toml\n").unwrap();
-    git_ok(root, &["add", "."]);
-    git_ok(
-        root,
-        &[
-            "-c",
-            "user.name=Synthetic",
-            "-c",
-            "user.email=synthetic@example.invalid",
-            "commit",
-            "-qm",
-            "base",
-        ],
-    );
-    assert_eq!(changed_files(root, "master").unwrap(), files(&[]));
-    std::fs::create_dir(root.join(".cargo")).unwrap();
-    std::fs::write(root.join(".cargo/local.toml"), "").unwrap();
-    let changed = changed_files(root, "master").unwrap();
-    assert_eq!(changed, [".cargo/local.toml"]);
-    assert_eq!(
-        select(root, &changed, &packages(), no_functions),
-        Selection::Workspace
-    );
 }
 
 #[test]

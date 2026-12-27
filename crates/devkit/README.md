@@ -141,8 +141,14 @@ checkout's version does not satisfy the workspace. The new lock starts from
 Everything built in a linked checkout uses the link, and the shared crates
 are read as they are at each build. Link in a worktree nobody else builds
 in, against a checkout nobody edits meanwhile. AgentCTL snapshots do not
-carry the link. `--changed` selects the whole workspace while linked, because
-no changed path of the product names what changed in the shared crates.
+carry the link. While linked, `--changed` also compares the checkout with the
+commit `Cargo.lock` pins and selects the members that use a changed shared
+crate, directly or through another shared crate, with their dependents.
+`xtask changed --explain` names them and the crates. Changes to the shared
+crates' own tests or prose select nothing. The whole workspace is selected
+when the reach is unknown: the checkout lacks the pinned commit, its manifests,
+lock or another workspace setting changed, or a package outside the workspace
+uses the crate.
 
 ## Changed-package selection
 

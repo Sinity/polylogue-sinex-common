@@ -50,7 +50,7 @@ impl LocalLink<'_> {
         let root = fs::canonicalize(self.root)
             .map_err(|error| format!("{}: {error}", self.root.display()))?;
         let _held = hold(&root)?;
-        let active = active_link(&root)?;
+        let active = active(&root)?.map(|link| link.directory);
         keep_only(&root, active.as_deref())?;
         let resolved = self.resolve(&root, &available);
         let kept = match &resolved {
@@ -160,19 +160,49 @@ fn hold(root: &Path) -> Result<fs::File> {
         .map_err(|error| format!("locking {}: {error}", directory.display()))
 }
 
-/// The directory of the link in force, from the lock its patch file names.
-fn active_link(root: &Path) -> Result<Option<PathBuf>> {
+/// A link in force.
+pub(crate) struct Link {
+    pub repository: String,
+    /// The directory each linked crate is built from.
+    pub crates: BTreeMap<String, PathBuf>,
+    /// Holds its lock file.
+    directory: PathBuf,
+}
+
+/// The link in force at `root`, as [`patch_config`] wrote it.
+pub(crate) fn active(root: &Path) -> Result<Option<Link>> {
     let patch = root.join(COMMON_PATCH_FILE);
     let config = match fs::read_to_string(&patch) {
         Ok(config) => config,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("reading {}: {error}", patch.display())),
     };
-    Ok(config
+    let value = |start: &str, end: &str| {
+        config.lines().find_map(|line| {
+            let quoted = line.strip_prefix(start)?.strip_suffix(end)?;
+            serde_json::from_str::<String>(quoted).ok()
+        })
+    };
+    let crates = config
         .lines()
-        .find_map(|line| line.strip_prefix(LOCK_SETTING))
-        .and_then(|lock| serde_json::from_str::<PathBuf>(lock).ok())
-        .and_then(|lock| lock.parent().map(Path::to_owned)))
+        .filter_map(|line| {
+            let (name, path) = line.split_once(" = { path = ")?;
+            let path: PathBuf = serde_json::from_str(path.strip_suffix(" }")?).ok()?;
+            Some((name.to_owned(), path))
+        })
+        .collect();
+    let read = value("[patch.", "]").zip(value(LOCK_SETTING, ""));
+    let (repository, lock) = read.ok_or_else(|| {
+        format!(
+            "{} is not a link this version made; run unlink-common",
+            patch.display()
+        )
+    })?;
+    Ok(Some(Link {
+        repository,
+        crates,
+        directory: Path::new(&lock).parent().unwrap_or(root).to_owned(),
+    }))
 }
 
 /// Removes every resolved link but `kept`.

@@ -75,7 +75,10 @@ pub(super) fn changed(
         // How many packages each production change reaches.
         for (file, rules) in plan.files.iter().enumerate() {
             for (at, rule) in rules.rules.iter().enumerate() {
-                if let Rule::Package(package) | Rule::ReadBySource(package) = rule {
+                if let Rule::Package(package)
+                | Rule::ReadBySource(package)
+                | Rule::SharedCrates(package, _) = rule
+                {
                     answer["files"][file]["rules"][at]["reaches"] =
                         json!(workspace.with_dependents([package].into_iter()));
                 }
@@ -101,7 +104,10 @@ pub(super) fn changed(
                 continue;
             }
             let mut line = format!("  {}: {}", file.path, rule.describe());
-            if let Rule::Package(package) | Rule::ReadBySource(package) = rule {
+            if let Rule::Package(package)
+            | Rule::ReadBySource(package)
+            | Rule::SharedCrates(package, _) = rule
+            {
                 let reach = workspace.with_dependents([package].into_iter());
                 line += &format!(" ({} of {} packages)", reach.len(), members.len());
             }
