@@ -2158,6 +2158,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "devkit",
+ "serde_json",
  "tempfile",
 ]
 

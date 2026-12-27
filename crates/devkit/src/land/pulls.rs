@@ -10,6 +10,16 @@ pub(super) struct Pull {
     pub number: u64,
     pub head: String,
     pub title: String,
+    /// GitHub has computed that the head merges. It has not while it is still
+    /// computing.
+    pub mergeable: bool,
+}
+
+impl Pull {
+    /// Whether `other` is this request with the same head and title.
+    pub fn is_still(&self, other: &Self) -> bool {
+        self.number == other.number && self.head == other.head && self.title == other.title
+    }
 }
 
 fn eligible(pr: &Value, repo: &str, branch: &str, verify: bool) -> bool {
@@ -119,6 +129,7 @@ pub(super) fn list(
             number,
             head: head.into(),
             title: title.into(),
+            mergeable: pr["mergeable"] == true,
         });
         if ready.len() == 8 {
             break;

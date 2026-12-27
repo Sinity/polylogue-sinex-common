@@ -81,7 +81,7 @@ fn the_slot_build_after_a_prefix_uses_its_own_dependency() {
     let prefix = git(&["-C", branch.to_str().unwrap(), "rev-parse", "HEAD"]);
     assert_eq!(
         check_in_clone(&slot, &base, &[prefix], &target, cargo).unwrap(),
-        0
+        Verdict::default()
     );
     fs::write(&b, "const _: [();1] = [();a::N];").unwrap();
     slot_build();

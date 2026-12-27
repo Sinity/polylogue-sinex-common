@@ -375,13 +375,16 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
         Command::Land { ref arguments }
             if arguments.first().is_some_and(|mode| mode == "--prefixes") =>
         {
-            let [_, source, target, base, prefixes @ ..] = arguments.as_slice() else {
+            let [_, source, target, verdict, base, prefixes @ ..] = arguments.as_slice() else {
                 return ExitCode::FAILURE;
             };
-            match crate::land::prefix::compile(source.as_ref(), target.as_ref(), base, prefixes) {
-                Ok(code) => return ExitCode::from(code),
-                Err(error) => Err(error),
-            }
+            crate::land::prefix::compile(
+                source.as_ref(),
+                target.as_ref(),
+                verdict.as_ref(),
+                base,
+                prefixes,
+            )
         }
         Command::Land { arguments } => std::env::set_current_dir(&root)
             .map_err(|e| e.to_string())

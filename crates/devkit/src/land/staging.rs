@@ -142,31 +142,37 @@ impl CheckedBatch {
         if staged.len() != self.batch.indices.len() {
             return Err(format!("{range} does not hold one squash per member"));
         }
-        let (prefix_job, prefixes_compile) = match super::prefix::check(cycle.base, &staged)? {
-            super::prefix::Check::Passed(job) => (job.map(|j| j.to_string()), true),
-            super::prefix::Check::ParentBroken(job) => {
-                eprintln!(
-                    "land: a staged prefix does not compile, nor does the tree before it \
-                     (job {job}, base {}); the combined check alone decides",
-                    cycle.base
-                );
-                (Some(job.to_string()), false)
-            }
-            super::prefix::Check::Failed(index, job) => {
-                let p = &members[self.batch.indices[index]];
-                let summary = format!(
-                    "Adding #{} to the staged group failed the prefix type check in job {job}.",
-                    p.number
-                );
-                if cycle.unchanged(members, &self.batch.indices, cycle.base)? {
-                    let reason = format!("{summary} Base `{}`.", cycle.base);
-                    super::send_back(cycle.repo, p, &reason)?;
+        let (prefixes, job) = super::prefix::check(cycle.base, &staged)?;
+        let prefix_job = job.map(|job| job.to_string());
+        if let Some(rejected) = prefixes.rejected {
+            let p = &members[self.batch.indices[rejected.index]];
+            let summary = format!(
+                "Adding #{} to the staged group failed the prefix type check in job {}{}.",
+                p.number,
+                prefix_job.unwrap_or_default(),
+                if rejected.compiler {
+                    ""
+                } else {
+                    ": it could not be built, no compiler error"
                 }
-                outcome.failures.push(summary);
-                outcome.set_aside = true;
-                return Ok(outcome);
+            );
+            if cycle.unchanged(members, &self.batch.indices, cycle.base)? {
+                let reason = format!("{summary} Base `{}`.", cycle.base);
+                super::send_back(cycle.repo, p, &reason)?;
             }
-        };
+            outcome.failures.push(summary);
+            outcome.set_aside = true;
+            return Ok(outcome);
+        }
+        for &index in &prefixes.unchecked {
+            eprintln!(
+                "land: the tree up to #{} was not checked on its own: it does not build, \
+                 nor does the tree before it (job {}, base {})",
+                members[self.batch.indices[index]].number,
+                prefix_job.as_deref().unwrap_or_default(),
+                cycle.base
+            );
+        }
         let check = &self.check;
         let mut parent = self.batch.base.clone();
         let order: Vec<_> = self
@@ -181,7 +187,7 @@ impl CheckedBatch {
             let scope = json!({"repo":cycle.repo,"branch":cycle.branch,"base":cycle.base,
                 "order":order,"position":index,"number":p.number,"head":p.head,"parent":parent,
                 "tree":tree,"staged":staged,"checked":check.commit,"combined":self.batch.sha,"prefix_job":prefix_job,
-                "prefixes_compile":prefixes_compile});
+                "prefix_checked":!prefixes.unchecked.contains(&index)});
             let subject = format!("{} (#{})", p.title, p.number);
             let intent = json!({"scope":scope,"subject":subject,"title":p.title,
                 "sources":receipt::sources(cycle.base,p)?,"job":check.job.to_string(),
@@ -195,15 +201,17 @@ impl CheckedBatch {
                 return Ok(outcome);
             }
             let attempt = receipt::Attempt::begin(cycle.repo, cycle.branch, p, intent)?;
+            let mut mergeable = false;
             let reply = (|| {
                 gate::publish(cycle.repo, &p.head, check, &scope)?;
                 protection(cycle.repo, cycle.branch)?;
-                if !cycle.unchanged(members, &[i], &parent)? {
+                let Some(now) = cycle.current(p, &parent)? else {
                     return Err("base or ready heads changed after status".into());
-                }
+                };
+                mergeable = now.mergeable;
                 squash_merge(cycle, p, &subject)
             })();
-            let sha = match attempt.observe(reply, cycle.branch)? {
+            let sha = match attempt.observe(reply, mergeable, cycle.branch)? {
                 Ok(sha) => sha,
                 Err(reason) => {
                     outcome.refusal = Some(if reason.contains("Base branch was modified") {
@@ -217,7 +225,7 @@ impl CheckedBatch {
                     } else {
                         "unconfirmed or changed inputs"
                     });
-                    if receipt::refusals(cycle.repo, p)? >= REFUSALS {
+                    if receipt::refusals(cycle.repo, p)?.of_change >= REFUSALS {
                         let answer = reason
                             .rsplit_once("gh: ")
                             .map_or(&*reason, |(_, said)| said);

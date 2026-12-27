@@ -165,10 +165,12 @@ impl Attempt {
 
     /// What became of the request GitHub answered with `reply`: the commit it
     /// landed as, or why it did not land yet. An error means that something
-    /// landed which was not checked.
+    /// landed which was not checked. `mergeable` is what GitHub had computed
+    /// before the request.
     pub fn observe(
         &self,
         reply: Result<String, String>,
+        mergeable: bool,
         branch: &str,
     ) -> Result<Result<String, String>, String> {
         let pr = self.pull(true)?;
@@ -176,7 +178,8 @@ impl Attempt {
             let reason = reply
                 .err()
                 .unwrap_or_else(|| "accepted, but the pull request is still open".into());
-            self.keep_open(&pr, &reason)?;
+            let of_change = mergeable && refuses_change(&reason);
+            self.keep_open(&pr, &reason, of_change)?;
             return Ok(Err(reason));
         }
         match self.record(&pr, Some(&reply), branch)? {
@@ -195,7 +198,7 @@ impl Attempt {
     }
 
     /// Withdraw the status this attempt posted and go on following it.
-    fn keep_open(&self, pr: &Value, reason: &str) -> Result<(), String> {
+    fn keep_open(&self, pr: &Value, reason: &str, of_change: bool) -> Result<(), String> {
         gate::withdraw(
             self.scope("repo")?,
             self.scope("head")?,
@@ -203,6 +206,7 @@ impl Attempt {
             "Not merged",
         )?;
         let observation = json!({"error": reason, "refused": refused(reason),
+            "of_change": of_change,
             "state": pr["state"], "head": pr["head"]["sha"]});
         self.store
             .connection()
@@ -216,23 +220,40 @@ impl Attempt {
 
     /// Look again at an attempt of an earlier cycle or controller.
     fn follow(&self, observed: bool, started_ms: i64, branch: &str) -> Result<(), String> {
+        let looked = self.look(observed, branch);
+        if now() - started_ms < FOLLOWED.as_millis() as i64 || looked == Ok(true) {
+            return looked.map(|_| ());
+        }
+        // The last look can fail like those before it, for a repository or
+        // pull request that is gone. The attempt ends all the same.
+        let reason = "the pull request was not seen to land in seven days";
+        self.not_landed(&match looked {
+            Err(error) => format!("{reason}: {error}"),
+            Ok(_) => reason.to_owned(),
+        })
+    }
+
+    /// Whether this look settled the attempt.
+    fn look(&self, observed: bool, branch: &str) -> Result<bool, String> {
         let pr = self.pull(!observed)?;
         if pr["merged"] == true {
             return match self.record(&pr, None, branch)? {
-                Landing::Unchecked => Err(self.unchecked()?),
-                _ => Ok(()),
+                // Settled as a mismatch, which is reported.
+                Landing::Unchecked => {
+                    eprintln!("land: {}", self.unchecked()?);
+                    Ok(true)
+                }
+                _ => Ok(true),
             };
         }
         if !observed {
-            self.keep_open(&pr, "interrupted before confirmation")?;
+            self.keep_open(&pr, "interrupted before confirmation", false)?;
         }
-        if pr["state"] == "closed" {
-            self.not_landed("the pull request was closed")
-        } else if now() - started_ms >= FOLLOWED.as_millis() as i64 {
-            self.not_landed("the pull request stayed open for seven days")
-        } else {
-            Ok(())
+        let closed = pr["state"] == "closed";
+        if closed {
+            self.not_landed("the pull request was closed")?;
         }
+        Ok(closed)
     }
 
     /// Record the landing of a merged pull request.
@@ -346,6 +367,13 @@ fn refused(reason: &str) -> bool {
         .any(|answer| reason.contains(answer))
 }
 
+/// Whether GitHub refused the change itself, once it had computed that the
+/// head merges. A modified base follows our own merges, and a rule of the
+/// repository holds for every change.
+fn refuses_change(reason: &str) -> bool {
+    reason.contains("HTTP 405") && reason.contains("is not mergeable")
+}
+
 /// The recorded co-authors, by address, that the landed message lacks.
 fn missing_coauthors<'a>(sources: &'a Value, landed: &[&str], author: &str) -> Vec<&'a str> {
     let address = |person: &str| {
@@ -374,19 +402,31 @@ fn missing_coauthors<'a>(sources: &'a Value, landed: &[&str], author: &str) -> V
     missing
 }
 
-/// How often GitHub refused to merge this head.
-pub(super) fn refusals(repo: &str, p: &Pull) -> Result<i64, String> {
+/// How often GitHub refused to merge one head.
+pub(super) struct Refusals {
+    pub any: i64,
+    /// For a reason that lies in the change.
+    pub of_change: i64,
+}
+
+pub(super) fn refusals(repo: &str, p: &Pull) -> Result<Refusals, String> {
     open()?
         .connection()
         .query_row(
-            "SELECT count(*) FROM landings WHERE repo=? AND number=?
+            "SELECT count(*), count(*) FILTER (WHERE json_extract(observation,'$.of_change'))
+             FROM landings WHERE repo=? AND number=?
              AND json_extract(intent,'$.scope.head')=? AND json_extract(observation,'$.refused')",
             params![
                 repo,
                 i64::try_from(p.number).map_err(|e| e.to_string())?,
                 p.head
             ],
-            |row| row.get(0),
+            |row| {
+                Ok(Refusals {
+                    any: row.get(0)?,
+                    of_change: row.get(1)?,
+                })
+            },
         )
         .map_err(|e| e.to_string())
 }

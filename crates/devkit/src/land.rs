@@ -131,6 +131,26 @@ fn tip(branch: &str) -> Result<String, String> {
     .ok_or_else(|| format!("missing branch {branch}"))
 }
 
+/// The pause before the next batch after GitHub refused to merge.
+const AFTER_REFUSAL: Duration = Duration::from_secs(5);
+
+/// The repository and its default branch as GitHub has them now.
+fn repository() -> Result<(String, String), String> {
+    let info = read(
+        "gh",
+        &[
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner,defaultBranchRef",
+            "--jq",
+            "[.nameWithOwner,.defaultBranchRef.name]|@tsv",
+        ],
+    )?;
+    let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
+    Ok((repo.to_owned(), branch.to_owned()))
+}
+
 /// Run in the repository root. Verification can qualify a draft but never merge it.
 pub fn run(args: &[String]) -> Result<(), String> {
     let usage =
@@ -151,18 +171,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if queue == number.is_some() || (verify && (queue || dry)) || (!queue && once) {
         return Err(usage.into());
     }
-    let info = read(
-        "gh",
-        &[
-            "repo",
-            "view",
-            "--json",
-            "nameWithOwner,defaultBranchRef",
-            "--jq",
-            "[.nameWithOwner,.defaultBranchRef.name]|@tsv",
-        ],
-    )?;
-    let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
+    let (repo, mut branch) = repository()?;
+    let repo = repo.as_str();
     // Neither a dry run nor a verification merges anything.
     let _queue_lock = if dry || verify {
         None
@@ -174,26 +184,36 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut reasons = std::collections::BTreeMap::new();
     loop {
         if !dry && !verify {
-            receipt::follow(repo, branch)?;
+            receipt::follow(repo, &branch)?;
         }
-        let mut members = pulls::list(repo, branch, &numbers, verify, !dry && !verify)?;
+        let mut members = pulls::list(repo, &branch, &numbers, verify, !dry && !verify)?;
         if !dry && !verify {
-            // One that GitHub refuses must not keep the others waiting.
+            // One that GitHub refuses, for whatever reason, must not keep the
+            // others waiting.
             let mut refused = std::collections::BTreeMap::new();
             for p in &members {
-                refused.insert(p.number, receipt::refusals(repo, p)?);
+                refused.insert(p.number, receipt::refusals(repo, p)?.any);
             }
             members.sort_by_key(|p| refused[&p.number]);
         }
         if members.is_empty() && number.is_some() {
             return Err("pull request not ready or already sent back".into());
         }
+        if members.is_empty() && !once && !dry {
+            // Nothing is ever ready on a branch that is no longer the default.
+            let (_, now) = repository()?;
+            if now != branch {
+                eprintln!("land: the default branch is now {now}, no longer {branch}");
+                branch = now;
+                continue;
+            }
+        }
         // Failed checks are ordinary decisions. Infrastructure and publication
         // errors without confirmation stop the controller.
         let outcome = if members.is_empty() {
             Outcome::default()
         } else {
-            batch(repo, branch, members, dry, verify)?
+            batch(repo, &branch, members, dry, verify)?
         };
         if once || dry || number.is_some() {
             return if outcome.failures.is_empty() {
@@ -209,8 +229,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             consecutive += 1;
             *reasons.entry(reason).or_insert(0u64) += 1;
             eprintln!("landing refusals by reason: {reasons:?}");
-            if consecutive >= 3 && !outcome.set_aside {
+            if outcome.set_aside {
+                // The change GitHub kept refusing is out of the way.
+                consecutive = 0;
+            } else if consecutive >= 3 {
                 return Err(format!("three consecutive refused batches: {reasons:?}"));
+            } else {
+                // GitHub may still be computing what our last merge changed.
+                thread::sleep(AFTER_REFUSAL);
             }
         }
         for failure in outcome.failures {
@@ -338,13 +364,18 @@ impl Cycle<'_> {
     fn unchanged(&self, members: &[Pull], indices: &[usize], base: &str) -> Result<bool, String> {
         let numbers: Vec<_> = indices.iter().map(|&i| members[i].number).collect();
         let current = pulls::ready(self.repo, self.branch, &numbers, self.verify)?;
-        Ok(indices.iter().all(|&i| {
-            current.iter().any(|q| {
-                q.number == members[i].number
-                    && q.head == members[i].head
-                    && q.title == members[i].title
-            })
-        }) && tip(self.branch)? == base)
+        Ok(indices
+            .iter()
+            .all(|&i| current.iter().any(|q| q.is_still(&members[i])))
+            && tip(self.branch)? == base)
+    }
+
+    /// `p` as GitHub has it now, unless it or `base` is no longer current.
+    fn current(&self, p: &Pull, base: &str) -> Result<Option<Pull>, String> {
+        let now = pulls::ready(self.repo, self.branch, &[p.number], self.verify)?
+            .into_iter()
+            .find(|q| q.is_still(p));
+        Ok(if tip(self.branch)? == base { now } else { None })
     }
 
     /// Refuse to publish onto a base or heads other than the checked ones.

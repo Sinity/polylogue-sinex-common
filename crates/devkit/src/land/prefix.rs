@@ -2,7 +2,7 @@
 //! covers the combined tree. No status is posted until both have finished.
 use super::{Job, output};
 use crate::{run::RESULT_ENV, select::Workspace};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     env,
@@ -11,34 +11,77 @@ use std::{
     time::Instant,
 };
 
-// The job's exit codes for what the compiler said. Any other failure is an
-// interruption: a killed job, a failed download, a full disk or a database
-// that did not start says nothing about a change. The queue admits at most
-// eight requests.
-const PARENT_BROKEN: u8 = 39;
-const REJECTED: u8 = 40;
-
-pub(super) enum Check {
-    Passed(Option<Job>),
-    /// A prefix does not compile, and neither does the tree before it, so
-    /// this says nothing against the change it adds.
-    ParentBroken(Job),
-    /// The compiler rejects this prefix and accepts the one before it.
-    Failed(usize, Job),
+/// What the job found, by position in the batch. It writes this for the
+/// controller when it has decided. A job that ends without it was interrupted.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Verdict {
+    /// Prefixes that do not build, on a tree that does not build either. That
+    /// says nothing against the change each adds.
+    pub unchecked: Vec<usize>,
+    /// The first prefix that failed twice although the tree before it builds.
+    pub rejected: Option<Rejected>,
 }
 
-pub(super) fn check(base: &str, staged: &[&str]) -> Result<Check, String> {
+#[derive(Debug, PartialEq)]
+pub(super) struct Rejected {
+    pub index: usize,
+    /// Whether the compiler reported errors. A build script can fail, or the
+    /// manifest and lock file disagree, without one.
+    pub compiler: bool,
+}
+
+impl Verdict {
+    fn write(&self, path: &Path) -> Result<(), String> {
+        let rejected = self
+            .rejected
+            .as_ref()
+            .map(|r| json!({"index": r.index, "compiler": r.compiler}));
+        let verdict = json!({"unchecked": self.unchecked, "rejected": rejected});
+        std::fs::write(path, verdict.to_string()).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn read(path: &Path, prefixes: usize) -> Option<Self> {
+        let verdict: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let position = |value: &Value| {
+            let index = usize::try_from(value.as_u64()?).ok()?;
+            (index < prefixes).then_some(index)
+        };
+        let rejected = match &verdict["rejected"] {
+            Value::Null => None,
+            found => Some(Rejected {
+                index: position(&found["index"])?,
+                compiler: found["compiler"].as_bool()?,
+            }),
+        };
+        Some(Self {
+            unchecked: verdict["unchecked"]
+                .as_array()?
+                .iter()
+                .map(position)
+                .collect::<Option<_>>()?,
+            rejected,
+        })
+    }
+}
+
+/// The verdict on the proper prefixes of `staged`, and the job that found it.
+pub(super) fn check(base: &str, staged: &[&str]) -> Result<(Verdict, Option<Job>), String> {
     let Some((_, prefixes)) = staged.split_last() else {
         return Err("empty batch".into());
     };
     if prefixes.is_empty() {
-        return Ok(Check::Passed(None));
+        return Ok((Verdict::default(), None));
     }
     let source = env::current_dir().map_err(|e| e.to_string())?;
     // Use the controller checkout's managed target, independent of which
     // verification slot runs this job. Its lifecycle follows that checkout.
     let target =
         env::var_os("CARGO_TARGET_DIR").map_or_else(|| source.join("target"), |p| source.join(p));
+    // A name of its own, so a job left over from a killed controller cannot
+    // answer for this one.
+    let directory = target.join("prefixes");
+    std::fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let verdict = tempfile::NamedTempFile::new_in(&directory).map_err(|e| e.to_string())?;
     let executable = env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new("agentctl");
     command
@@ -49,6 +92,7 @@ pub(super) fn check(base: &str, staged: &[&str]) -> Result<Check, String> {
         .args(["land", "--prefixes"])
         .arg(&source)
         .arg(target)
+        .arg(verdict.path())
         .arg(base)
         .args(prefixes);
     for attempt in 0..2 {
@@ -66,19 +110,12 @@ pub(super) fn check(base: &str, staged: &[&str]) -> Result<Check, String> {
         if report["operation"] != "exec" || report["terminal"] != true {
             return Err(format!("unconfirmed prefix job {job}"));
         }
-        if response.status.success() && report["phase"] == "succeeded" && report["exit_code"] == 0 {
-            return Ok(Check::Passed(Some(job)));
-        }
-        if report["phase"] == "failed" && report["exit_code"] == PARENT_BROKEN {
-            return Ok(Check::ParentBroken(job));
-        }
-        if report["phase"] == "failed"
-            && let Some(index) = report["exit_code"]
-                .as_u64()
-                .and_then(|code| code.checked_sub(REJECTED.into()))
-            && index < prefixes.len() as u64
+        if response.status.success()
+            && report["phase"] == "succeeded"
+            && report["exit_code"] == 0
+            && let Some(verdict) = Verdict::read(verdict.path(), prefixes.len())
         {
-            return Ok(Check::Failed(index as usize, job));
+            return Ok((verdict, Some(job)));
         }
         if attempt == 1 {
             return Err(format!("prefix check interrupted twice, last job {job}"));
@@ -93,9 +130,10 @@ pub(super) fn check(base: &str, staged: &[&str]) -> Result<Check, String> {
 pub(crate) fn compile(
     source: &Path,
     target: &Path,
+    verdict: &Path,
     base: &str,
     prefixes: &[String],
-) -> Result<u8, String> {
+) -> Result<(), String> {
     if prefixes.is_empty()
         || prefixes.len() > 7
         || std::iter::once(base)
@@ -109,7 +147,14 @@ pub(crate) fn compile(
         let mut command = Command::new(&executable);
         command.arg("compile");
         command
-    })
+    })?
+    .write(verdict)
+}
+
+/// How building one tree ended, unless the machine stopped it.
+enum Built {
+    Yes,
+    No { compiler: bool },
 }
 
 fn check_in_clone(
@@ -118,7 +163,7 @@ fn check_in_clone(
     prefixes: &[String],
     controller_target: &Path,
     compiler: impl Fn() -> Command,
-) -> Result<u8, String> {
+) -> Result<Verdict, String> {
     // Cargo can reuse a newer artifact for a different checkout with the
     // same relative workspace paths. Never write into the slot's own profile.
     let target = controller_target.join("prefixes");
@@ -133,8 +178,9 @@ fn check_in_clone(
     let git = |args: &[&str]| {
         output(Command::new("git").current_dir(root).args(args)).map(|s| s.trim().to_owned())
     };
-    // Whether the compiler accepts `packages` as they are at `sha`.
-    let accepts = |sha: &str, packages: &Option<BTreeSet<String>>| -> Result<bool, String> {
+    // Build `packages` as they are at `sha`. A kill or a full disk is an error
+    // here: it says nothing about the tree.
+    let build = |sha: &str, packages: &Option<BTreeSet<String>>| -> Result<Built, String> {
         git(&["checkout", "--quiet", "--detach", sha])?;
         let workspace = Workspace::read(root)?;
         let mut command = compiler();
@@ -166,19 +212,27 @@ fn check_in_clone(
             return Err(format!("{sha} changed during compilation"));
         }
         if run.status.success() {
-            return Ok(true);
+            return Ok(Built::Yes);
         }
         let result = String::from_utf8_lossy(&run.stdout);
-        let errors = result
+        let result = result
             .lines()
             .next_back()
             .and_then(|line| serde_json::from_str::<Value>(line).ok())
-            .and_then(|result| result["compiler_errors"].as_u64());
-        match (run.status.code(), errors) {
-            (Some(1), Some(1..)) => Ok(false),
-            _ => Err(format!("compiling {sha} was interrupted: {}", run.status)),
+            .unwrap_or_default();
+        match (run.status.code(), result["compiler_errors"].as_u64()) {
+            (Some(1), Some(errors)) if result["machine_fault"].is_null() => Ok(Built::No {
+                compiler: errors > 0,
+            }),
+            _ => Err(format!(
+                "compiling {sha} was interrupted: {}",
+                result["machine_fault"]
+                    .as_str()
+                    .map_or_else(|| run.status.to_string(), str::to_owned)
+            )),
         }
     };
+    let mut verdict = Verdict::default();
     let mut parent = base;
     for (index, sha) in prefixes.iter().enumerate() {
         let start = Instant::now();
@@ -188,25 +242,27 @@ fn check_in_clone(
         git(&["checkout", "--quiet", "--detach", sha])?;
         let workspace = Workspace::read(root)?;
         let packages = workspace.packages_to_build(&workspace.changed(base)?);
-        // Blame a change only if the compiler accepts the tree without it and
-        // rejects the tree with it again.
-        if !accepts(sha, &packages)? {
-            if !accepts(parent, &packages)? {
-                eprintln!("neither {sha} nor {parent} before it compiles");
-                return Ok(PARENT_BROKEN);
-            }
-            if !accepts(sha, &packages)? {
-                eprintln!("the compiler rejects prefix {sha} and accepts {parent}");
-                return Ok(REJECTED + index as u8);
+        // Blame a change only if the tree without it builds and the tree with
+        // it fails again.
+        let mut found = "checked";
+        if let Built::No { .. } = build(sha, &packages)? {
+            if let Built::No { .. } = build(parent, &packages)? {
+                eprintln!("neither {sha} nor {parent} before it builds");
+                verdict.unchecked.push(index);
+                found = "could not judge";
+            } else if let Built::No { compiler } = build(sha, &packages)? {
+                eprintln!("prefix {sha} does not build, {parent} before it does");
+                verdict.rejected = Some(Rejected { index, compiler });
+                return Ok(verdict);
             }
         }
         eprintln!(
-            "checked prefix {sha} in {:.2}s",
+            "{found} prefix {sha} in {:.2}s",
             start.elapsed().as_secs_f64()
         );
         parent = sha;
     }
-    Ok(0)
+    Ok(verdict)
 }
 
 #[cfg(test)]

@@ -10,4 +10,5 @@ clap = { version = "4", features = ["derive"] }
 devkit = { path = "../crates/devkit", features = ["pg"] }
 
 [dev-dependencies]
+serde_json = "1"
 tempfile = "3"

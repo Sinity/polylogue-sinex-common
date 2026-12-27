@@ -302,17 +302,18 @@ changes in one PR. Before the first merge, one AgentCTL job checks
 each intermediate tree in order in a private clone, reusing one Cargo target.
 It runs the product’s `xtask compile --tests` on affected packages, including
 dependents, or on the workspace when selection is broad or empty. This adds
-up to N−1 type checks for N requests. When the compiler reports errors in a
-prefix, the same job compiles the tree before it and then that prefix again.
-Only if the first passes and the second fails again does the queue stop the
-batch before publication, name the addition on its PR and restage the other
-requests for a new combined check. If the tree before it does not compile
-either, nobody is blamed and the combined check alone decides, so a fix for
-a broken default branch can land. Any other failure (a download, a full
-disk, a database that did not start, a failing build script) is an
-interruption. An interrupted prefix job gets one retry. A second interruption
-stops the controller. The prefix job is recorded separately from the signed
-combined check.
+up to N−1 type checks for N requests. When a prefix fails, with or without a
+compiler error, the same job compiles the tree before it and then that prefix
+again. Only if the first passes and the second fails again does the queue stop
+the batch before publication, name the addition on its PR and restage the
+other requests for a new combined check. If the tree before it fails too,
+nobody is blamed: that prefix stays unchecked, which its record in `landings`
+says (`prefix_checked`), and the job goes on with the later ones, so a fix for
+a broken default branch can land. A failure the machine caused (a killed
+process, a full disk, exhausted memory or handles) is an interruption. An
+interrupted prefix job gets one retry. A second interruption stops the
+controller. The prefix job is recorded separately from the signed combined
+check.
 
 The controller checkout owns one persistent Cargo target under
 `$CARGO_TARGET_DIR/prefixes` (or `target/prefixes`). It is shared across
@@ -334,10 +335,14 @@ head but offers no expected-base argument for this request. Use a single
 publisher. A competing push inside the request can only be detected afterward.
 A refusal, unexpected result or change of base stops publication. The next
 cycle stages open changes on the observed tip, those GitHub refused before
-last. A head that was refused three times is named on its PR and left out
-until a new head is pushed. The continuous queue counts refusals by reason
-and stops after three consecutive refused batches in which nothing landed.
-It never retries a PUT in place.
+last, after a pause of five seconds. A head that GitHub called not mergeable
+three times, although it had computed that it merges, is named on its PR and
+left out until a new head is pushed. A base modified meanwhile, a mergeability
+still being computed and a rule of the repository never count against a
+change. The continuous queue counts refusals by reason and stops after three
+consecutive refused batches in which nothing landed and nothing was set aside.
+It never retries a PUT in place. When nothing is ready it reads the default
+branch again, reports a rename and goes on with the new name.
 
 The devkit history database records each merge attempt in `landings`.
 `intent` holds the scope, title, source commits, parents, authors, author
@@ -348,7 +353,8 @@ After every request, refused or not, the queue reads the PR again for up to
 seven seconds. If it has not merged, the queue marks its own success pending
 again and leaves the attempt open, with an empty `outcome`. Each cycle looks
 at every open attempt until the PR has landed (`merged`), or was closed, or
-stayed open for seven days (`not landed`). A landing with another head, or
+was not seen to land in seven days (`not landed`), even if it can no longer
+be read. A landing with another head, or
 one recorded for another attempt, is `not landed` for this one. `mismatch`
 marks a landing that differs from what was checked. It stops the batch that
 made the request. Found later, it is reported and the queue goes on.

@@ -64,61 +64,104 @@ impl Lab {
         git(&self.repo(), &["rev-parse", "HEAD"])
     }
 
-    fn check(&self, base: &str, prefixes: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_xtask"))
+    fn check(&self, base: &str, prefixes: &[&str]) -> (Output, Option<String>) {
+        let verdict = self.dir.path().join("verdict");
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .args(["land", "--prefixes"])
             .arg(self.repo())
             .arg(self.dir.path().join("target"))
+            .arg(&verdict)
             .arg(base)
             .args(prefixes)
             .current_dir(self.repo())
             .env("XDG_STATE_HOME", self.dir.path().join("state"))
             .env("CARGO_NET_OFFLINE", "true")
             .output()
-            .unwrap()
+            .unwrap();
+        (output, fs::read_to_string(verdict).ok())
+    }
+
+    /// The positions the job left unchecked, and the one it rejected with
+    /// whether the compiler said why.
+    #[track_caller]
+    fn verdict(&self, base: &str, prefixes: &[&str]) -> (Vec<u64>, Option<(u64, bool)>) {
+        let (output, verdict) = self.check(base, prefixes);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let verdict: serde_json::Value = serde_json::from_str(&verdict.expect(&stderr)).unwrap();
+        let unchecked = verdict["unchecked"].as_array().unwrap();
+        let rejected = &verdict["rejected"];
+        (
+            unchecked.iter().map(|i| i.as_u64().unwrap()).collect(),
+            (!rejected.is_null()).then(|| {
+                (
+                    rejected["index"].as_u64().unwrap(),
+                    rejected["compiler"].as_bool().unwrap(),
+                )
+            }),
+        )
     }
 }
 
-#[track_caller]
-fn assert_code(out: &Output, code: i32) {
-    assert_eq!(
-        out.status.code(),
-        Some(code),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
+const GOOD: &str = "pub const N: usize = 1;\n";
 const BROKEN: &str = "pub const N: usize = \"one\";\n";
 
 #[test]
 fn the_compiler_rejects_the_prefix_that_adds_the_error() {
-    let (lab, base) = Lab::new("pub const N: usize = 1;\n");
+    let (lab, base) = Lab::new(GOOD);
     let good = lab.commit("a/src/lib.rs", "pub const N: usize = 2;\n");
-    assert_code(&lab.check(&base, &[&good]), 0);
+    assert_eq!(lab.verdict(&base, &[&good]), (vec![], None));
     let bad = lab.commit("a/src/lib.rs", BROKEN);
-    // 40 plus the position of the rejected prefix.
-    assert_code(&lab.check(&base, &[&good, &bad]), 41);
+    assert_eq!(
+        lab.verdict(&base, &[&good, &bad]),
+        (vec![], Some((1, true)))
+    );
 }
 
 #[test]
-fn a_prefix_on_a_broken_base_is_not_rejected_and_its_fix_passes() {
+fn prefixes_after_one_on_a_broken_base_are_still_checked() {
     let (lab, base) = Lab::new(BROKEN);
     let still = lab.commit(
         "a/src/lib.rs",
         &format!("{BROKEN}pub const M: usize = 1;\n"),
     );
-    assert_code(&lab.check(&base, &[&still]), 39);
-    let fixed = lab.commit("a/src/lib.rs", "pub const N: usize = 1;\n");
-    assert_code(&lab.check(&still, &[&fixed]), 0);
+    let fixed = lab.commit("a/src/lib.rs", GOOD);
+    assert_eq!(lab.verdict(&base, &[&still, &fixed]), (vec![0], None));
+    let bad = lab.commit("a/src/lib.rs", "pub const N: usize = 'c';\n");
+    assert_eq!(
+        lab.verdict(&base, &[&still, &fixed, &bad]),
+        (vec![0], Some((2, true)))
+    );
 }
 
 #[test]
-fn a_failure_the_compiler_did_not_report_is_an_interruption() {
-    let (lab, base) = Lab::new("pub const N: usize = 1;\n");
-    let stopped = lab.commit("a/build.rs", "fn main() { std::process::exit(1) }\n");
-    let out = lab.check(&base, &[&stopped]);
-    assert_code(&out, 1);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("was interrupted"), "{stderr}");
+fn a_failing_build_script_is_rejected_unless_the_tree_before_fails_too() {
+    let (lab, base) = Lab::new(GOOD);
+    let script = lab.commit("a/build.rs", "fn main() { std::process::exit(1) }\n");
+    assert_eq!(lab.verdict(&base, &[&script]), (vec![], Some((0, false))));
+    let next = lab.commit("a/src/lib.rs", "pub const N: usize = 2;\n");
+    assert_eq!(lab.verdict(&script, &[&next]), (vec![0], None));
+}
+
+#[test]
+fn a_full_disk_is_no_verdict() {
+    // As the linker, through the compiler, and as a build script say it.
+    for (path, text) in [
+        (
+            "a/src/lib.rs",
+            "compile_error!(\"No space left on device\");\n",
+        ),
+        (
+            "a/build.rs",
+            "fn main() { panic!(\"No space left on device\") }\n",
+        ),
+    ] {
+        let (lab, base) = Lab::new(GOOD);
+        let full = lab.commit(path, text);
+        let (output, verdict) = lab.check(&base, &[&full]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert_eq!(verdict, None);
+        assert!(stderr.contains("a disk or tmpfs is full"), "{stderr}");
+    }
 }

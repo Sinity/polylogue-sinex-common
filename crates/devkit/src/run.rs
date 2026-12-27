@@ -160,6 +160,28 @@ pub struct Diagnostic {
     pub text: String,
 }
 
+/// Messages of the kernel, the linker and the allocator, not of the code.
+pub(crate) fn exhausted(text: &str) -> Option<&'static str> {
+    [
+        ("No space left on device", "a disk or tmpfs is full"),
+        ("Disk quota exceeded", "a disk quota is exhausted"),
+        ("Cannot allocate memory", "memory could not be allocated"),
+        ("Too many open files", "the open file limit was reached"),
+        (
+            "Resource temporarily unavailable",
+            "a process or memory limit was reached",
+        ),
+        ("(signal: 9, SIGKILL: kill)", "a build process was killed"),
+        (
+            "(signal: 7, SIGBUS",
+            "a mapped file could not be read, often because its disk is full",
+        ),
+    ]
+    .into_iter()
+    .find(|(needle, _)| text.contains(needle))
+    .map(|(_, meaning)| meaning)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestStatus {
     Passed,
@@ -1080,6 +1102,20 @@ impl Run {
         self.tests.iter().filter(|t| t.status == status).count()
     }
 
+    /// What the machine did to stop a step, which says nothing about the code.
+    fn machine_fault(&self) -> Option<&str> {
+        let failure = self.failure.as_deref()?;
+        if self.stalled || failure.contains("exited with signal: ") {
+            return Some(failure);
+        }
+        exhausted(failure).or_else(|| {
+            self.diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.level == "error")
+                .find_map(|diagnostic| exhausted(&diagnostic.text))
+        })
+    }
+
     fn result_json(&self, run_id: Option<i64>) -> Value {
         let tree = &self.tree;
         let clean =
@@ -1113,6 +1149,7 @@ impl Run {
             "args": self.args,
             "tests": tests,
             "compiler_errors": self.errors(),
+            "machine_fault": self.machine_fault(),
             "status": self.status(),
             "run_id": run_id,
         })

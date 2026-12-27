@@ -2,7 +2,10 @@
 //! next. The verdict comes from what the run recorded. Where that does not
 //! settle the cause it says what is missing instead of guessing.
 use super::{quote, run_json, run_line};
-use crate::history::{DiagnosticRow, FailedTest, Level, RunRow, Store};
+use crate::{
+    history::{DiagnosticRow, FailedTest, Level, RunRow, Store},
+    run::exhausted,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -79,28 +82,6 @@ fn exit_status(failure: &str) -> Option<i32> {
     let (_, rest) = failure.split_once("exited with exit status: ")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     rest[..digits].parse().ok()
-}
-
-/// Messages of the kernel, the linker and the allocator, not of the code.
-fn exhausted(text: &str) -> Option<&'static str> {
-    [
-        ("No space left on device", "a disk or tmpfs is full"),
-        ("Disk quota exceeded", "a disk quota is exhausted"),
-        ("Cannot allocate memory", "memory could not be allocated"),
-        ("Too many open files", "the open file limit was reached"),
-        (
-            "Resource temporarily unavailable",
-            "a process or memory limit was reached",
-        ),
-        ("(signal: 9, SIGKILL: kill)", "a build process was killed"),
-        (
-            "(signal: 7, SIGBUS",
-            "a mapped file could not be read, often because its disk is full",
-        ),
-    ]
-    .into_iter()
-    .find(|(needle, _)| text.contains(needle))
-    .map(|(_, meaning)| meaning)
 }
 
 /// The kind and cause of a run's outcome.
