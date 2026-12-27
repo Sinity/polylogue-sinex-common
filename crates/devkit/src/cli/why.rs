@@ -614,6 +614,11 @@ pub(super) fn why(
                 .map_err(read)?,
         );
     }
+    let base = store.failed_on_base(run.id, root).map_err(read)?;
+    let known = |test: &FailedTest| base.get(&(test.binary.clone(), test.name.clone()));
+    // What the change may have broken comes first.
+    let mut failed: Vec<_> = failed.iter().zip(&elsewhere).collect();
+    failed.sort_by_key(|(test, _)| known(test).is_some());
     let xtask = crate::cargo::xtask(root);
     let steps = next(kind, run, stage, !errors.is_empty(), xtask);
     let selection = selection_outcome(store, run.id)?;
@@ -629,11 +634,13 @@ pub(super) fn why(
             "details": details,
             "missing": missing,
             "next": steps.iter().map(|step| json!({"command": step.command, "purpose": step.purpose})).collect::<Vec<_>>(),
-            "failed_tests": failed.iter().zip(&elsewhere).map(|(test, runs)| {
+            "failed_tests": failed.iter().map(|(test, runs)| {
                 let (lines, cut) = excerpt(test.output.as_deref().unwrap_or_default());
                 json!({"binary": test.binary, "name": test.name, "duration_ms": test.duration_ms,
                     "excerpt": lines.join("\n"), "excerpt_is_partial": cut,
-                    "also_failed_in_runs": runs})
+                    "also_failed_in_runs": runs,
+                    "failed_on_base": known(test).map(|base| json!({"run": base.run,
+                        "commit": base.commit, "commits_before_base": base.behind}))})
             }).collect::<Vec<_>>(),
             "flaky_tests": flaky.iter().map(|test| json!({"binary": test.binary, "name": test.name})).collect::<Vec<_>>(),
             "errors": errors.iter().map(|d| json!({"package": d.package, "code": d.code, "file": d.file, "line": d.line,
@@ -655,8 +662,18 @@ pub(super) fn why(
         lines.push(format!("  run by job {job}"));
     }
     lines.push(format!("{}: {cause}", kind.as_str()));
-    for (test, runs) in failed.iter().zip(&elsewhere).take(SHOWN) {
+    if !base.is_empty() {
+        lines.push(format!(
+            "  {} of {} failed tests already failed without this change",
+            base.len(),
+            failed.len()
+        ));
+    }
+    for (test, runs) in failed.iter().take(SHOWN) {
         lines.push(format!("  {} {}", test.binary, test.name));
+        if let Some(base) = known(test) {
+            lines.push(format!("    {base}"));
+        }
         let (excerpt, _) = excerpt(test.output.as_deref().unwrap_or_default());
         lines.extend(excerpt.iter().map(|line| format!("    {line}")));
         if !runs.is_empty() {

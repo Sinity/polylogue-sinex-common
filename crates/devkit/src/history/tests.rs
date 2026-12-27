@@ -380,3 +380,109 @@ fn a_signal_that_ends_a_run_is_recorded_with_its_stage() {
         );
     }
 }
+
+/// A repository whose default branch has one commit per entry of `versions`
+/// and whose checkout then changes the file; the tree of each commit.
+fn repository(root: &Path, versions: &[&str]) -> Vec<String> {
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let mut trees = Vec::new();
+    for version in versions {
+        std::fs::write(root.join("file"), version).unwrap();
+        git(&["add", "file"]);
+        git(&["commit", "-qm", version]);
+        trees.push(git(&["rev-parse", "HEAD^{tree}"]));
+    }
+    git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
+    std::fs::write(root.join("file"), "the change").unwrap();
+    git(&["commit", "-qam", "the change"]);
+    trees
+}
+
+#[test]
+fn failures_the_base_already_had_are_told_from_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_at(&dir.path().join("runs.db")).unwrap();
+    let root = dir.path().join("checkout");
+    std::fs::create_dir(&root).unwrap();
+    let trees = repository(&root, &["first", "second", "third"]);
+    let recorded = |tree: Tree, tests: &[(&str, &str, &str, u64)]| {
+        let mut run = Run::unrecorded("demo", "test", &[]);
+        run.tree = tree;
+        let id = store.begin(&run).unwrap();
+        run.failure = Some("test: failed".into());
+        store.finish(id, &run, Duration::from_millis(1)).unwrap();
+        record_tests(&store, id, tests);
+        id
+    };
+    // A merge check knows the tree, not the commit it became.
+    let at = |tree: &str, dirty: Option<&str>| Tree {
+        head: Some("a commit this repository does not have".into()),
+        dirty: dirty.map(str::to_owned),
+        git_tree: Some(tree.to_owned()),
+        observation_error: None,
+    };
+    let oldest = recorded(
+        at(&trees[0], None),
+        &[
+            ("demo", "old", "failed", 1),
+            ("demo", "repaired", "failed", 1),
+            ("demo", "filtered_since", "failed", 1),
+        ],
+    );
+    let newer = recorded(
+        at(&trees[1], None),
+        &[
+            ("demo", "old", "failed", 1),
+            ("demo", "repaired", "passed", 1),
+            ("demo", "filtered_since", "filtered", 0),
+        ],
+    );
+    recorded(
+        at(&trees[2], Some("local edits")),
+        &[("demo", "only_with_edits", "failed", 1)],
+    );
+    let run = recorded(
+        Tree::observe(&root),
+        &[
+            ("demo", "old", "failed", 1),
+            ("demo", "repaired", "failed", 1),
+            ("demo", "filtered_since", "failed", 1),
+            ("demo", "only_with_edits", "failed", 1),
+            ("demo", "new", "failed", 1),
+        ],
+    );
+
+    let known: Vec<(String, i64, usize)> = store
+        .failed_on_base(run, &root)
+        .unwrap()
+        .into_iter()
+        .map(|((_, name), base)| (name, base.run, base.behind))
+        .collect();
+    assert_eq!(
+        known,
+        [
+            ("filtered_since".to_owned(), oldest, 2),
+            ("old".to_owned(), newer, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_run_without_a_default_branch_has_no_base_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_at(&dir.path().join("runs.db")).unwrap();
+    let id = store.begin(&Run::unrecorded("demo", "test", &[])).unwrap();
+    record_tests(&store, id, &[("demo", "fails", "failed", 1)]);
+    assert!(store.failed_on_base(id, dir.path()).unwrap().is_empty());
+}

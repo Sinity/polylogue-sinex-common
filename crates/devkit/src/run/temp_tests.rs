@@ -8,7 +8,7 @@ fn managed_scratch_is_the_parent_and_drop_removes_only_our_child() {
     let one = RunTemp::with_roots(unrelated.path(), Some(owner.path())).unwrap();
     let two = RunTemp::with_roots(unrelated.path(), Some(owner.path())).unwrap();
     assert_eq!(one.directory.parent(), Some(owner.path()));
-    assert_eq!(fs::canonicalize(one.path()).unwrap(), one.directory);
+    assert_eq!(fs::canonicalize(one.path()).unwrap(), one.path());
     assert_ne!(one.directory, two.directory);
     fs::write(one.path().join("synthetic"), b"bytes").unwrap();
     let child = one.directory.clone();
@@ -40,43 +40,16 @@ fn invalid_managed_scratch_does_not_escape_to_standalone_storage() {
     assert_eq!(fs::read_dir(inherited.path()).unwrap().count(), 0);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn long_managed_root_keeps_short_sockets_accessible_from_child_processes() {
+fn a_long_managed_root_is_given_to_tests_without_a_link() {
     let owner = tempfile::tempdir().unwrap();
-    let long = owner.path().join("long-job-root-".repeat(12));
+    let long = fs::canonicalize(owner.path())
+        .unwrap()
+        .join("long-job-root-".repeat(12));
     fs::create_dir(&long).unwrap();
     let temp = RunTemp::with_roots(owner.path(), Some(&long)).unwrap();
-    assert_eq!(temp.directory.parent(), Some(long.as_path()));
-    assert!(temp.path().as_os_str().len() < 40);
-    let result = Command::new(env::current_exe().unwrap())
-        .args(["--exact", "run::temp_tests::socket_child", "--nocapture"])
-        .env("DEVKIT_TEST_SOCKET_ROOT", temp.path())
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
-    assert!(temp.directory.join("archive/run/daemon.sock").exists());
-    let child = temp.directory.clone();
-    drop(temp);
-    assert!(!child.exists());
-    assert!(long.exists());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn socket_child() {
-    use std::os::unix::net::UnixListener;
-    let Some(root) = env::var_os("DEVKIT_TEST_SOCKET_ROOT") else {
-        return;
-    };
-    let socket = PathBuf::from(root).join("archive/run/daemon.sock");
-    fs::create_dir_all(socket.parent().unwrap()).unwrap();
-    let _listener = UnixListener::bind(socket).unwrap();
+    assert_eq!(temp.path().parent(), Some(long.as_path()));
+    assert_eq!(fs::canonicalize(temp.path()).unwrap(), temp.path());
 }
 
 #[test]
@@ -89,7 +62,7 @@ fn native_cancellation_fixture() {
     fs::write(
         owner.join("fixture-ready.json"),
         serde_json::json!({
-            "pid": process::id(), "directory": temp.directory, "visible": temp.path(),
+            "pid": process::id(), "directory": temp.directory,
         })
         .to_string(),
     )

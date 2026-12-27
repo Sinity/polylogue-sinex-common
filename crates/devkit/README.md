@@ -21,6 +21,7 @@ and process helpers available without the run recorder or source parser.
 The `runner` feature adds `Run`, result/diagnostic types, changed-test
 selection and local dependency linking. `history` includes `runner`; the
 default `cli` feature includes history, and `bench` includes history too.
+`serve` adds the source watcher and restarts of a development stack.
 Products opt into CLI or runner features in their xtask dependency.
 `cargo xtask check` compiles fixture-only, service-fixture and runner builds
 separately before checking and testing every feature together.
@@ -354,8 +355,8 @@ object:
 | `stage`, `cause`, `details` | the stage that failed or was reached, and what is known about it |
 | `missing` | what the run did not record and who may know it |
 | `next` | commands with their purpose, the first one first |
-| `failed_tests`, `flaky_tests`, `errors` | each failed test with the excerpt that says why and runs at other commits it also failed in; each compiler error |
-| `stages`, `builds`, `selection` | durations; Cargo's fresh and compiled units; what each test step was asked to run, what each package then ran, and selected packages that ran nothing |
+| `failed_tests`, `flaky_tests`, `errors` | each failed test with the excerpt that says why, runs at other commits it also failed in, and in `failed_on_base` the nearest default-branch commit where it had already failed; each compiler error |
+| `stages`, `builds`, `selection` | durations; Cargo's fresh and compiled units and `first_error_ms`, the time to the first compiler error; what each test step was asked to run, what each package then ran, and selected packages that ran nothing |
 
 A signal the process can observe is recorded as `cancelled` with the stage it
 hit. After a SIGKILL or a restart only the last stage begun is known; the job
@@ -446,8 +447,10 @@ wraps a database and a connection.
 `Nextest { tmpfs: true, .. }` gives the tests a `TMPDIR` of their own: a child
 of `DEVKIT_SCRATCH` when the job runner supplies one (and removes it after the
 job, even a killed one), otherwise a child of `/dev/shm`. Tests of real
-filesystem durability use `TEST_DURABLE_TMPDIR`. Nextest 0.9.143 or newer is
-required.
+filesystem durability use `TEST_DURABLE_TMPDIR`. `TMPDIR` is the directory's own
+path, not a link, because code under test may refuse links. A Unix socket's path
+holds at most 107 bytes, so a job runner should supply a short `DEVKIT_SCRATCH`,
+such as a private `/dev/shm`. Nextest 0.9.143 or newer is required.
 
 `devkit::wait::until(what, ready)` blocks until `ready` holds. Every
 wait fails after one shared deadline, 30 seconds times `DEVKIT_WAIT_SCALE` when set (a
@@ -636,6 +639,15 @@ directory; the kernel releases it when the process exits. Source-content
 hashing (shared with schema hashes) detects additions, removals and edits
 while excluding build output. A product supplies service setup, executable
 arguments and a real readiness probe.
+
+With the `serve` feature, `devkit::serve::SourceWatch` watches the inputs of a
+build from before the first one and hashes them again only after a change
+notice, so saving a file unchanged rebuilds nothing. `devkit::serve::Stack`
+runs copies of the built programs. `replace` stops the running stack, starts
+the new build and, when that does not become ready, starts the previous one
+again and says why. A store the new build already changed may be unreadable to
+the previous one; the stack is then down until a build that starts, and the
+product reports it.
 
 ## What a product supplies
 

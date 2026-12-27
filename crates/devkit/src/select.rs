@@ -23,6 +23,9 @@ use std::{
     process::Command,
 };
 
+/// What a change is compared with unless the caller names something else.
+const DEFAULT_BASE: &str = "origin/master";
+
 /// The tests a diff affects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
@@ -833,7 +836,7 @@ fn changed_args(
     default_base: Option<&str>,
 ) -> Result<Narrowed, String> {
     let mut enabled = default_base.is_some();
-    let mut base = default_base.unwrap_or("origin/master").to_owned();
+    let mut base = default_base.unwrap_or(DEFAULT_BASE).to_owned();
     let mut remaining = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -945,6 +948,29 @@ fn intersect_filter(args: &[String], changed: &str) -> Result<Vec<String>, Strin
         result.extend(["-E".into(), changed.into()]);
     }
     Ok(result)
+}
+
+/// The tree and commit of the default branch's commits from where `head`
+/// left it, nearest first.
+#[cfg(feature = "history")]
+pub(crate) fn base_commits(root: &Path, head: &str) -> Result<Vec<(String, String)>, String> {
+    const COMMITS: &str = "--max-count=60";
+    let base = git(root, &["merge-base", head, DEFAULT_BASE])?;
+    let log = git(
+        root,
+        &[
+            "log",
+            "--first-parent",
+            COMMITS,
+            "--format=%T %H",
+            base.trim(),
+        ],
+    )?;
+    Ok(log
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(tree, commit)| (tree.to_owned(), commit.to_owned()))
+        .collect())
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {

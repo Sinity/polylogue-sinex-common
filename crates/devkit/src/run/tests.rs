@@ -305,3 +305,34 @@ fn the_environment_digest_ignores_placement_and_job_identity() {
     );
     assert_ne!(base, digest(&[("CARGO_INCREMENTAL", "0")]));
 }
+
+#[cfg(feature = "history")]
+#[test]
+fn the_first_compiler_error_of_a_build_is_timed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::history::Store::open_at(&dir.path().join("runs.db")).unwrap();
+    let mut run = Run::unrecorded("fixture", "compile", &[]);
+    let id = store.begin(&run).unwrap();
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        r#"
+        say() { printf '{"reason":"compiler-message","package_id":"demo","message":{"level":"%s","rendered":"%s","spans":[]}}\n' "$1" "$2"; }
+        say warning early; sleep 0.2; say error first; sleep 0.4; say error second; exit 101
+    "#,
+    ]);
+    run.capture_cargo_json("compile", &mut command, None)
+        .unwrap_err();
+    let after = run.builds[0].first_error.unwrap();
+    assert!(
+        after >= Duration::from_millis(200) && after < Duration::from_millis(600),
+        "{after:?}"
+    );
+    store.finish(id, &run, Duration::from_secs(1)).unwrap();
+    assert_eq!(
+        store.builds(id).unwrap()[0]["first_error_ms"],
+        after.as_millis() as u64
+    );
+    let summary = run.summary(Duration::ZERO, None, &BaseFailures::new());
+    assert!(summary.contains(", first error after 0."), "{summary}");
+}

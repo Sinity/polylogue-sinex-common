@@ -126,7 +126,7 @@ fn selected_report_keeps_skip_reasons() {
             .filter(|test| test.status != TestStatus::Passed)
             .all(|test| test.output.is_some())
     );
-    let summary = run.summary(Duration::ZERO, None);
+    let summary = run.summary(Duration::ZERO, None, &BaseFailures::new());
     assert!(
         summary
             .contains("1 passed, 0 failed, 0 flaky, 2 skipped (1 by ignore selection, 1 filtered)"),
@@ -158,7 +158,7 @@ fn selected_report_keeps_skip_reasons() {
     .unwrap();
     assert_eq!(run.tests.len(), 0);
     assert!(
-        run.summary(Duration::ZERO, None)
+        run.summary(Duration::ZERO, None, &BaseFailures::new())
             .contains("no outcomes reported")
     );
 }

@@ -125,6 +125,14 @@ CREATE TABLE IF NOT EXISTS builds (
     rebuilt TEXT NOT NULL,
     PRIMARY KEY (run, position)
 );
+-- how long after a build began the compiler reported its first error
+CREATE TABLE IF NOT EXISTS first_errors (
+    run INTEGER NOT NULL REFERENCES runs (id),
+    -- the build's position in `builds`
+    position INTEGER NOT NULL,
+    after_ms INTEGER NOT NULL,
+    PRIMARY KEY (run, position)
+);
 -- what each nextest step was asked to run, as JSON: the final arguments,
 -- the comparison and rerun that narrowed them, and each changed file with
 -- the rule it selected by
@@ -360,6 +368,12 @@ impl Store {
                     serde_json::Value::Array(build.rebuilt.clone()).to_string()
                 ],
             )?;
+            if let Some(after) = build.first_error {
+                tx.execute(
+                    "INSERT INTO first_errors (run, position, after_ms) VALUES (?1, ?2, ?3)",
+                    params![id, position as i64, after.as_millis() as i64],
+                )?;
+            }
         }
         for (position, plan) in run.selections.iter().enumerate() {
             tx.execute(

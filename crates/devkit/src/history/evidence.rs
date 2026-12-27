@@ -3,10 +3,17 @@
 //! scope already passed, and which tests nobody has run. Every answer names
 //! its runs, and says why when there are none. Nothing here skips a test.
 use super::{Level, RunRow, Store, outcomes};
-use crate::{Tree, select::Plan};
+use crate::{
+    Tree,
+    run::{BaseFailure, BaseFailures},
+    select::Plan,
+};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
 
 /// How many recent runs an estimate reads. Each holds its whole test list,
 /// so the bound keeps the answer interactive.
@@ -518,6 +525,74 @@ impl Store {
             .collect()
     }
 
+    /// Which of a run's failed tests had already failed without its change:
+    /// on the default branch at or shortly before the commit the change
+    /// starts from. The nearest commit whose tree a clean run tested decides
+    /// each test, so one fixed since is not named. A merge check's run
+    /// counts, because the merge commit has the tree it tested.
+    pub(crate) fn failed_on_base(&self, run: i64, root: &Path) -> rusqlite::Result<BaseFailures> {
+        let mut found = BaseFailures::new();
+        let Some(row) = self.run(run)? else {
+            return Ok(found);
+        };
+        let mut open: HashMap<(i64, i64), (String, String)> = HashMap::new();
+        for test in self.failures(run)? {
+            if test.status == "failed"
+                && let Some(ids) = outcomes::test_id(&self.conn, &test.binary, &test.name)?
+            {
+                open.insert(ids, (test.binary, test.name));
+            }
+        }
+        // Without the commit or a default branch here there is no base to
+        // compare with, as in a repository of its own.
+        let commits = row
+            .head
+            .as_deref()
+            .and_then(|head| crate::select::base_commits(root, head).ok())
+            .unwrap_or_default();
+        let trees: Vec<&str> = commits.iter().map(|(tree, _)| tree.as_str()).collect();
+        // json_each's key is the commit's distance from the base.
+        let candidates: Vec<(i64, usize)> = self
+            .conn
+            .prepare(
+                "SELECT r.id, min(t.key) FROM runs r JOIN json_each(?1) t ON t.value = r.git_tree
+                 WHERE r.project = ?2 AND r.id < ?3 AND r.dirty IS NULL
+                   AND r.observation_error IS NULL AND r.status IN ('passed', 'failed')
+                 GROUP BY r.id ORDER BY min(t.key), r.id DESC",
+            )?
+            .query_map(
+                params![
+                    serde_json::to_string(&trees).expect("strings serialize"),
+                    row.project,
+                    run
+                ],
+                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as usize)),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        for (earlier, behind) in candidates {
+            if open.is_empty() {
+                break;
+            }
+            for test in self.outcomes(earlier)? {
+                if !executed(test.status) {
+                    continue;
+                }
+                if let Some(name) = open.remove(&(test.binary, test.name))
+                    && test.status == "failed"
+                {
+                    let commit = commits[behind].1.clone();
+                    let failure = BaseFailure {
+                        run: earlier,
+                        commit,
+                        behind,
+                    };
+                    found.insert(name, failure);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Up to three recorded test names containing `text`.
     pub(crate) fn names_like(&self, text: &str) -> rusqlite::Result<Vec<String>> {
         self.conn
@@ -557,11 +632,15 @@ impl Store {
     /// What Cargo reported for each build of a run.
     pub(crate) fn builds(&self, run: i64) -> rusqlite::Result<Vec<Value>> {
         self.conn
-            .prepare("SELECT stage, fresh, rebuilt FROM builds WHERE run = ?1 ORDER BY position")?
+            .prepare(
+                "SELECT stage, fresh, rebuilt, after_ms FROM builds
+                 LEFT JOIN first_errors USING (run, position) WHERE run = ?1 ORDER BY position",
+            )?
             .query_map([run], |row| {
                 Ok(
                     json!({"stage": row.get::<_, String>(0)?, "fresh": row.get::<_, i64>(1)?,
-                    "compiled": super::queries::decode_json(&row.get::<_, String>(2)?)?}),
+                    "compiled": super::queries::decode_json(&row.get::<_, String>(2)?)?,
+                    "first_error_ms": row.get::<_, Option<i64>>(3)?}),
                 )
             })?
             .collect()

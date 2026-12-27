@@ -20,6 +20,8 @@ pg = []
 # A throwaway nats-server with JetStream per run, and a subject prefix per
 # test; links no NATS client.
 nats = []
+# Development stacks that rebuild and restart when a checkout's sources change.
+serve = ["dep:notify"]
 # The machine-wide SQLite history of runs, tests and diagnostics.
 history = ["runner", "dep:rusqlite", "dep:zstd"]
 # Benchmarks: a stratified sample of a corpus drawn once, measured processes
@@ -33,6 +35,7 @@ libc = "0.2"
 signal-hook = "0.3"
 devkit-macros = { path = "../devkit-macros", version = "0.1.0" }
 clap = { version = "4", features = ["derive"], optional = true }
+notify = { version = "8", default-features = false, optional = true }
 quick-xml = { version = "0.38", optional = true }
 rusqlite = { version = ">=0.32, <0.41", features = ["bundled"], optional = true }
 serde_json = "1"
