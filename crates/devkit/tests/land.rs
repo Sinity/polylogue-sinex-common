@@ -17,19 +17,26 @@ interrupt() {
 if [[ "$1 $2" == 'job start' ]]; then
     [[ "$3 $4 $5 $6 $7 $8 $9" == "--project $PWD --snapshot --wait --json exec --" ]]
     [[ "${11} ${12} ${13}" == "land --prefixes $PWD" ]]
-    parent=${14}
-    shift 14
+    parent=${15}
+    shift 15
+    if [[ $CASE == interrupted && ! -f $LAB/retried ]]; then
+        touch "$LAB/retried"
+        echo '{"operation":"exec","terminal":true,"phase":"cancelled","exit_code":130,"task_id":41,"job_id":"interrupted-job"}'
+        exit 4
+    fi
+    code=40
     interrupt prefix
     for sha in "$@"; do
         [[ $(git rev-parse "$sha^") == "$parent" ]]
         git rev-parse "$sha^{tree}" >> "$LAB/prefixes"
         if [[ $CASE == masked ]] || { [[ $CASE == late-prefix ]] && git cat-file -e "$sha:extra" 2>/dev/null; }; then
-            echo '{"operation":"exec","phase":"failed","exit_code":1,"task_id":43,"job_id":"prefix-job"}'
+            printf '{"operation":"exec","terminal":true,"phase":"failed","exit_code":%s,"task_id":43,"job_id":"prefix-job"}' "$code"
             exit 4
         fi
+        code=$((code+1))
         parent=$sha
     done
-    echo '{"operation":"exec","phase":"succeeded","exit_code":0,"task_id":43,"job_id":"prefix-job"}'
+    echo '{"operation":"exec","terminal":true,"phase":"succeeded","exit_code":0,"task_id":43,"job_id":"prefix-job"}'
     exit
 fi
 if [[ "$1 $2" == 'job logs' ]]; then
@@ -90,13 +97,16 @@ pull() {
     if [[ -f $LAB/merged-$number ]]; then
         state=closed merged=true sha="\"$(cat "$LAB/merged-$number")\""
     fi
-    local title=Edit
+    local title='Edit source' auto=null
+    if [[ $CASE == auto ]]; then auto='{}'; fi
+    if [[ $CASE == single-word ]]; then title=Edit; fi
     if [[ $CASE == bare ]]; then title='#123'; fi
-    printf '{"user":{"login":"submitter"},"merged_by":{"login":"forge"},"merged_at":"2000-01-01T04:00:00+04:00","number":%s,"state":"%s","merged":%s,"merge_commit_sha":%s,"draft":%s,"mergeable":true,"title":"%s","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$number" "$state" "$merged" "$sha" "$draft" "$title" "$(head "$number")"
+    printf '{"auto_merge":%s,"user":{"login":"submitter"},"merged_by":{"login":"forge"},"merged_at":"2000-01-01T04:00:00+04:00","number":%s,"state":"%s","merged":%s,"merge_commit_sha":%s,"draft":%s,"mergeable":true,"title":"%s","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$auto" "$number" "$state" "$merged" "$sha" "$draft" "$title" "$(head "$number")"
 }
 case "$1 $2" in
     'pr comment')
-        [[ $3 == 17 && $6 == --body ]]
+        [[ $6 == --body ]]
+        echo "$3" >> "$LAB/comments"
         printf '%s\n' "$7" >> "$LAB/writes" ;;
     'repo view') printf 'owner/sample-project\tmaster\n' ;;
     'api --paginate')
@@ -115,7 +125,12 @@ case "$1 $2" in
                     echo 'error connecting to api.github.com' >&2
                     exit 1
                 fi
-                if [[ $CASE == rescan && -s $LAB/writes ]]; then
+                if [[ $CASE == controllers && ! -e $LAB/second ]]; then
+                    git clone -q "$LAB/origin.git" "$LAB/second"
+                    (cd "$LAB/second" && ! "$TEST_BIN" --exact invoke_land --nocapture >"$LAB/blocked" 2>&1)
+                    grep -q 'landing queue lock' "$LAB/blocked"
+                fi
+                if [[ $CASE == rescan && -s $LAB/writes || $CASE == restage && -f $LAB/merged-18 ]]; then
                     echo 'rescanned' >&2
                     exit 1
                 fi
@@ -128,14 +143,26 @@ case "$1 $2" in
                 fi ;;
             *) exit 2 ;;
         esac ;;
-    'api repos/owner/sample-project/pulls/'*) if [[ $2 == */18 && -f $LAB/merged-17 ]]; then interrupt next; fi; pull "${2##*/}" ;;
+    'api repos/owner/sample-project/pulls/'*)
+        if [[ $2 == */17 && -f $LAB/merged-17 && ( $CASE == delayed || $CASE == restart-delayed ) ]]; then
+            if [[ ! -e $LAB/stale ]]; then
+                touch "$LAB/stale"
+                echo '{"merged":false}'
+                exit
+            fi
+            interrupt delayed
+        fi
+        if [[ $2 == */18 && -f $LAB/merged-17 ]]; then interrupt next; fi; pull "${2##*/}" ;;
     'api repos/owner/sample-project/branches/master/protection/required_status_checks')
         echo '{"contexts":["local-check"]}' ;;
     'api --method')
         echo "$*" >> "$LAB/writes"
         if [[ $3 == POST ]]; then
+            if [[ $6 == state=pending ]]; then
+                echo '{"state":"pending"}'
+                exit
+            fi
             [[ $4 == repos/owner/sample-project/statuses/* && $6 == state=success && $8 == context=local-check ]]
-            interrupt status
             description=${10}
             if [[ $CASE == push && ! -f $LAB/pushed ]]; then
                 touch "$LAB/pushed"
@@ -144,6 +171,7 @@ case "$1 $2" in
                 git -C "$LAB/publisher" push -q origin master
             fi
             printf '%s' "${description#description=}" > "$LAB/status"
+            interrupt status
             if [[ $CASE == lost-status || $CASE == wrong-status ]]; then
                 exit 1
             fi
@@ -157,7 +185,7 @@ case "$1 $2" in
                 echo 'gh: Changes must be made through the merge queue (HTTP 405)' >&2
                 exit 1
             fi
-            if [[ $CASE == recomputing && $number == 18 && ! -e $LAB/retried ]]; then
+            if [[ ( $CASE == recomputing || $CASE == restage ) && $number == 18 && ! -e $LAB/retried ]]; then
                 touch "$LAB/retried"
                 echo 'gh: Base branch was modified. Review and try the merge again. (HTTP 405)' >&2
                 exit 1
@@ -169,12 +197,17 @@ case "$1 $2" in
                 git push -q origin master
             fi
             git merge --squash "${8#sha=}" >&2
-            [[ ${10} == "commit_title=Edit (#$number)" ]]
+            [[ ${10} == "commit_title=Edit source (#$number)" ]]
             git commit -qm "${10#commit_title=}" -m "Co-authored-by: Peer <peer@example.org>"
+            if [[ $CASE == late-accept ]]; then
+                git rev-parse HEAD > "$LAB/late"
+                echo 'gh: Bad Gateway (HTTP 502)' >&2
+                exit 1
+            fi
             git push -q origin master
             git rev-parse HEAD > "$LAB/merged-$number"
             interrupt accepted
-            if [[ $CASE == lost-merge ]]; then exit 1; fi
+            if [[ $CASE == lost-merge || $CASE == delayed || $CASE == restart-delayed ]]; then exit 1; fi
             if [[ $CASE == wrong-sha ]]; then printf '{"merged":true,"sha":"%s"}' "$NEW_HEAD"; exit; fi
             printf '{"merged":true,"sha":"%s"}\n' "$(git rev-parse HEAD)"
         fi ;;
@@ -301,6 +334,8 @@ fn exercise(case: &str) {
                 | "race"
                 | "wrong-sha"
                 | "recomputing"
+                | "restage"
+                | "interrupted"
                 | "peer"
                 | "refused"
                 | "moved"
@@ -338,7 +373,7 @@ fn exercise(case: &str) {
     fs::write(controller.join("change"), "uncommitted").unwrap();
     let args = if case == "draft" {
         ["--verify", "17"]
-    } else if case == "rescan" {
+    } else if matches!(case, "rescan" | "restage") {
         ["--queue", ""]
     } else {
         ["--queue", "--once"]
@@ -349,6 +384,7 @@ fn exercise(case: &str) {
             .current_dir(&controller)
             .env("HOME", &lab)
             .env("LAB", &lab)
+            .env("TEST_BIN", env::current_exe().unwrap())
             .env("CASE", case)
             .env("AGENTCTL_JOB_ID", "queue-fixture")
             .env("PATH", &path)
@@ -369,7 +405,17 @@ fn exercise(case: &str) {
         fs::read_to_string(controller.join("change")).unwrap(),
         "uncommitted"
     );
-    if case == "bare" {
+    if case == "auto" {
+        assert!(
+            result.status.success() && writes.contains("Disable auto-merge"),
+            "{stderr} {writes}"
+        );
+        assert!(run().status.success());
+        assert_eq!(fs::read_to_string(lab.join("comments")).unwrap(), "17\n");
+        assert_eq!(tip, base);
+        return;
+    }
+    if matches!(case, "bare" | "single-word") {
         assert!(stderr.contains("descriptive title required"), "{stderr}");
         assert_eq!(tip, base);
         assert!(writes.is_empty());
@@ -391,16 +437,11 @@ fn exercise(case: &str) {
             "{case} {stderr}"
         );
         let restarted = run();
-        if case == "restart-intent" {
-            assert!(String::from_utf8_lossy(&restarted.stderr).contains("interrupted merge"));
-            assert!(run().status.success());
-        } else {
-            assert!(
-                restarted.status.success(),
-                "{case} {}",
-                String::from_utf8_lossy(&restarted.stderr)
-            );
-        }
+        assert!(
+            restarted.status.success(),
+            "{case} {}",
+            String::from_utf8_lossy(&restarted.stderr)
+        );
         assert_eq!(receipts(), 2, "{case}");
         assert_eq!(git(origin, &["rev-parse", "master~2"]), base);
         let all = fs::read_to_string(lab.join("writes")).unwrap();
@@ -414,6 +455,41 @@ fn exercise(case: &str) {
         return;
     }
     match case {
+        "late-accept" => {
+            assert!(
+                !result.status.success() && stderr.contains("502"),
+                "{stderr}"
+            );
+            assert!(writes.contains("state=pending"));
+            assert_eq!(
+                db().query_row("SELECT outcome FROM landings", [], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                "not merged"
+            );
+            git(publisher, &["push", "-q", "origin", "master"]);
+            fs::rename(lab.join("late"), lab.join("merged-17")).unwrap();
+            let next = run();
+            assert!(
+                next.status.success(),
+                "{}",
+                String::from_utf8_lossy(&next.stderr)
+            );
+            assert_eq!(receipts(), 1);
+            assert_eq!(
+                merged(&fs::read_to_string(lab.join("writes")).unwrap()),
+                ["17"]
+            );
+            return;
+        }
+        "restage" => {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(merged(&writes), ["17", "18", "18"]);
+            assert_eq!(checks.lines().count(), 2);
+            assert!(stderr.contains("base modified") && writes.contains("state=pending"));
+            assert_eq!(receipts(), 2);
+            return;
+        }
         "masked" | "late-prefix" => {
             assert!(
                 !result.status.success() && stderr.contains("failed"),
@@ -427,8 +503,26 @@ fn exercise(case: &str) {
                     .count(),
                 if case == "masked" { 1 } else { 2 }
             );
-            assert!(writes.is_empty());
+            assert!(!writes.contains("statuses/") && writes.contains("type check"));
             assert_eq!(tip, base);
+            assert_eq!(
+                fs::read_to_string(lab.join("comments")).unwrap().trim(),
+                if case == "masked" { "17" } else { "18" }
+            );
+            if case == "masked" {
+                assert!(run().status.success());
+                assert_eq!(
+                    merged(&fs::read_to_string(lab.join("writes")).unwrap()),
+                    ["18"]
+                );
+                assert_eq!(
+                    fs::read_to_string(lab.join("checks"))
+                        .unwrap()
+                        .lines()
+                        .count(),
+                    2
+                );
+            }
             return;
         }
         "push" | "stale" => {
@@ -443,6 +537,9 @@ fn exercise(case: &str) {
             );
             assert!(merged(&writes).is_empty());
             assert_eq!(receipts(), 0);
+            if case == "push" {
+                assert!(writes.contains("state=pending"));
+            }
             return;
         }
         "tree" | "parent" | "race" | "wrong-sha" => {
@@ -538,7 +635,10 @@ fn exercise(case: &str) {
                 1
             }
         );
-        let statuses: Vec<_> = writes.lines().filter(|l| l.contains("statuses/")).collect();
+        let statuses: Vec<_> = writes
+            .lines()
+            .filter(|l| l.contains("state=success"))
+            .collect();
         assert!(!writes.contains("sent back"), "{writes}");
         assert!(
             statuses.iter().all(|l| checks
@@ -586,7 +686,7 @@ fn exercise(case: &str) {
                 intent["sources"][0]["parents"][0],
                 git(origin, &["rev-parse", &format!("{head}^")])
             );
-            assert_eq!(actual["title"], "Edit (#17)");
+            assert_eq!(actual["title"], "Edit source (#17)");
             assert_eq!(actual["verified"], true);
             assert_eq!(actual["coauthors"][0], "Peer <peer@example.org>");
             assert_eq!(actual["author"]["name"], "Fixture");
@@ -700,7 +800,7 @@ fn invoke_land() {
             assert!(devkit::land::run(&args).is_err());
             return;
         }
-        if env::var("CASE").unwrap() == "rescan" {
+        if matches!(env::var("CASE").unwrap().as_str(), "rescan" | "restage") {
             let start = std::time::Instant::now();
             let error = devkit::land::run(&args).unwrap_err();
             assert!(error.contains("rescanned"), "{error}");
@@ -838,12 +938,13 @@ fn reject_wrong_parent() {
 #[test]
 fn reject_bare_subject() {
     exercise("bare");
+    exercise("single-word");
 }
 
 #[test]
 fn restart_at_each_publication_boundary() {
     for phase in [
-        "check", "prefix", "status", "intent", "accepted", "commit", "reviews", "next",
+        "delayed", "check", "prefix", "status", "intent", "accepted", "commit", "reviews", "next",
     ] {
         exercise(&format!("restart-{phase}"));
     }
@@ -861,4 +962,30 @@ fn a_push_inside_the_merge_is_detected_before_the_next_member() {
 #[test]
 fn a_different_reply_sha_stops_the_batch() {
     exercise("wrong-sha");
+}
+
+#[test]
+fn auto_merge_is_excluded_with_one_notice() {
+    exercise("auto");
+}
+#[test]
+fn controllers_in_separate_clones_exclude_each_other() {
+    exercise("controllers");
+}
+#[test]
+fn a_delayed_merge_is_confirmed_after_an_open_read() {
+    exercise("delayed");
+}
+#[test]
+fn the_long_running_queue_restages_after_refusal() {
+    exercise("restage");
+}
+#[test]
+fn a_cancelled_prefix_job_retries_once() {
+    exercise("interrupted");
+}
+
+#[test]
+fn a_merge_after_the_observation_window_updates_the_original_attempt() {
+    exercise("late-accept");
 }

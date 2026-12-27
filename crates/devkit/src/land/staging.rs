@@ -122,7 +122,16 @@ impl CheckedBatch {
     /// merged and keeps its title, description, author and co-authors. Every
     /// step must produce the tree of the checked chain, so the last one is the
     /// tested tree. Returns whether anything landed.
-    pub fn merge(&self, cycle: &Cycle<'_>, members: &[Pull]) -> Result<bool, String> {
+    pub fn merge(
+        &self,
+        cycle: &Cycle<'_>,
+        members: &[Pull],
+        failures: Vec<String>,
+    ) -> Result<super::Outcome, String> {
+        let mut outcome = super::Outcome {
+            failures,
+            ..Default::default()
+        };
         protection(cycle.repo, cycle.branch)?;
         let range = format!("{}..{}", self.batch.base, self.batch.sha);
         let staged = git(&["rev-list", "--reverse", &range])?;
@@ -130,7 +139,38 @@ impl CheckedBatch {
         if staged.len() != self.batch.indices.len() {
             return Err(format!("{range} does not hold one squash per member"));
         }
-        let prefix_job = super::prefix::check(cycle.base, &staged)?.map(|job| job.to_string());
+        let prefix_job = match super::prefix::check(cycle.base, &staged)? {
+            super::prefix::Check::Passed(job) => job.map(|j| j.to_string()),
+            super::prefix::Check::Failed(index, job) => {
+                let i = self.batch.indices[index];
+                let p = &members[i];
+                let summary = format!(
+                    "Adding #{} to the staged group failed the prefix type check in job {job}.",
+                    p.number
+                );
+                if cycle.unchanged(members, &self.batch.indices, cycle.base)? {
+                    let text = format!(
+                        "<!-- land-queue sent back {} -->\n{summary} Base `{}`. Push a new head to requeue.",
+                        p.head, cycle.base
+                    );
+                    cmd(
+                        "gh",
+                        &[
+                            "pr",
+                            "comment",
+                            &p.number.to_string(),
+                            "-R",
+                            cycle.repo,
+                            "--body",
+                            &text,
+                        ],
+                    )?;
+                }
+                outcome.failures.push(summary);
+                outcome.advanced = true;
+                return Ok(outcome);
+            }
+        };
         let check = &self.check;
         let mut parent = self.batch.base.clone();
         let order: Vec<_> = self
@@ -155,18 +195,39 @@ impl CheckedBatch {
                     "land: #{} or {} changed before merging",
                     p.number, cycle.branch
                 );
-                return Ok(parent != self.batch.base);
-            }
-            gate::publish(cycle.repo, &p.head, check, &scope)?;
-            protection(cycle.repo, cycle.branch)?;
-            if !cycle.unchanged(members, &[i], &parent)? {
-                return Err("base or ready heads changed after status".into());
+                return Ok(outcome);
             }
             let attempt = receipt::Attempt::begin(cycle.repo, cycle.branch, p, intent)?;
-            parent = attempt.observe(squash_merge(cycle, p, &subject))?;
+            let reply = (|| {
+                gate::publish(cycle.repo, &p.head, check, &scope)?;
+                protection(cycle.repo, cycle.branch)?;
+                if !cycle.unchanged(members, &[i], &parent)? {
+                    return Err("base or ready heads changed after status".into());
+                }
+                squash_merge(cycle, p, &subject)
+            })();
+            let error = reply.as_ref().err().cloned();
+            let Some(sha) = attempt.observe(reply, cycle.branch)? else {
+                let reason = error.ok_or("unconfirmed landing")?;
+                outcome.refusal = Some(if reason.contains("Base branch was modified") {
+                    "base modified"
+                } else if reason.contains("not mergeable") {
+                    "mergeability"
+                } else if reason.contains("HTTP 405") {
+                    "other 405"
+                } else if reason.contains("HTTP 409") {
+                    "head conflict"
+                } else {
+                    "unconfirmed or changed inputs"
+                });
+                outcome.failures.push(reason);
+                return Ok(outcome);
+            };
+            parent = sha;
+            outcome.advanced = true;
             println!("merged #{} at {parent}, verified tree {tree}", p.number);
         }
-        Ok(true)
+        Ok(outcome)
     }
 }
 

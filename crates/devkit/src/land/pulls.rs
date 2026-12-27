@@ -35,6 +35,16 @@ pub(super) fn ready(
     numbers: &[u64],
     verify: bool,
 ) -> Result<Vec<Pull>, String> {
+    list(repo, branch, numbers, verify, false)
+}
+
+pub(super) fn list(
+    repo: &str,
+    branch: &str,
+    numbers: &[u64],
+    verify: bool,
+    notify: bool,
+) -> Result<Vec<Pull>, String> {
     let rows = if numbers.is_empty() {
         pages(&format!(
             "repos/{repo}/pulls?state=open&sort=created&direction=asc&per_page=100"
@@ -56,11 +66,36 @@ pub(super) fn ready(
             .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("invalid head SHA")?;
         let marker = format!("<!-- land-queue sent back {head} -->");
-        if pages(&format!(
+        let comments = pages(&format!(
             "repos/{repo}/issues/{number}/comments?per_page=100"
-        ))?
-        .iter()
-        .any(|c| {
+        ))?;
+        if !pr["auto_merge"].is_null() {
+            let notice = format!("<!-- land-queue auto-merge {head} -->");
+            if notify
+                && !comments.iter().any(|c| {
+                    c["body"]
+                        .as_str()
+                        .is_some_and(|body| body.starts_with(&notice))
+                })
+            {
+                super::cmd(
+                    "gh",
+                    &[
+                        "pr",
+                        "comment",
+                        &number.to_string(),
+                        "-R",
+                        repo,
+                        "--body",
+                        &format!(
+                            "{notice}\nDisable auto-merge before submitting this change to the landing queue."
+                        ),
+                    ],
+                )?;
+            }
+            continue;
+        }
+        if comments.iter().any(|c| {
             c["body"]
                 .as_str()
                 .is_some_and(|body| body.starts_with(&marker))
@@ -69,7 +104,14 @@ pub(super) fn ready(
             continue;
         }
         let title = pr["title"].as_str().ok_or("missing title")?.trim();
-        if title.contains(['\n', '\r']) || !title.chars().any(char::is_alphabetic) {
+        if title.contains(['\n', '\r'])
+            || title
+                .split_whitespace()
+                .filter(|w| w.chars().any(char::is_alphabetic))
+                .take(2)
+                .count()
+                < 2
+        {
             eprintln!("left out #{number}: descriptive title required");
             continue;
         }

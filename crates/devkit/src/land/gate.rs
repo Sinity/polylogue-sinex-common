@@ -207,5 +207,39 @@ pub(super) fn publish(repo: &str, head: &str, check: &Check, scope: &Value) -> R
     Ok(())
 }
 
+// Do not overwrite another publisher's newer result.
+pub(super) fn withdraw(repo: &str, head: &str, intent: &Value, reason: &str) -> Result<(), String> {
+    let combined = super::api(&format!("repos/{repo}/commits/{head}/status"))?;
+    let expected = description(
+        intent["digest"].as_str().ok_or("missing digest")?,
+        &intent["scope"],
+    );
+    if combined["sha"] != head {
+        return Err("unexpected status head".into());
+    }
+    if combined["statuses"].as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r["context"] == CONTEXT && r["state"] == "success" && r["description"] == expected
+        })
+    }) {
+        cmd(
+            "gh",
+            &[
+                "api",
+                "--method",
+                "POST",
+                &format!("repos/{repo}/statuses/{head}"),
+                "-f",
+                "state=pending",
+                "-f",
+                &format!("context={CONTEXT}"),
+                "-f",
+                &format!("description={reason}. Waiting for a fresh landing check."),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

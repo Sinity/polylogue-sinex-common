@@ -225,8 +225,8 @@ Run `cargo xtask land NUMBER` to check and land one ready pull request.
 `--verify NUMBER` checks a head (including a draft) and posts its status
 without merging. `--dry-run` builds the proposal without checks or writes
 to GitHub. `--queue` takes up to eight ready same-repository changes,
-oldest first. `--once` stops after one cycle. A Git directory lock keeps
-two controllers from landing in the same checkout. After a confirmed advance
+oldest first. `--once` stops after one cycle. A lock beside the history database
+excludes concurrent controllers for the same repository across local clones. After a confirmed advance
 the queue immediately reads the next batch, even when an earlier group
 failed. Without progress it waits one minute. Transient connection and
 gateway errors on reads get two retries with backoff. They never count
@@ -280,8 +280,16 @@ each intermediate tree in order in a private clone, reusing one Cargo target.
 It runs the product’s `xtask compile --tests` on affected packages, including
 dependents, or on the workspace when selection is broad or empty. This adds
 up to N−1 type checks for N requests. A failure stops the batch before
-publication. The queue records the prefix job separately from the signed
-combined check.
+publication. The queue names the first failing addition on its PR and
+restages the other requests for a new combined check. An interrupted prefix
+job gets one retry. A second interruption stops the controller. The prefix
+job is recorded separately from the signed combined check.
+
+The controller checkout owns one persistent Cargo target under
+`$CARGO_TARGET_DIR/prefixes` (or `target/prefixes`). It is shared across
+cycles, isolated from the verification slot’s ordinary builds and retired
+with the controller checkout’s managed target. Each job owns a disposable
+clone in scratch.
 
 A refusal can leave a type-checked prefix public until a later cycle lands
 the rest. Only the combined tree passed the merge gate. Type checking
@@ -289,18 +297,28 @@ includes test code but does not link or run it. A prefix can therefore
 fail at runtime, fail to link or fail a test. As with other failures
 discovered by scheduled checks on the default branch, fix these forward.
 
-The queue skips titles without letters and supplies the squash subject.
+The queue requires two words with letters and supplies the squash subject.
+It skips PRs with auto-merge enabled and explains why on the PR.
 GitHub supplies the body and authorship. The controller rechecks protection,
 the head, title and base before requesting each merge. GitHub enforces the
 head but offers no expected-base argument for this request. Use a single
 publisher. A competing push inside the request can only be detected afterward.
 A refusal, unexpected result or change of base stops publication. The next
-cycle stages open changes on the observed tip. Never retry a PUT in place.
+cycle stages open changes on the observed tip. The continuous queue counts
+refusals by reason and stops after three consecutive refused batches.
+It never retries a PUT in place.
 
 The devkit history database records each merge attempt in `landings`.
 `intent` holds the scope, title, source commits, parents, authors, author
-dates, committers, controller and check job identities and digests. A pending row precedes the request. Before selecting more work
-the controller reconciles any pending row with the PR and actual commit.
+dates, committers, controller and check job identities and digests.
+A missing `controller_job` marks an older record. A null value means the
+controller ran outside AgentCTL. A pending row precedes the success status.
+On a stop the queue marks its own current success pending again if the PR
+has not merged. It checks uncertain requests again after one, two and four
+seconds before recording the observed state. Only a stable, open PR at the
+expected head and parent can be recorded as not merged after that wait.
+The next cycles recheck uncertain requests for late merges until another
+attempt takes over. A definite refusal ends the attempt immediately.
 `observation` includes the parent, tree, commit, actual subject, authorship,
 reviews and GitHub signature verdict. Use GitHub’s `merged_at` for integration
 time. The observed ref and `observed_ms` describe a separate local read,

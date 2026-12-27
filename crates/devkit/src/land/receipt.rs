@@ -1,8 +1,8 @@
 //! Write the intent before PUT. A controller that lost the reply (or died
 //! before recording it) reconciles this same row before listing open PRs.
-use super::{Pull, api, git, pulls, tip};
+use super::{Pull, api, gate, git, pulls, tip};
 use crate::history::Store;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -71,6 +71,22 @@ pub(super) fn sources(base: &str, p: &Pull) -> Result<Value, String> {
     Ok(json!(commits))
 }
 
+pub(super) fn lock(repo: &str) -> Result<std::fs::File, String> {
+    let _store = open()?;
+    let path = Store::path().with_file_name(format!(
+        "landing-{}.lock",
+        blake3::hash(repo.to_ascii_lowercase().as_bytes())
+    ));
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|e| format!("landing queue lock for {repo}: {e}"))?;
+    Ok(file)
+}
+
 pub(super) struct Attempt {
     store: Store,
     id: i64,
@@ -98,7 +114,7 @@ impl Attempt {
 
     fn finish(&self, outcome: &str, data: Value) -> Result<(), String> {
         let changed = self.store.connection().execute(
-            "UPDATE landings SET outcome=?,observation=?,recorded_ms=?,sha=COALESCE(?,sha) WHERE id=? AND outcome IS NULL",
+            "UPDATE landings SET outcome=?,observation=?,recorded_ms=?,sha=COALESCE(?,sha) WHERE id=? AND (outcome IS NULL OR outcome IN ('unconfirmed','not merged'))",
             params![outcome,data.to_string(),now(),data["sha"].as_str(),self.id]).map_err(|e| e.to_string())?;
         if changed != 1 {
             return Err("landing already settled".into());
@@ -106,7 +122,20 @@ impl Attempt {
         Ok(())
     }
 
-    pub fn observe(&self, reply: Result<String, String>) -> Result<String, String> {
+    pub fn observe(
+        &self,
+        reply: Result<String, String>,
+        branch: &str,
+    ) -> Result<Option<String>, String> {
+        self.reconcile(reply, branch, false)
+    }
+
+    fn reconcile(
+        &self,
+        reply: Result<String, String>,
+        default_branch: &str,
+        follow_up: bool,
+    ) -> Result<Option<String>, String> {
         let scope = &self.intent["scope"];
         let repo = scope["repo"].as_str().ok_or("missing repository")?;
         let branch = scope["branch"].as_str().ok_or("missing branch")?;
@@ -120,12 +149,58 @@ impl Attempt {
                 )
                 .map_err(|e| e.to_string())?;
         }
-        let pr = api(&format!("repos/{repo}/pulls/{number}"))?;
-        if pr["merged"] == false
-            && let Err(error) = &reply
-        {
-            self.finish("not merged", json!({"error":error,"state":pr["state"]}))?;
-            return Err(error.clone());
+        let path = format!("repos/{repo}/pulls/{number}");
+        let mut pr = api(&path)?;
+        let reason = reply
+            .as_ref()
+            .err()
+            .map(String::as_str)
+            .unwrap_or("accepted");
+        let refused = reason.contains("HTTP 405")
+            || reason.contains("HTTP 409")
+            || reason.starts_with("merge refused for #");
+        if !refused && !follow_up {
+            // A lost response can precede visibility at the read endpoint.
+            for delay in [1, 2, 4] {
+                if pr["merged"] == true {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(delay));
+                pr = api(&path)?;
+            }
+        }
+        let renamed = branch != default_branch;
+        if pr["merged"] == false && reply.is_err() {
+            if follow_up {
+                return Ok(None);
+            }
+            let head = scope["head"].as_str().ok_or("missing head")?;
+            let stable = !renamed
+                && pr["state"] == "open"
+                && pr["head"]["sha"] == head
+                && pr["base"]["ref"] == branch
+                && tip(branch)? == scope["parent"];
+            gate::withdraw(
+                repo,
+                head,
+                &self.intent,
+                if refused {
+                    "Merge refused"
+                } else if !stable {
+                    "Landing inputs changed"
+                } else {
+                    "Merge not confirmed"
+                },
+            )?;
+            let disposition = if refused {
+                "refused"
+            } else if stable {
+                "not merged"
+            } else {
+                "unconfirmed"
+            };
+            self.finish(disposition,json!({"error":reason,"state":pr["state"],"head":pr["head"]["sha"],"stable":stable}))?;
+            return Ok(None);
         }
         if pr["merged"] != true {
             return Err(format!("unconfirmed merge of #{number}"));
@@ -143,7 +218,7 @@ impl Attempt {
                 })
             })
             .collect::<Vec<_>>();
-        let current = tip(branch)?;
+        let current = tip(default_branch)?;
         let observed = now();
         let message = landed["message"].as_str().ok_or("missing merge message")?;
         let title = message.lines().next().unwrap_or_default();
@@ -155,7 +230,7 @@ impl Attempt {
             .collect();
         let valid = reply.as_ref().ok().is_none_or(|s| s == sha)
             && pr["head"]["sha"] == scope["head"]
-            && pr["base"]["ref"] == branch
+            && (pr["base"]["ref"] == branch || (renamed && pr["base"]["ref"] == default_branch))
             && landed["sha"] == sha
             && landed["tree"]["sha"] == scope["tree"]
             && landed["parents"]
@@ -169,7 +244,7 @@ impl Attempt {
             "coauthors":coauthors,
             "reviews":reviews,"parents":landed["parents"],"tree":landed["tree"]["sha"],
             "verified":landed["verification"]["verified"],"reason":landed["verification"]["reason"],
-            "ref":current,"observed_ms":observed
+            "ref":current,"observed_branch":default_branch,"observed_ms":observed
         }))?;
         if !valid {
             return Err(format!(
@@ -179,38 +254,45 @@ impl Attempt {
         if current != sha {
             return Err(format!("{branch} moved after #{number}"));
         }
-        Ok(sha.to_owned())
+        Ok(Some(sha.to_owned()))
     }
 }
 
 pub(super) fn recover(repo: &str, branch: &str) -> Result<(), String> {
     let store = open()?;
-    let pending = store
+    // Keep an eye on an uncertain PUT even after the bounded wait. A
+    // fresher intent for this same PR takes over reconciliation.
+    let rows = store
         .connection()
-        .query_row(
-            "SELECT id, intent, sha, branch FROM landings WHERE repo=? AND outcome IS NULL",
-            [repo],
-            |r| {
+        .prepare(
+            "SELECT id,intent,sha,outcome FROM landings l WHERE repo=? AND
+         (outcome IS NULL OR (outcome IN ('not merged','unconfirmed') AND NOT EXISTS
+         (SELECT 1 FROM landings n WHERE n.repo=l.repo AND n.number=l.number AND n.id>l.id)))
+         ORDER BY id DESC",
+        )
+        .and_then(|mut q| {
+            q.query_map([repo], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?,
-                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
-            },
-        )
-        .optional()
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
         .map_err(|e| e.to_string())?;
-    if let Some((id, intent, sha, expected)) = pending {
-        if expected != branch {
-            return Err("default branch changed during landing".into());
-        }
+    for (id, intent, sha, outcome) in rows {
         let attempt = Attempt {
-            store,
+            store: open()?,
             id,
             intent: serde_json::from_str(&intent).map_err(|e| e.to_string())?,
         };
-        attempt.observe(sha.ok_or_else(|| "interrupted merge; restage on next cycle".into()))?;
+        attempt.reconcile(
+            sha.ok_or_else(|| "interrupted before confirmation".into()),
+            branch,
+            outcome.is_some(),
+        )?;
     }
     Ok(())
 }

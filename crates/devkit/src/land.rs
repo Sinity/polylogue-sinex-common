@@ -7,11 +7,11 @@
 //! broken default branch still admits its fix. The scheduled full suites on
 //! the default branch catch what the selection leaves out.
 use serde_json::Value;
-use std::{fs::File, process::Command, thread, time::Duration};
+use std::{process::Command, thread, time::Duration};
 
 mod failure;
 mod gate;
-mod prefix;
+pub(crate) mod prefix;
 mod pulls;
 mod receipt;
 mod staging;
@@ -133,11 +133,6 @@ fn tip(branch: &str) -> Result<String, String> {
 
 /// Run in the repository root. Verification can qualify a draft but never merge it.
 pub fn run(args: &[String]) -> Result<(), String> {
-    if let [mode, source, base, prefixes @ ..] = args
-        && mode == "--prefixes"
-    {
-        return prefix::compile(std::path::Path::new(source), base, prefixes);
-    }
     let usage =
         "usage: cargo xtask land [--dry-run | --verify] NUMBER | --queue [--once] [--dry-run]";
     let (mut number, mut queue, mut once, mut dry, mut verify) = (None, false, false, false, false);
@@ -168,21 +163,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ],
     )?;
     let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
-    let queue_lock = if dry || verify {
+    let _queue_lock = if dry {
         None
     } else {
-        let dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        let file = File::open(&dir).map_err(|e| e.to_string())?;
-        file.try_lock()
-            .map_err(|e| format!("landing queue lock for {dir}: {e}"))?;
-        Some(file)
+        Some(receipt::lock(repo)?)
     };
-    if queue_lock.is_some() {
-        receipt::recover(repo, branch)?;
-    }
     let numbers = number.into_iter().collect::<Vec<_>>();
+    let mut consecutive = 0;
+    let mut reasons = std::collections::BTreeMap::new();
     loop {
-        let members = pulls::ready(repo, branch, &numbers, verify)?;
+        if !dry && !verify {
+            receipt::recover(repo, branch)?;
+        }
+        let members = pulls::list(repo, branch, &numbers, verify, !dry && !verify)?;
         if members.is_empty() && number.is_some() {
             return Err("pull request not ready or already sent back".into());
         }
@@ -194,18 +187,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
             batch(repo, branch, members, dry, verify)?
         };
         if once || dry || number.is_some() {
-            drop(queue_lock);
             return if outcome.failures.is_empty() {
                 Ok(())
             } else {
                 Err(outcome.failures.join("\n"))
             };
         }
+        if let Some(reason) = outcome.refusal {
+            consecutive += 1;
+            *reasons.entry(reason).or_insert(0u64) += 1;
+            eprintln!("landing refusals by reason: {reasons:?}");
+            if consecutive >= 3 {
+                return Err(format!("three consecutive refused batches: {reasons:?}"));
+            }
+        } else {
+            consecutive = 0;
+        }
         for failure in outcome.failures {
             eprintln!("land: {failure}");
         }
         println!("land: cycle complete");
-        if !outcome.advanced {
+        if !outcome.advanced && consecutive == 0 {
             thread::sleep(Duration::from_secs(60));
         }
     }
@@ -215,6 +217,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 struct Outcome {
     advanced: bool,
     failures: Vec<String>,
+    refusal: Option<&'static str>,
 }
 
 fn batch(
@@ -239,6 +242,7 @@ fn batch(
     if accepted.is_empty() {
         return Ok(Outcome {
             advanced: false,
+            refusal: None,
             failures: vec!["no clean merge".into()],
         });
     }
@@ -271,6 +275,7 @@ fn batch(
             )?;
             return Ok(Outcome {
                 advanced: false,
+                refusal: None,
                 failures: vec![cycle.reject(p, &check, &failure.summary)?],
             });
         }
@@ -391,10 +396,7 @@ impl Cycle<'_> {
                     failures.push("base or ready heads changed during staging".into());
                     break;
                 }
-                return Ok(Outcome {
-                    advanced: result.merge(self, members)?,
-                    failures,
-                });
+                return result.merge(self, members, failures);
             }
 
             let failure = result.diagnose(self.base)?;
@@ -419,6 +421,7 @@ impl Cycle<'_> {
         }
         Ok(Outcome {
             advanced: false,
+            refusal: None,
             failures,
         })
     }
