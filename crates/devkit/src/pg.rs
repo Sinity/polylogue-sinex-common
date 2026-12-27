@@ -9,7 +9,8 @@
 //!   listens on TCP, so nothing collides across checkouts. PostgreSQL refuses
 //!   to run as root, so a cluster started by root (cloud VMs, containers)
 //!   runs as `nobody`, with a superuser named `root`: root's clients connect
-//!   exactly as they would to a cluster of their own.
+//!   exactly as they would to a cluster of their own. [`Server::open`] runs a
+//!   cluster whose files stay where the caller wants them.
 //! - **Schema databases.** A project's schema is identified by a hash of its
 //!   sources ([`schema_hash`]). [`Server::ensure_schema`] builds
 //!   `<project>_template_<hash>` once, by running the project's bootstrap,
@@ -28,8 +29,8 @@
 //!   and compilers and editors hold connections.
 //!
 //! PostgreSQL's tools (`postgres`, `initdb`, `pg_ctl`, `psql`) must be on PATH.
-//! Everything here is disposable: losing it costs a rebuild of the schema
-//! databases.
+//! Except in a cluster [`Server::open`] keeps, everything here is disposable:
+//! losing it costs a rebuild of the schema databases.
 use std::{
     env, fs,
     os::unix::process::CommandExt,
@@ -120,12 +121,23 @@ impl Server {
     /// Starts a throwaway cluster on tmpfs, without fsync, stopped and
     /// removed when the returned value is dropped.
     pub fn start(options: &ClusterOptions) -> Result<Self> {
-        let base = if Path::new("/dev/shm").is_dir() {
-            PathBuf::from("/dev/shm")
-        } else {
-            env::temp_dir()
-        };
-        Self::start_in(options, &base)
+        Self::start_in(options, &shared_memory())
+    }
+
+    /// Starts the cluster whose files are in `data`, creating it there first
+    /// when the directory does not exist. Dropping the value, or the end of
+    /// this process, stops the server and leaves the files. The stop is
+    /// immediate, so commits are synchronous here: each one is on disk before
+    /// it is acknowledged. PostgreSQL refuses a cluster that another server
+    /// has open.
+    pub fn open(options: &ClusterOptions, data: &Path) -> Result<Self> {
+        if crate::owner::running_as_root() {
+            // `nobody`, which would run the server, cannot reach a directory
+            // private to root.
+            return Err("a kept PostgreSQL cluster cannot run as root".into());
+        }
+        let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
+        Self::launch(options, &shared_memory(), Some(&data))
     }
 
     /// Starts a throwaway cluster on the chosen filesystem. The directory
@@ -133,6 +145,13 @@ impl Server {
     /// the caller is root, `nobody` must be able to reach it. The cluster is
     /// stopped and removed when the server is dropped.
     pub(crate) fn start_in(options: &ClusterOptions, base: &Path) -> Result<Self> {
+        Self::launch(options, base, None)
+    }
+
+    /// The server's own directory under `base` holds its socket, log and
+    /// `data`: the cluster, or a link to a `kept` one, so that stopping and
+    /// removing that directory is the same for both.
+    fn launch(options: &ClusterOptions, base: &Path, kept: Option<&Path>) -> Result<Self> {
         // Clusters left by killed runs whose watchdog died too.
         crate::owner::sweep(
             base,
@@ -148,29 +167,34 @@ impl Server {
             data: data.clone(),
             child: None,
         });
-        let mut initdb = Command::new("initdb");
-        initdb.args([
-            "--no-sync",
-            "--no-locale",
-            "--encoding=UTF8",
-            "--auth=trust",
-            "--data-checksums",
-        ]);
-        if crate::owner::running_as_root() {
-            give_to_nobody(&root)?;
-            // libpq's default user is the OS user's name.
-            initdb.arg("--username=root");
-        }
-        run(crate::owner::as_owner_of(&mut initdb, &root)
-            .arg("-D")
-            .arg(&data))?;
         let mut settings = vec![
             ("listen_addresses".to_owned(), String::new()),
-            ("fsync".to_owned(), "off".to_owned()),
-            ("synchronous_commit".to_owned(), "off".to_owned()),
-            ("full_page_writes".to_owned(), "off".to_owned()),
             ("max_connections".to_owned(), "300".to_owned()),
         ];
+        match kept {
+            None => {
+                initdb(&root, &data, &["--no-sync"])?;
+                settings.extend([
+                    ("synchronous_commit".to_owned(), "off".to_owned()),
+                    ("fsync".to_owned(), "off".to_owned()),
+                    ("full_page_writes".to_owned(), "off".to_owned()),
+                ]);
+            }
+            Some(kept) => {
+                if !kept.exists() {
+                    // An interrupted initdb must not look like a cluster.
+                    let partial = kept.with_extension("partial");
+                    if partial.exists() {
+                        fs::remove_dir_all(&partial)
+                            .map_err(|e| format!("{}: {e}", partial.display()))?;
+                    }
+                    initdb(&root, &partial, &[])?;
+                    fs::rename(&partial, kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+                }
+                std::os::unix::fs::symlink(kept, &data)
+                    .map_err(|e| format!("{}: {e}", data.display()))?;
+            }
+        }
         if !options.preload.is_empty() {
             settings.push((
                 "shared_preload_libraries".to_owned(),
@@ -638,6 +662,35 @@ impl Server {
             ("DEVKIT_PG_TEMPLATE".into(), template.to_owned()),
         ]
     }
+}
+
+/// The tmpfs a server's directory goes to: fast, and short enough for a socket.
+pub(crate) fn shared_memory() -> PathBuf {
+    if Path::new("/dev/shm").is_dir() {
+        PathBuf::from("/dev/shm")
+    } else {
+        env::temp_dir()
+    }
+}
+
+/// Creates a cluster in `data`, as the account that will run it from `root`.
+fn initdb(root: &Path, data: &Path, extra: &[&str]) -> Result {
+    let mut initdb = Command::new("initdb");
+    initdb.args([
+        "--no-locale",
+        "--encoding=UTF8",
+        "--auth=trust",
+        "--data-checksums",
+    ]);
+    initdb.args(extra);
+    if crate::owner::running_as_root() {
+        give_to_nobody(root)?;
+        // libpq's default user is the OS user's name.
+        initdb.arg("--username=root");
+    }
+    run(crate::owner::as_owner_of(&mut initdb, root)
+        .arg("-D")
+        .arg(data))
 }
 
 impl Drop for Server {

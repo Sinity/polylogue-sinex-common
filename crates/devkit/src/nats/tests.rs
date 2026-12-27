@@ -71,7 +71,7 @@ fn test_prefixes_are_unique_and_follow_the_environment() {
 #[test]
 fn missing_watchdog_refuses_server_start() {
     if std::env::var_os("DEVKIT_TEST_NO_SHELL").is_some() {
-        let Err(error) = Server::try_start(&Options::default()) else {
+        let Err(error) = Server::try_start(&Options::default(), None) else {
             panic!("started a server without a watchdog");
         };
         assert!(error.contains("watchdog"), "{error}");
@@ -92,4 +92,43 @@ fn missing_watchdog_refuses_server_start() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn an_opened_server_keeps_its_streams() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = directory.path().join("nats");
+    let request = |server: &Server, subject: &str, body: &str| {
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "CONNECT {{\"verbose\":false}}\r\nSUB reply 1\r\nPUB {subject} reply {}\r\n{body}\r\n",
+            body.len()
+        )
+        .unwrap();
+        BufReader::new(stream)
+            .lines()
+            .map(|line| line.unwrap())
+            .find(|line| line.starts_with('{'))
+            .unwrap()
+    };
+    let server = Server::open(&store).unwrap();
+    let created = request(
+        &server,
+        "$JS.API.STREAM.CREATE.kept",
+        r#"{"name":"kept","subjects":["kept.>"],"storage":"file"}"#,
+    );
+    assert!(created.contains("\"messages\":0"), "{created}");
+    let stored = request(&server, "kept.one", "body");
+    assert!(stored.contains("\"seq\":1"), "{stored}");
+    let own = server.owned.as_ref().unwrap().dir.clone();
+    drop(server);
+    assert!(!own.exists());
+
+    let server = Server::open(&store).unwrap();
+    let info = request(&server, "$JS.API.STREAM.INFO.kept", "");
+    assert!(info.contains("\"messages\":1"), "{info}");
 }

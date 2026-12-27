@@ -4,7 +4,8 @@
 //! - **Server.** [`Server::start`] runs `nats-server` on a free loopback port
 //!   with JetStream stored on tmpfs, owned by the calling process and removed
 //!   when dropped. A project's xtask starts one per test run and passes its
-//!   URL to the tests through [`Server::test_env`].
+//!   URL to the tests through [`Server::test_env`]. [`Server::open`] keeps
+//!   JetStream's files where the caller wants them.
 //! - **Per test.** [`test_nats`] uses the run's server when the environment
 //!   names one, and otherwise starts its own. Each test gets a unique
 //!   [`TestNats::prefix`] for its subjects and stream names, so tests sharing a
@@ -59,11 +60,23 @@ impl Server {
     }
 
     pub fn start_with(options: &Options) -> Result<Self> {
+        Self::launch(options, None)
+    }
+
+    /// Starts a server whose JetStream files are in `store`, creating it when
+    /// absent. They stay when the returned value is dropped. One server at a
+    /// time may use them; the caller sees to that.
+    pub fn open(store: &Path) -> Result<Self> {
+        let store = std::path::absolute(store).map_err(|e| format!("{}: {e}", store.display()))?;
+        Self::launch(&Options::default(), Some(&store))
+    }
+
+    fn launch(options: &Options, store: Option<&Path>) -> Result<Self> {
         // Another process can take the free port between choosing it and the
         // server binding it; a few attempts cover that race.
         let mut last = String::new();
         for _ in 0..3 {
-            match Self::try_start(options) {
+            match Self::try_start(options, store) {
                 Ok(server) => return Ok(server),
                 Err(error) => last = error,
             }
@@ -71,7 +84,7 @@ impl Server {
         Err(last)
     }
 
-    fn try_start(options: &Options) -> Result<Self> {
+    fn try_start(options: &Options, store: Option<&Path>) -> Result<Self> {
         let base = if Path::new("/dev/shm").is_dir() {
             PathBuf::from("/dev/shm")
         } else {
@@ -91,7 +104,7 @@ impl Server {
             &config,
             format!(
                 "listen: \"127.0.0.1:{port}\"\nhttp: 0\njetstream {{\n  store_dir: \"{}\"\n}}\n{}\n",
-                dir.join("js").display(),
+                store.unwrap_or(&dir.join("js")).display(),
                 options.config
             ),
         )

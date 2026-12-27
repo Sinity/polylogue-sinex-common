@@ -55,9 +55,16 @@ impl<S> Stack<S> {
         })
     }
 
-    /// The running stack, unless neither build of the last replacement started.
+    /// The running stack, unless it was stopped or neither build of the last
+    /// replacement started.
     pub fn running(&mut self) -> Option<&mut S> {
         self.running.as_mut()
+    }
+
+    /// Stops the stack, as after one of its processes ended by itself. The
+    /// programs stay for [`Stack::replace`] to go back to.
+    pub fn stop(&mut self) {
+        self.running = None;
     }
 
     /// Stops the stack and starts `programs` in its place, or the previous

@@ -83,3 +83,28 @@ fn nonreaping_child() {
     );
     assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
 }
+
+#[test]
+fn an_opened_cluster_keeps_its_files_and_admits_one_server() {
+    if crate::owner::running_as_root() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("postgres");
+    let options = ClusterOptions::default();
+    let server = Server::open(&options, &data).unwrap();
+    let socket = server.socket().to_owned();
+    server
+        .sql("postgres", "CREATE TABLE kept AS SELECT 7 AS value")
+        .unwrap();
+    assert_eq!(server.sql("postgres", "SHOW fsync").unwrap().trim(), "on");
+    let second = Server::open(&options, &data).err().unwrap();
+    assert!(second.contains("postmaster.pid"), "{second}");
+    // Refusing it left the first server and its files alone.
+    assert_eq!(server.sql("postgres", "TABLE kept").unwrap().trim(), "7");
+    drop(server);
+    assert!(!socket.exists());
+
+    let server = Server::open(&options, &data).unwrap();
+    assert_eq!(server.sql("postgres", "TABLE kept").unwrap().trim(), "7");
+}

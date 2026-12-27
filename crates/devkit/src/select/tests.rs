@@ -15,6 +15,7 @@ fn package(name: &str, directory: &str, dependencies: &[&str]) -> Package {
         tests: vec![],
         roots: vec![PathBuf::from(directory).join("src/lib.rs")],
         dependencies: dependencies.iter().map(|d| (*d).to_owned()).collect(),
+        read_by_tests: vec![],
     }
 }
 
@@ -122,6 +123,91 @@ fn files_outside_packages_select_the_workspace_except_markdown() {
     );
     assert!(nothing.is_empty());
     assert_eq!(nothing.filterset().unwrap(), "none()");
+}
+
+#[test]
+fn a_file_declared_read_by_tests_selects_those_tests() {
+    let root = Path::new("/w");
+    let mut packages = packages();
+    packages[1].read_by_tests.push((
+        lexical(Path::new("/w/crates/store/../../README.md")),
+        ["readme_examples".to_owned()].into(),
+    ));
+    let selected = select(
+        root,
+        &files(&["README.md", "docs/testing.md"]),
+        &packages,
+        no_functions,
+    );
+    assert_eq!(
+        selected,
+        tests(&[], &[], &[], &[("store", &["readme_examples"])])
+    );
+    assert_eq!(
+        selected.filterset().unwrap(),
+        "(package(=store) & (test(readme_examples)))"
+    );
+}
+
+#[test]
+fn a_production_change_still_checks_later_inputs_read_by_another_package() {
+    let mut members = packages();
+    members[2].read_by_tests.push((
+        PathBuf::from("/w/crates/store/src/format.rs"),
+        ["format_example".to_owned()].into(),
+    ));
+    assert_eq!(
+        select(
+            Path::new("/w"),
+            &files(&["crates/store/src/lib.rs", "crates/store/src/format.rs"]),
+            &members,
+            no_functions,
+        ),
+        tests(&["store"], &[], &[], &[("xtask", &["format_example"])]),
+    );
+}
+
+#[test]
+fn a_directory_selects_new_and_deleted_inputs_by_component() {
+    let mut members = packages();
+    members[1]
+        .read_by_tests
+        .push((PathBuf::from("/w/docs"), ["examples".to_owned()].into()));
+    let selection = |file| select(Path::new("/w"), &files(&[file]), &members, no_functions);
+    for file in ["docs/new.md", "docs/sub/deleted.md"] {
+        assert_eq!(
+            selection(file),
+            tests(&[], &[], &[], &[("store", &["examples"])])
+        );
+    }
+    assert!(selection("docs-old/other.md").is_empty());
+}
+
+#[test]
+fn declared_readers_must_exist_in_the_package_that_reads_the_file() {
+    let mut members = packages();
+    members[1].read_by_tests.push((
+        PathBuf::from("/w/docs"),
+        ["examples".to_owned(), "other".to_owned()].into(),
+    ));
+    let workspace = Workspace {
+        root: "/w".into(),
+        packages: members,
+    };
+    let case = |binary: &str, name: &str| crate::TestOutcome {
+        binary: binary.into(),
+        name: name.into(),
+        status: crate::TestStatus::Filtered,
+        duration: std::time::Duration::ZERO,
+        output: None,
+    };
+    let mut cases = vec![case("model", "other")];
+    workspace.check_input_readers(&cases).unwrap();
+    cases.push(case("store", "docs::examples"));
+    let error = workspace.check_input_readers(&cases).unwrap_err();
+    assert!(error.contains("other"), "{error}");
+    cases.push(case("store::integration", "docs::other"));
+    workspace.check_input_readers(&cases).unwrap();
 }
 
 #[test]

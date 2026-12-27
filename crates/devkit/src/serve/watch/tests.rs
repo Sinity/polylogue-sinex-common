@@ -67,3 +67,30 @@ fn fingerprints_source_bytes_and_ignores_sandbox_and_outputs() {
     assert!(!watch.watched.contains_key(&scratch));
     assert!(!watch.watched.contains_key(&build));
 }
+
+#[test]
+fn watches_one_file_outside_the_checkout_without_its_neighbours() {
+    let checkout = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let bindings = elsewhere.path().join("bindings.json");
+    let neighbour = elsewhere.path().join("neighbour.json");
+    fs::write(&bindings, b"{}").unwrap();
+    let inputs = [Path::new("crates"), &bindings];
+    let mut watch = SourceWatch::new(checkout.path(), &inputs, scratch.path()).unwrap();
+    let before = watch.fingerprint().unwrap();
+
+    fs::write(&neighbour, b"[]").unwrap();
+    assert!(!watch.changed(Duration::from_millis(200)).unwrap());
+
+    // Saved the way an editor does.
+    fs::write(&neighbour, b"[1]").unwrap();
+    fs::rename(&neighbour, &bindings).unwrap();
+    assert!(watch.changed(Duration::from_secs(5)).unwrap());
+    let after = watch.fingerprint().unwrap();
+    assert_ne!(after, before);
+
+    fs::remove_file(&bindings).unwrap();
+    assert!(watch.changed(Duration::from_secs(5)).unwrap());
+    assert_ne!(watch.fingerprint().unwrap(), after);
+}

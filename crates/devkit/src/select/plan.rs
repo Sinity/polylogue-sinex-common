@@ -13,7 +13,8 @@ pub enum Rule {
     OutsidePackages,
     /// Prose and hosted workflows no package's source names.
     NoTests,
-    /// Tests of another package whose source names the file.
+    /// Tests of another package whose source names the file, or that it
+    /// declares read it.
     ReadByTests(String, BTreeSet<String>),
     /// Another package's shared test source names the file: its own tests.
     ReadByTestSource(String),

@@ -171,7 +171,19 @@ Each changed file selects by the narrowest rule that holds for it:
   `.cargo/` select the workspace.
 - Markdown outside packages, and hosted workflows under `.github/`, select
   the tests that read them, and nothing when there are none. Any other file
-  outside packages selects the workspace.
+  outside packages selects the workspace, unless a package declares which of
+  its tests read it:
+
+  ```toml
+  [package.metadata.devkit.read-by-tests]
+  "../../examples/cases" = ["every_case_gives_its_facts"]
+  ```
+
+  Paths are relative to the package directory, and a directory matches
+  everything below it. Names match as nextest's `test(name)`. After running
+  all test targets in the selected packages, `Workspace::check_input_readers`
+  checks every declared name against the package's reported tests, including
+  filtered cases.
 - A file outside a package is read by it when a string literal in its Rust
   sources leads there through `..`, from the source file (`include_str!`) or
   from the package directory (`CARGO_MANIFEST_DIR`). A directory stands for
@@ -179,8 +191,8 @@ Each changed file selects by the narrowest rule that holds for it:
   test selects that test, one in a private item of a test file that file's
   tests, one in shared test source the package's tests, and one in production
   source the package and its reverse dependencies. This also holds for a file
-  inside another package. Name such a file in one literal: a path joined from
-  separate pieces, or the workspace directory alone, is not recognised.
+  inside another package. A path joined from separate pieces, or the
+  workspace directory alone, is not recognised; declare such a reader.
 - A Cargo-declared integration-test file selects that package's test binary.
 - A change confined to test functions selects those tests within their
   package: every changed line must be inside a test in both versions, and
@@ -490,6 +502,12 @@ starts an isolated cluster from the current development shell instead and
 verifies the same requirements before returning it. A missing extension in
 that shell fails by name before schema bootstrap. Further server settings
 apply to newly started clusters.
+
+`Server::open` starts a cluster whose files are in a directory the caller
+names, for a development stack whose data should outlive it. It creates the
+cluster when the directory is absent, keeps fsync on, and stops the server
+without removing the files. PostgreSQL refuses a second server on them. It
+does not run as root. `nats::Server::open` does the same for JetStream's files.
 
 An owned cluster runs PostgreSQL as a direct child. Normal shutdown stops
 and waits for that child, so a container whose init does not reap orphans

@@ -163,4 +163,32 @@ fn a_file_of_one_package_also_selects_another_package_that_reads_it() {
     );
     // A program can run a script no source names, so one reader is not all.
     assert_eq!(after_edit(root, "scripts/setup.sh"), Selection::Workspace);
+
+    // Declaring who reads a file narrows that, and still counts the sources.
+    let manifest = root.join("crates/user/Cargo.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap()
+        + "[package.metadata.devkit.read-by-tests]\n'../../scripts' = ['scripts_run']\n";
+    std::fs::write(manifest, declared).unwrap();
+    git_ok(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-am",
+            "declare",
+        ],
+    );
+    assert_eq!(
+        after_edit(root, "scripts/setup.sh"),
+        only(|tests| {
+            for (package, name) in [("reader", "statement"), ("user", "scripts_run")] {
+                tests
+                    .functions
+                    .insert(package.into(), [name.to_owned()].into());
+            }
+        })
+    );
 }

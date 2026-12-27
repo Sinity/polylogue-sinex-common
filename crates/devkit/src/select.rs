@@ -3,10 +3,11 @@
 //! which named tests, and which packages must be built to run them.
 //!
 //! Each changed file selects by the narrowest rule that holds for it:
-//! workspace settings select everything; Markdown outside packages selects the
-//! tests whose sources name it, else nothing; any other file outside packages
-//! selects everything. A file inside a package also selects the tests of other
-//! packages whose sources name it. Inside a package, a
+//! workspace settings select everything; a file that a package declares its
+//! tests read selects those tests; other Markdown outside packages selects
+//! nothing; any other file outside packages selects everything. Wherever a
+//! file is, it also selects the tests of other packages whose sources name it.
+//! Inside a package, a
 //! Cargo-declared integration-test file selects its binary; a change confined
 //! to test functions selects those tests; a change to test-only source (a
 //! module compiled only under `cfg(test)`, or a file under the package's
@@ -130,6 +131,10 @@ struct Package {
     roots: Vec<PathBuf>,
     /// Workspace members this package depends on, of any dependency kind.
     dependencies: BTreeSet<String>,
+    /// Files outside the package, declared under
+    /// `[package.metadata.devkit.read-by-tests]`, that no other tests read
+    /// than these and those whose sources name the file.
+    read_by_tests: Vec<(PathBuf, BTreeSet<String>)>,
 }
 
 /// The workspace's members and their dependencies on each other.
@@ -283,6 +288,37 @@ impl Workspace {
         })
     }
 
+    /// Check the declared input readers against a complete test inventory
+    /// for each listed package. A narrowed run may omit entire packages.
+    /// Include ignored and filtered cases, which are still real tests.
+    pub fn check_input_readers(&self, tests: &[crate::TestOutcome]) -> Result<(), String> {
+        for package in &self.packages {
+            if package.read_by_tests.is_empty() {
+                continue;
+            }
+            let names: Vec<_> = tests
+                .iter()
+                .filter(|test| test.binary.split("::").next() == Some(package.name.as_str()))
+                .map(|test| test.name.as_str())
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            for (path, readers) in &package.read_by_tests {
+                for reader in readers {
+                    if !names.iter().any(|name| name.contains(reader)) {
+                        return Err(format!(
+                            "{}: {} declares a reader matching no test: {reader}",
+                            package.name,
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Workspace member names and their direct workspace dependencies.
     pub fn members(&self) -> impl Iterator<Item = (&str, &BTreeSet<String>)> {
         self.packages
@@ -392,7 +428,16 @@ fn trace(
     let mut traced = Vec::new();
     for file in files {
         let path = lexical(&root.join(file));
-        let mut rules = readers.get(&path).cloned().unwrap_or_default();
+        let mut rules = Vec::new();
+        for package in packages {
+            for (declared, names) in &package.read_by_tests {
+                if path.starts_with(declared) {
+                    rules.push(Rule::ReadByTests(package.name.clone(), names.clone()));
+                }
+            }
+        }
+        let declared = !rules.is_empty();
+        rules.extend(readers.get(&path).into_iter().flatten().cloned());
         let owner = packages
             .iter()
             .filter(|p| path.starts_with(&p.directory))
@@ -423,11 +468,14 @@ fn trace(
                 rules.push(Rule::NoTests);
             }
         } else {
-            // A script or a data file can matter where no source names it.
-            return (
-                Selection::Workspace,
-                vec![FileRules::new(file, vec![Rule::OutsidePackages])],
-            );
+            // A script or a data file can matter where no source names it,
+            // unless a package declares who reads it.
+            if !declared {
+                return (
+                    Selection::Workspace,
+                    vec![FileRules::new(file, vec![Rule::OutsidePackages])],
+                );
+            }
         }
         for rule in &rules {
             rule.apply(&mut tests);
@@ -644,12 +692,39 @@ fn packages(root: &Path) -> Result<Vec<Package>, String> {
                 .filter(|dependency| names.contains(dependency) && *dependency != name)
                 .map(str::to_owned)
                 .collect();
+            let read_by_tests = match &p["metadata"]["devkit"]["read-by-tests"] {
+                Value::Null => Vec::new(),
+                Value::Object(files) => files
+                    .iter()
+                    .map(|(file, names)| {
+                        let names = names
+                            .as_array()
+                            .and_then(|names| {
+                                names
+                                    .iter()
+                                    .map(|name| name.as_str().map(str::to_owned))
+                                    .collect::<Option<BTreeSet<_>>>()
+                            })
+                            .filter(|names| !names.is_empty())
+                            .ok_or_else(|| {
+                                format!("{name}: read-by-tests.\"{file}\" must list test names")
+                            })?;
+                        Ok((lexical(&directory.join(file)), names))
+                    })
+                    .collect::<Result<_, String>>()?,
+                _ => {
+                    return Err(format!(
+                        "{name}: package.metadata.devkit.read-by-tests must be a table"
+                    ));
+                }
+            };
             Ok(Package {
                 name: name.to_owned(),
                 directory,
                 tests,
                 roots,
                 dependencies,
+                read_by_tests,
             })
         })
         .collect()
