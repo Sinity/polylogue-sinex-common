@@ -150,6 +150,17 @@ scan reads every frame of every segment, checks it, and reports each mismatch
 with its segment and extent. The scan repairs nothing and rewrites nothing; a
 damaged extent is restored from a backup by the operator.
 
+## Kept bytes
+
+With the `conformance` feature, `conformance::place` writes one segment kept
+in this repository into a product's store, under the product's own segment
+name. Each product reads it through its own store: a stream of three chunks,
+the stream after an edit, an empty blob and a sealed one, whose contents the
+module states. `change_chunk` and `cut_frame` damage the edited stream's own
+chunk; that stream is then refused and the first one still reads. A change
+that could no longer read segments written earlier fails there. How a product
+commits and recovers after a crash is tested by the product.
+
 ## What a product supplies
 
 - the record of committed extents and the hash index used for deduplication;

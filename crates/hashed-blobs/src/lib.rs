@@ -9,6 +9,8 @@
 mod chunking;
 pub use chunking::{ChunkSizes, Chunker, Chunks};
 mod codec;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 mod encoded;
 pub use encoded::EncodedBlob;
 mod preparation;

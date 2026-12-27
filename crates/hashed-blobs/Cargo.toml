@@ -9,6 +9,9 @@ description = "Product-committed append-only segments with checked plain and sea
 publish = false
 autotests = false
 
+[features]
+conformance = []
+
 [dependencies]
 blake3 = "1"
 zstd = "0.13"
@@ -28,3 +31,7 @@ devkit = { path = "../devkit", default-features = false }
 [[test]]
 name = "main"
 path = "tests/main.rs"
+
+[[example]]
+name = "conformance_segment"
+required-features = ["conformance"]
