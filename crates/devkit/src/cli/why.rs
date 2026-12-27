@@ -528,7 +528,15 @@ fn selection_outcome(store: &Store, id: i64) -> Result<Value, String> {
 }
 
 /// The whole diagnosis of a run, as text or one JSON object.
-pub(super) fn why(store: &Store, run: &RunRow, root: &Path, json: bool) -> Result<String, String> {
+/// `chosen` is false when the caller named no run and got the newest one,
+/// which in a shared checkout can be someone else's.
+pub(super) fn why(
+    store: &Store,
+    run: &RunRow,
+    root: &Path,
+    chosen: bool,
+    json: bool,
+) -> Result<String, String> {
     let read = |e: rusqlite::Error| e.to_string();
     let stages = store.stages(run.id).map_err(read)?;
     let announced = store.last_stage(run.id).map_err(read)?;
@@ -590,6 +598,14 @@ pub(super) fn why(store: &Store, run: &RunRow, root: &Path, json: bool) -> Resul
     if !same_source && kind != Kind::Passed && kind != Kind::Running {
         details.push("this checkout is not known to hold the source that run checked".to_owned());
     }
+    if let Some(job) = &job
+        && !chosen
+        && std::env::var("DEVKIT_JOB_ID").ok().as_ref() != Some(job)
+    {
+        details.push(format!(
+            "no run was named, so this is the checkout's last, by job {job}; for another, give its run ID or --job JOB_ID"
+        ));
+    }
     let mut elsewhere = Vec::new();
     for test in &failed {
         elsewhere.push(
@@ -624,6 +640,7 @@ pub(super) fn why(store: &Store, run: &RunRow, root: &Path, json: bool) -> Resul
                 "message": d.text.lines().next()})).collect::<Vec<_>>(),
             "stages": stages.iter().map(|(name, ms, ok)| json!({"name": name, "duration_ms": ms, "ok": ok})).collect::<Vec<_>>(),
             "builds": builds,
+            "job": job,
             "selection": selection,
         })
         .to_string());
@@ -633,6 +650,9 @@ pub(super) fn why(store: &Store, run: &RunRow, root: &Path, json: bool) -> Resul
     let mut lines = vec![run_line(run)];
     if run.checkout != root.display().to_string() {
         lines.push(format!("  recorded in {}", run.checkout));
+    }
+    if let Some(job) = &job {
+        lines.push(format!("  run by job {job}"));
     }
     lines.push(format!("{}: {cause}", kind.as_str()));
     for (test, runs) in failed.iter().zip(&elsewhere).take(SHOWN) {

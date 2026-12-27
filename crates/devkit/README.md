@@ -290,8 +290,10 @@ Unconfirmed publication stops the controller.
 `cargo xtask why [RUN]` says what decided a run and prints the exact command
 to run next. Without a run it takes this checkout's last, or in a checkout
 without runs the last of the same committed tree elsewhere, such as a job
-runner's snapshot. `--job JOB_ID` takes the newest run of a job. With `--json`
-it prints one object:
+runner's snapshot. `--job JOB_ID` takes the newest run of a job. A run
+belonging to a job names it, and one nobody chose says so: in a shared
+checkout the last run can be someone else's. With `--json` it prints one
+object:
 
 | Field | Holds |
 |---|---|

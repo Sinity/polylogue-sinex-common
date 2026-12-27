@@ -176,7 +176,7 @@ fn store_with(status: &str, args: &str, failure: Option<&str>) -> Store {
 fn diagnose(store: &Store) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let run = store.run(7).unwrap().unwrap();
-    serde_json::from_str(&why(store, &run, dir.path(), true).unwrap()).unwrap()
+    serde_json::from_str(&why(store, &run, dir.path(), true, true).unwrap()).unwrap()
 }
 
 #[test]
@@ -246,4 +246,16 @@ fn an_interrupted_run_names_its_last_stage_and_what_was_not_recorded() {
     assert_eq!(answer["stage"], "test build");
     assert!(answer["missing"].to_string().contains("job-1"));
     assert_eq!(answer["next"][0]["command"], "cargo xtask test");
+}
+
+#[test]
+fn a_run_nobody_named_says_which_job_it_belongs_to() {
+    let store = store_with("failed", "[]", Some("fmt: failed"));
+    let run = store.run(7).unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let text = |chosen| why(&store, &run, dir.path(), chosen, false).unwrap();
+    assert!(text(false).contains("the checkout's last, by job job-1"));
+    let named = text(true);
+    assert!(!named.contains("no run was named"), "{named}");
+    assert!(named.contains("run by job job-1"), "{named}");
 }

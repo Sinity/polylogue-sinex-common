@@ -389,6 +389,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             })
         }
         Command::Why { run, job, json } => with_store(|store| {
+            let chosen = run.is_some() || job.is_some();
             let run = match job {
                 Some(job) => store
                     .job_run(project, &job)
@@ -398,7 +399,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
                 None => run,
             };
             let run = resolve(store, project, &root, run)?;
-            println!("{}", why::why(store, &run, &root, json)?);
+            println!("{}", why::why(store, &run, &root, chosen, json)?);
             Ok(())
         }),
         Command::Status { json } => with_store(|store| {
