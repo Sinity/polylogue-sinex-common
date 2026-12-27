@@ -121,7 +121,10 @@ impl serde::Serialize for NormalForm {
 }
 impl std::fmt::Debug for NormalForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&serde_json::to_string(self).map_err(|_json_error| std::fmt::Error)?)
+        match serde_json::to_string(self) {
+            Ok(text) => f.write_str(&text),
+            Err(error) => write!(f, "NormalForm({error})"),
+        }
     }
 }
 
