@@ -165,3 +165,51 @@ fn a_report_step_counts_only_its_own_failures() {
     // A later step whose own tests all passed is not failed by the earlier one.
     assert!(run.report_tests(vec![outcome(TestStatus::Passed)]).is_ok());
 }
+
+#[cfg(feature = "history")]
+#[test]
+fn run_without_progress_is_stopped_as_stalled() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::history::Store::open_at(&dir.path().join("runs.db")).unwrap();
+    let mut run = Run::unrecorded("fixture", "check", &[]);
+    let id = store.begin(&run).unwrap();
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        r#"
+        printf '%s\n' '{"reason":"compiler-artifact","package_id":"demo"}'
+        sleep 30 & wait
+    "#,
+    ]);
+    let began = Instant::now();
+    run.step("compile", |run| {
+        run.capture_build(&mut command, None, Duration::from_millis(300))
+    })
+    .unwrap_err();
+    assert!(began.elapsed() < Duration::from_secs(10));
+    store.finish(id, &run, began.elapsed()).unwrap();
+    let row = store.run(id).unwrap().unwrap();
+    assert_eq!(row.status, "stalled");
+    let failure = row.failure.unwrap();
+    assert!(failure.contains("compile: build stalled"));
+    assert!(failure.contains("compiler-artifact demo"));
+    assert!(failure.contains("running tests: none"));
+    assert_eq!(run.result_json(Some(id))["status"], "failed");
+}
+
+#[test]
+fn build_deadline_ends_before_nextest_runs() {
+    let mut run = Run::unrecorded("fixture", "test", &[]);
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        r#"
+        printf '%s\n' '{"reason":"build-finished","success":true}'
+        sleep 0.6
+    "#,
+    ]);
+    let mut finish = None;
+    run.capture_build(&mut command, Some(&mut finish), Duration::from_millis(300))
+        .unwrap();
+    assert!(finish.is_some());
+}

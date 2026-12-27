@@ -92,12 +92,19 @@ pub fn tools(
 pub fn cargo(project: &str, verb: &str, args: &[String]) -> ExitCode {
     recorded(project, verb, |run| {
         let subcommand = if verb == "compile" { "check" } else { verb };
-        run.command(
-            verb,
-            crate::cargo_command()
-                .args([subcommand, "--locked"])
-                .args(args),
-        )?;
+        let args: Vec<_> = [subcommand, "--locked"]
+            .into_iter()
+            .chain(args.iter().map(String::as_str))
+            .collect();
+        if matches!(verb, "compile" | "build")
+            && !args
+                .iter()
+                .any(|arg| arg.split('=').next() == Some("--message-format"))
+        {
+            run.cargo(verb, &args)?;
+        } else {
+            run.command(verb, crate::cargo_command().args(args))?;
+        }
         Ok(())
     })
 }

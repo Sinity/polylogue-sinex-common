@@ -61,11 +61,10 @@ jobs:
           test "$(git -C common rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C product rev-parse HEAD)" = "$PRODUCT_HEAD"
           echo "Testing $PRODUCT_HEAD against common $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Free disk space for the build
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./common/.github/actions/rust
       - name: Link common and run the product checks
         working-directory: product
+        shell: nix develop --no-update-lock-file --command bash -eo pipefail {0}
         run: |
-          nix develop --no-update-lock-file --command cargo xtask link-common "$GITHUB_WORKSPACE/common"
-          nix develop --no-update-lock-file --command cargo xtask check
+          cargo xtask link-common "$GITHUB_WORKSPACE/common"
+          cargo xtask check

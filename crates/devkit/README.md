@@ -41,6 +41,15 @@ and each test name, binary ID and diagnostic text is stored once. A thousand
 runs of three thousand passing tests take under 20 MB. Run IDs are never
 reused. The store has one format; `history.rs` documents its tables.
 
+During a Cargo build, 15 minutes without a compiler artifact, diagnostic
+or build-script event stops the build process group. This limit restarts
+with each event, so one silent compilation can reach it. It applies to
+`Run::cargo`, the build phase of nextest, and shared `compile` and `build`
+commands with the default message format. Cargo's build-finished event
+ends monitoring. Nextest owns per-test timeouts. History records a
+`stalled` build with its last event and no running tests. The command
+fails and its machine result remains `failed`.
+
 A run records its process ID, the process's start time and the kernel's
 boot ID. A run still marked running reads as `interrupted` once the machine
 has booted since, its process is gone, or its process ID names a later

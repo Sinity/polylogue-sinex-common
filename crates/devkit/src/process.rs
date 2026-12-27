@@ -100,10 +100,10 @@ impl Process {
         self.child.id()
     }
 
-    fn exit_status(&self) -> Result<Option<ExitStatus>, String> {
+    fn exit_status(&self, flags: i32) -> Result<Option<ExitStatus>, String> {
         // WNOWAIT observes exit without releasing the leader's pid.
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-        let flags = libc::WEXITED | libc::WNOWAIT | libc::WNOHANG;
+        let flags = libc::WEXITED | libc::WNOWAIT | flags;
         loop {
             let result = unsafe { libc::waitid(libc::P_PID, self.id(), info.as_mut_ptr(), flags) };
             if result == 0 {
@@ -130,6 +130,24 @@ impl Process {
         };
         Ok(Some(ExitStatus::from_raw(raw)))
     }
+    #[cfg(feature = "runner")]
+    pub(crate) fn stdout(&mut self) -> std::process::ChildStdout {
+        self.child.stdout.take().expect("piped stdout")
+    }
+
+    #[cfg(feature = "runner")]
+    pub(crate) fn kill_group(&self) -> Result<(), String> {
+        signal_group(self.id(), libc::SIGKILL)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Keep the leader reserved until the build timer has stopped.
+    #[cfg(feature = "runner")]
+    pub(crate) fn await_exit(&self) -> Result<(), String> {
+        self.exit_status(0).map(|_| ())
+    }
+
     pub fn poll(&mut self) -> Result<Option<ExitStatus>, String> {
         if let Some(finished) = &self.finished {
             return finished.clone().map(Some);
@@ -143,7 +161,7 @@ impl Process {
                 .clone()
                 .map(Some);
         }
-        self.exit_status()
+        self.exit_status(libc::WNOHANG)
     }
     pub fn wait(&mut self) -> Result<ExitStatus, String> {
         if let Some(finished) = &self.finished {
@@ -175,10 +193,20 @@ impl Process {
         }
         let mut groups = groups()?.lock().map_err(|e| e.to_string())?;
         signal_group(self.id(), libc::SIGKILL).map_err(|e| e.to_string())?;
+        self.reap(&mut groups).map(|_| ())
+    }
+
+    #[cfg(feature = "runner")]
+    pub(crate) fn finish_command(&mut self) -> Result<ExitStatus, String> {
+        let mut groups = groups()?.lock().map_err(|e| e.to_string())?;
+        self.reap(&mut groups)
+    }
+
+    fn reap(&mut self, groups: &mut BTreeMap<u32, Arc<AtomicI32>>) -> Result<ExitStatus, String> {
         groups.remove(&self.id());
         let finished = self.child.wait().map_err(|e| e.to_string());
         self.finished = Some(finished.clone());
-        finished.map(|_| ())
+        finished
     }
 }
 impl Drop for Process {

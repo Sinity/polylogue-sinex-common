@@ -1,0 +1,10 @@
+name: Prepare the Rust build
+description: Make room for the workspace and install Nix for the pinned development shell.
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space for the build
+      shell: bash
+      run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+    - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31

@@ -270,6 +270,7 @@ pub struct Run {
     pub diagnostics: Vec<Diagnostic>,
     pub tests: Vec<TestOutcome>,
     pub failure: Option<String>,
+    stalled: bool,
     cache: Option<cache::CompilerCache>,
     clock: Instant,
     target: Option<PathBuf>,
@@ -328,6 +329,7 @@ impl Run {
             diagnostics: Vec::new(),
             tests: Vec::new(),
             failure: None,
+            stalled: false,
             cache: cache::CompilerCache::start(),
             clock: Instant::now(),
             target: None,
@@ -600,21 +602,87 @@ impl Run {
     fn capture_cargo_json(
         &mut self,
         command: &mut Command,
-        mut build_finished: Option<&mut Option<Instant>>,
+        build_finished: Option<&mut Option<Instant>>,
+    ) -> Result {
+        self.capture_build(command, build_finished, Duration::from_secs(15 * 60))
+    }
+
+    fn capture_build(
+        &mut self,
+        command: &mut Command,
+        build_finished: Option<&mut Option<Instant>>,
+        idle: Duration,
     ) -> Result {
         if self.json_result {
             command.env_remove(RESULT_ENV);
         }
-        let mut child = command
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("{command:?}: {e}"))?;
-        let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let mut child = crate::process::Process::start(command.stdout(Stdio::piped()))?;
+        let output = BufReader::new(child.stdout());
+        let (progress, events) = std::sync::mpsc::sync_channel::<Option<String>>(1);
+        let (result, stalled) = std::thread::scope(|scope| {
+            let group = &child;
+            let timer = scope.spawn(move || {
+                use std::sync::mpsc::RecvTimeoutError;
+                let mut last = String::from("command started");
+                loop {
+                    match events.recv_timeout(idle) {
+                        Ok(Some(event)) => last = event,
+                        Ok(None) => return None,
+                        Err(RecvTimeoutError::Disconnected) => return None,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Err(error) = group.kill_group() {
+                                eprintln!("devkit: could not stop stalled build: {error}");
+                            }
+                            return Some(last);
+                        }
+                    }
+                }
+            });
+            let result = self
+                .read_build(output, build_finished, &progress)
+                .and_then(|()| child.await_exit().map_err(Into::into));
+            drop(progress);
+            (result, timer.join().expect("build timer"))
+        });
+        if let Some(last) = stalled {
+            child.finish_command()?;
+            self.stalled = true;
+            return Err(format!("build stalled after {idle:?} without progress, last event: {last}, running tests: none").into());
+        }
+        result?;
+        let status = child.finish_command()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("`{}` exited with {status}", describe(command)).into())
+        }
+    }
+
+    fn read_build(
+        &mut self,
+        mut output: BufReader<process::ChildStdout>,
+        mut build_finished: Option<&mut Option<Instant>>,
+        progress: &std::sync::mpsc::SyncSender<Option<String>>,
+    ) -> Result {
         let mut stderr = io::stderr();
         for line in (&mut output).lines() {
             let line = line.map_err(|e| e.to_string())?;
-            match serde_json::from_str::<Value>(&line) {
-                Ok(message) if message["reason"] == "compiler-message" => {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                writeln!(stderr, "{line}").map_err(|e| e.to_string())?;
+                continue;
+            };
+            let reason = message["reason"].as_str().unwrap_or_default();
+            if matches!(
+                reason,
+                "compiler-artifact" | "compiler-message" | "build-script-executed"
+            ) {
+                let package = package_name(message["package_id"].as_str().unwrap_or_default());
+                if progress.send(Some(format!("{reason} {package}"))).is_err() {
+                    break;
+                }
+            }
+            match reason {
+                "compiler-message" => {
                     // The same message arrives once per target that compiles
                     // the file (the library, then its tests); show and keep it once.
                     let found = diagnostic(&message);
@@ -627,36 +695,28 @@ impl Run {
                         .map_err(|e| e.to_string())?;
                     self.diagnostics.extend(found);
                 }
-                Ok(message)
-                    if message["reason"] == "build-finished" && message["success"] == true =>
-                {
-                    if let Some(finish) = build_finished.as_deref_mut() {
+                "build-finished" => {
+                    if progress.send(None).is_err() {
+                        break;
+                    }
+                    if message["success"] == true
+                        && let Some(finish) = build_finished.as_deref_mut()
+                    {
                         *finish = Some(Instant::now());
+                        // Preserve the test runner's output byte for byte.
+                        if self.json_result {
+                            io::copy(&mut output, &mut stderr)
+                        } else {
+                            io::copy(&mut output, &mut io::stdout())
+                        }
+                        .map_err(|e| e.to_string())?;
                         break;
                     }
                 }
-                Ok(_) => {}
-                Err(_) => {
-                    writeln!(stderr, "{line}").map_err(|e| e.to_string())?;
-                }
+                _ => {}
             }
         }
-        if build_finished.is_some_and(|finish| finish.is_some()) {
-            // Nextest now emits test output. Preserve it byte for byte,
-            // including structured reports and uncaptured test stdout.
-            if self.json_result {
-                io::copy(&mut output, &mut stderr)
-            } else {
-                io::copy(&mut output, &mut io::stdout())
-            }
-            .map_err(|e| e.to_string())?;
-        }
-        let status = child.wait().map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("`{}` exited with {status}", describe(command)).into())
-        }
+        Ok(())
     }
 
     /// Takes one step's reported test outcomes. A failed test among them
@@ -751,7 +811,16 @@ impl Run {
         None
     }
 
-    pub(crate) fn status(&self) -> &'static str {
+    #[cfg(feature = "history")]
+    pub(crate) fn history_status(&self) -> &'static str {
+        if self.stalled {
+            "stalled"
+        } else {
+            self.status()
+        }
+    }
+
+    fn status(&self) -> &'static str {
         if self.failure.is_some() {
             "failed"
         } else {

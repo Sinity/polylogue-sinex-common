@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS runs (
     job_id TEXT,
     started_ms INTEGER NOT NULL,
     duration_ms INTEGER,
-    -- running, passed or failed; a running row whose process is gone, or
+    -- running, passed, stalled or failed; a running row whose process is gone, or
     -- whose machine has booted since, was interrupted
     status TEXT NOT NULL,
     failure TEXT,
@@ -120,7 +120,7 @@ pub struct RunRow {
     pub observation_error: Option<String>,
     pub started_ms: i64,
     pub duration_ms: Option<i64>,
-    /// passed, failed, running or interrupted
+    /// passed, failed, stalled, running or interrupted
     pub status: String,
     pub failure: Option<String>,
 }
@@ -270,7 +270,7 @@ impl Store {
             params![
                 id,
                 elapsed.as_millis() as i64,
-                run.status(),
+                run.history_status(),
                 run.failure,
                 run.tree.git_tree,
                 run.tree.observation_error,
