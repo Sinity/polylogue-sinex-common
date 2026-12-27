@@ -231,8 +231,9 @@ fn a_change_of_unknown_reach_selects_the_workspace() {
     let fixture = Fixture::new();
     let checkout = fixture.checkout();
     fs::remove_dir_all(checkout.join(".git")).unwrap();
-    git_init(&checkout);
-    git(&checkout, &["commit", "--amend", "-qm", "unrelated"]);
+    git(&checkout, &["init", "-q", "-b", "master"]);
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "-qm", "unrelated"]);
     fixture.link();
     assert_eq!(fixture.consumers(), ["everything"]);
 }
