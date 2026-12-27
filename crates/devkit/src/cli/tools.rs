@@ -1,4 +1,6 @@
 //! Development commands with the same meaning in each workspace.
+mod doctor;
+
 use crate::Run;
 use std::{
     fs,
@@ -25,8 +27,12 @@ pub const VERBS: &[&str] = &[
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Tools {
-    /// Check the pinned development tools and locked dependency graph.
-    Doctor,
+    /// Check what a run needs: the pinned tools, the locked dependency
+    /// graph, the run history and scratch space, each with its remedy.
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Execute a prebuilt command on a private copy of product state.
     Lab {
         #[arg(long)]
@@ -56,7 +62,7 @@ pub fn tools(
 ) -> ExitCode {
     let result = match command {
         Tools::Gen { check } => generate(check),
-        Tools::Doctor => doctor(),
+        Tools::Doctor { json } => return doctor::doctor(json),
         Tools::Lab { product, command } => {
             let selected = product.as_deref().or(match products {
                 [only] => Some(*only),
@@ -103,7 +109,10 @@ pub fn cargo(project: &str, verb: &str, args: &[String]) -> ExitCode {
         {
             run.cargo(verb, &args)?;
         } else {
-            run.command(verb, crate::cargo_command().args(args))?;
+            run.command(
+                verb,
+                crate::cargo_command().args(crate::run::cargo_arguments(args.iter().copied())),
+            )?;
         }
         Ok(())
     })
@@ -162,25 +171,6 @@ pub fn generated(path: &Path, contents: &[u8], check: bool) -> Result<(), String
     }
     file.persist(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(())
-}
-
-fn doctor() -> Result<(), String> {
-    for program in [
-        "rustc",
-        "cargo",
-        "rustfmt",
-        "cargo-nextest",
-        "mold",
-        "sccache",
-    ] {
-        status(Command::new(program).arg("--version"))?;
-    }
-    output(crate::cargo_command().args(["metadata", "--locked", "--format-version", "1"]))?;
-    println!(
-        "compiler wrapper: {}",
-        std::env::var("RUSTC_WRAPPER").unwrap_or_else(|_| "disabled".into())
-    );
     Ok(())
 }
 

@@ -201,6 +201,16 @@ Each changed file selects by the narrowest rule that holds for it:
 Explicit `-E` filtersets intersect the selection. A selection of nothing
 succeeds without building tests.
 
+`xtask changed --explain` shows the rule each file selected by, how many
+packages it reaches, the known tests, and what the build and the tests took in
+earlier passed runs on this host and toolchain that built the same packages.
+Estimates name their runs and are unknown without any. `--json` prints the
+same, with stable rule names: `workspace-setting`, `outside-packages`,
+`no-tests`, `read-by-tests`, `test-binary`, `test-functions`, `test-source`,
+`package` and `covered` (an earlier file selected that package already). Once
+a file selects the workspace the rest are not examined. `Workspace::plan`
+returns this with the selection; `affected` returns the selection alone.
+
 `devkit::select::Workspace::read(root)` reads the members and their
 dependencies on each other; `changed(base)` returns a `Selection`, which is
 `Workspace` or `Tests` with the packages selected with their dependents, the
@@ -275,13 +285,43 @@ the new commits. The queue never repeats a write after losing its reply.
 It checks the current status digest, protected tip, merged head and tree,
 or closed PR head as appropriate. Unconfirmed publication stops the controller.
 
+## Diagnosis
+
+`cargo xtask why [RUN]` says what decided a run and prints the exact command
+to run next. Without a run it takes this checkout's last, or in a checkout
+without runs the last of the same committed tree elsewhere, such as a job
+runner's snapshot. `--job JOB_ID` takes the newest run of a job. With `--json`
+it prints one object:
+
+| Field | Holds |
+|---|---|
+| `kind` | `passed`, `running`, `cancelled`, `interrupted`, `stalled`, `test`, `build`, `lint`, `selection`, `environment`, `infrastructure`, `source-changed`, `check` (a product's own check) or `missing-evidence` |
+| `stage`, `cause`, `details` | the stage that failed or was reached, and what is known about it |
+| `missing` | what the run did not record and who may know it |
+| `next` | commands with their purpose, the first one first |
+| `failed_tests`, `flaky_tests`, `errors` | each failed test with the excerpt that says why and runs at other commits it also failed in; each compiler error |
+| `stages`, `builds`, `selection` | durations; Cargo's fresh and compiled units; what each test step was asked to run, what each package then ran, and selected packages that ran nothing |
+
+A signal the process can observe is recorded as `cancelled` with the stage it
+hit. After a SIGKILL or a restart only the last stage begun is known; the job
+runner has the reason. `missing-evidence` means the record does not settle
+the cause: nothing is guessed.
+
+`cargo xtask test --failed RUN` runs the tests that failed in a recorded run
+and builds only their packages unless `-p` names others. A run without failed
+tests is an error, and failed tests that no longer exist are named.
+
+`cargo xtask doctor [--json]` checks everything a run needs, goes on after a
+failure and prints the remedy for each. Items marked optional do not fail it.
+
 ## History
 
 `cargo xtask status` shows the failing tests and compiler errors of this
 checkout's last run. `cargo xtask history` queries the store; output is
 formatted JSON, or one line per record with `--json`. Queries read the
 current checkout by default; repeat `--checkout /absolute/path` to read
-several worktrees of the same product, including ones that no longer exist.
+several worktrees of the same product, including ones that no longer exist,
+or pass `--all-checkouts`.
 Other products' runs are never included, except that `explain
 --other-projects` names the other projects' runs that overlapped on the same
 host (without it they are only counted). An explicit run ID may select another
@@ -304,6 +344,9 @@ records why in `observation_error` and has no tree.
 | Query | Answers |
 |---|---|
 | `runs`, `failures [RUN]`, `diagnostics [RUN] [--level error]` | one checkout's runs, their failing tests and their compiler messages |
+| `diagnostic-changes [BEFORE AFTER]` | compiler messages that are new, gone or unchanged between two runs of the same command (default: the last run and the one before). A line move is no change. When the later build did not finish, missing messages are `not_seen`, never `gone` |
+| `reuse -- ARGS` | whether `test ARGS` already passed with equal arguments, commit content, uncommitted changes, toolchain, host, build environment and unlinked shared crates, and no run of that scope failed. Other runs are listed with what differs; a run recorded without its scope never counts. It informs and never skips a test |
+| `unrun [--days N]` | known tests no recorded run of any checkout executed in the last days, ignored ones apart, with a command that runs a sample; and failures that a narrowed passing run of the same source had not selected. Runs elsewhere, such as hosted ones, are not in the store |
 | `intermittent` | tests that passed in one run and failed in another at the same tree and uncommitted-changes hash; different commits with the same tree group together. Each group lists every run with its statuses, checkout, command, toolchain and host. A `flaky` status (failed, then passed on retry) is shown but counts as neither. `results_without_tree` counts results left out because their run has no tree |
 | `first-failing SUITE TEST` | every recorded result of one test in run start order, and the first that failed or was flaky, with whether that run was at a clean HEAD, had uncommitted changes, or is unknown. This is the order runs happened in, not a bisection |
 | `durations COMMAND [--args-json ARGS] [--stage NAME]` | minimum, median and maximum over passed runs of the command with exactly these arguments (default none), or over the successful stage. Every selected run is listed; one left out of the summary says why (`run not passed`, `stage not recorded`, `stage failed`, `duration not recorded`) |
@@ -311,6 +354,13 @@ records why in `observation_error` and has no tree.
 | `compare BEFORE AFTER` | two passed runs with identical command, arguments, host and toolchain: checkout and Git identity, signed duration changes per run and stage, and slower, faster or stable trends. A stage on one side only shows its duration and an unknown change; a percentage against zero stays null; different scopes or a source observation error are refused |
 | `explain RUN [--other-projects]` | every test by duration, pass rate over passed, failed and flaky outcomes, stages, and the recorded runs of this project that overlapped it on the same host, with the count of other projects' overlapping runs (`--other-projects` names them). Parallel test durations are never added into wall time, and overlap alone is not reported as contention. The job runner's queue wait is linked through the `job_id` recorded from `DEVKIT_JOB_ID`, not measured here |
 | `compare-days DAY DAY` | this checkout's runs on two UTC days, grouped by exact command, arguments, host and toolchain: run and pass counts and mean passed-run durations. A group present on one day only keeps that day's figures with null changes; failed source observations and invalid durations are left out of means |
+
+A run announces each stage in `progress` as it begins. `builds` holds what
+Cargo reported per build: units it found fresh and units it ran the compiler
+for. A compiler wrapper may have served the latter, and a fresh unit may come
+from a copied target directory. `selections` holds the arguments and changed-file
+rules of each test step. The stage `NAME listing` is the time nextest took to
+list tests between the end of the build and the first test.
 
 Load and cache state at the time of a run are not recorded, so durations are
 compared between runs, never asserted.

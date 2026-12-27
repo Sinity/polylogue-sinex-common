@@ -10,17 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 type TestAtTree = (String, Option<String>, i64, i64);
 
 /// A run header as the cross-run queries report it; `status` is as recorded.
-struct ScopeRun {
-    id: i64,
+pub(super) struct ScopeRun {
+    pub id: i64,
     checkout: String,
     head: Option<String>,
-    dirty: Option<String>,
-    git_tree: Option<String>,
-    observation_error: Option<String>,
+    pub dirty: Option<String>,
+    pub git_tree: Option<String>,
+    pub observation_error: Option<String>,
     command: String,
     args: String,
-    status: String,
-    started_ms: i64,
+    pub status: String,
+    pub started_ms: i64,
     toolchain: Option<String>,
     host: Option<String>,
 }
@@ -33,7 +33,7 @@ fn paths_of(values: &[&str]) -> String {
     serde_json::to_string(values).expect("strings serialize")
 }
 
-fn median(durations: &mut [i64]) -> Option<f64> {
+pub(super) fn median(durations: &mut [i64]) -> Option<f64> {
     durations.sort_unstable();
     if durations.is_empty() {
         None
@@ -48,11 +48,12 @@ fn median(durations: &mut [i64]) -> Option<f64> {
 }
 
 impl Store {
-    /// The verdict needs only timings for successful runs of this invocation.
+    /// The verdict needs only timings for successful runs of this invocation,
+    /// in any checkout: a job runner's snapshots each have their own path.
     pub(crate) fn prior_median(&self, id: i64) -> rusqlite::Result<Option<f64>> {
         let mut query = self.conn.prepare(
             "SELECT prior.duration_ms FROM runs current JOIN runs prior
-             ON prior.project = current.project AND prior.checkout = current.checkout
+             ON prior.project = current.project
              AND prior.command = current.command AND prior.args = current.args
              AND prior.host IS current.host AND prior.toolchain IS current.toolchain
              WHERE current.id = ?1 AND prior.id < current.id
@@ -219,7 +220,11 @@ impl Store {
     }
 
     /// The runs of the named checkouts of a project, in start order.
-    fn scope_runs(&self, project: &str, checkouts: &[String]) -> rusqlite::Result<Vec<ScopeRun>> {
+    pub(super) fn scope_runs(
+        &self,
+        project: &str,
+        checkouts: &[String],
+    ) -> rusqlite::Result<Vec<ScopeRun>> {
         let mut statement = self.conn.prepare(
             "SELECT id, checkout, head, dirty, git_tree, observation_error, command, args,
                     status, started_ms, toolchain, host
@@ -364,7 +369,7 @@ impl Store {
     }
 }
 
-fn decode_json(text: &str) -> rusqlite::Result<Value> {
+pub(super) fn decode_json(text: &str) -> rusqlite::Result<Value> {
     serde_json::from_str(text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             text.len(),

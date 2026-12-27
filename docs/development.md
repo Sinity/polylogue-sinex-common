@@ -75,6 +75,11 @@ These properties hold for every input and are checked by generated or exhaustive
 
 ## Shared development commands
 
+After a failed run, `cargo xtask why` names the cause and the exact next
+command, and `cargo xtask test --failed RUN` repeats only what failed.
+`cargo xtask changed --explain` shows what a change selects and what that has
+taken before. See [devkit](../crates/devkit/README.md#diagnosis).
+
 In the development shell, use `cargo xtask doctor` to verify tools and the
 locked dependency graph. Use `lint` for formatting and strict Clippy,
 `test` for nextest and `check` for the full gate. Use `compile` to type-check

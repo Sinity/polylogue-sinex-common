@@ -1,4 +1,4 @@
-//! Commands every project's xtask includes: `status`, `history …`,
+//! Commands every project's xtask includes: `why`, `status`, `history …`,
 //! `changed` and `land`. A project flattens [`Command`] into its own clap enum and
 //! passes it to [`execute`]. `link-common` and `unlink-common` are
 //! [`CommonLink`], flattened the same way and run by [`common_link`].
@@ -17,12 +17,29 @@ use std::{
 mod common_link;
 #[cfg(feature = "pg")]
 pub mod db;
+mod explain;
 pub mod tools;
+mod why;
 
-pub use common_link::{COMMON_PATCH_FILE, CommonLink, common_link};
+pub use crate::local_link::COMMON_PATCH_FILE;
+pub use common_link::{CommonLink, common_link};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
+    /// Why a run ended as it did, and the exact command to run next.
+    #[command(
+        after_help = "Examples:\n  cargo xtask why\n  cargo xtask why 1234 --json\n  cargo xtask why --job JOB_ID"
+    )]
+    Why {
+        /// A recorded run; default: this checkout's last, or the last of the
+        /// same committed tree in another checkout.
+        run: Option<i64>,
+        /// The newest run of a job runner's job (its DEVKIT_JOB_ID).
+        #[arg(long, value_name = "JOB_ID", conflicts_with = "run")]
+        job: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Failing tests and compiler errors from this checkout's last run.
     Status {
         #[arg(long)]
@@ -32,9 +49,19 @@ pub enum Command {
     #[command(subcommand)]
     History(History),
     /// The nextest filterset for packages changed since the merge base.
+    #[command(
+        after_help = "Examples:\n  cargo xtask changed\n  cargo xtask changed --explain\n  cargo xtask changed --base HEAD --json"
+    )]
     Changed {
         #[arg(long, default_value = "origin/master")]
         base: String,
+        /// Show the rule each changed file selected by, the packages it
+        /// reaches, the known tests and what comparable runs took.
+        #[arg(long)]
+        explain: bool,
+        /// The explanation as one JSON object.
+        #[arg(long)]
+        json: bool,
     },
     /// Recheck a local gate job at its original commit without merging.
     Reproduce {
@@ -75,10 +102,12 @@ pub enum History {
         #[arg(long)]
         json: bool,
     },
-    /// Recent runs of this checkout, newest first.
+    /// Recent runs, newest first.
     Runs {
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        #[command(flatten)]
+        scope: HistoryScope,
         #[arg(long)]
         json: bool,
     },
@@ -86,6 +115,9 @@ pub enum History {
     /// checkout's last run).
     Failures {
         run: Option<i64>,
+        /// Print each test's whole output, not only where it failed.
+        #[arg(long)]
+        full: bool,
         #[arg(long)]
         json: bool,
     },
@@ -95,6 +127,39 @@ pub enum History {
         /// `error`, or `warning` for warnings and errors.
         #[arg(long, value_enum, default_value_t = Level::Warning)]
         level: Level,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compiler messages that appeared or went away between two runs of the
+    /// same command (default: this checkout's last run and the one before).
+    DiagnosticChanges {
+        #[arg(requires = "after")]
+        before: Option<i64>,
+        after: Option<i64>,
+        #[arg(long, value_enum, default_value_t = Level::Warning)]
+        level: Level,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Whether this exact `test` command already passed on this exact
+    /// source, and what kept near misses from counting. Never skips a test.
+    #[command(after_help = "Example:\n  cargo xtask history reuse -- -p devkit")]
+    Reuse {
+        #[arg(long)]
+        json: bool,
+        /// The arguments as `test` records them.
+        #[arg(last = true)]
+        arguments: Vec<String>,
+    },
+    /// Known tests that no recorded run executed lately, and failures that a
+    /// narrowed passing run of the same source did not select.
+    Unrun {
+        #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        days: u32,
+        /// Read only this checkout's runs, by absolute path, repeatable.
+        /// Default: every checkout of the project.
+        #[arg(long = "checkout")]
+        checkouts: Vec<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -154,9 +219,13 @@ impl Command {
                 | History::Intermittent { json, .. }
                 | History::FirstFailing { json, .. }
                 | History::Durations { json, .. }
+                | History::DiagnosticChanges { json, .. }
+                | History::Reuse { json, .. }
+                | History::Unrun { json, .. }
                 | History::DiagnosticGroups { json, .. } => *json,
             },
-            Command::Changed { .. } | Command::Land { .. } | Command::Reproduce { .. } => false,
+            Command::Why { json, .. } | Command::Changed { json, .. } => *json,
+            Command::Land { .. } | Command::Reproduce { .. } => false,
         }
     }
 }
@@ -168,10 +237,16 @@ pub struct HistoryScope {
     /// Default: this checkout.
     #[arg(long = "checkout")]
     checkouts: Vec<PathBuf>,
+    /// Every checkout this project recorded runs from.
+    #[arg(long, conflicts_with = "checkouts")]
+    all_checkouts: bool,
 }
 
 impl HistoryScope {
-    fn paths(&self, root: &Path) -> Result<Vec<String>, String> {
+    fn paths(&self, store: &Store, project: &str, root: &Path) -> Result<Vec<String>, String> {
+        if self.all_checkouts {
+            return store.checkouts(project).map_err(|e| e.to_string());
+        }
         let mut selected = if self.checkouts.is_empty() {
             vec![root.to_path_buf()]
         } else {
@@ -300,12 +375,32 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
         Command::Land { arguments } => std::env::set_current_dir(&root)
             .map_err(|e| e.to_string())
             .and_then(|()| crate::land::run(&arguments)),
-        Command::Changed { base } => {
+        Command::Changed {
+            base,
+            explain,
+            json,
+        } if explain || json => {
+            explain::changed(project, &root, &base, json).map(|answer| println!("{answer}"))
+        }
+        Command::Changed { base, .. } => {
             select::changed(&root, &base).map(|selection| match selection.filterset() {
                 Some(filter) => println!("{filter}"),
                 None => println!("all()"),
             })
         }
+        Command::Why { run, job, json } => with_store(|store| {
+            let run = match job {
+                Some(job) => store
+                    .job_run(project, &job)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("no run of job {job} is recorded: it failed before xtask started, or runs none"))
+                    .map(Some)?,
+                None => run,
+            };
+            let run = resolve(store, project, &root, run)?;
+            println!("{}", why::why(store, &run, &root, json)?);
+            Ok(())
+        }),
         Command::Status { json } => with_store(|store| {
             println!("{}", status(store, project, &root, json)?);
             Ok(())
@@ -331,7 +426,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             )
         }),
         Command::History(History::Intermittent { scope, json }) => with_store(|store| {
-            let paths = scope.paths(&root)?;
+            let paths = scope.paths(store, project, &root)?;
             query_output(
                 store
                     .intermittent(project, &paths)
@@ -345,7 +440,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             scope,
             json,
         }) => with_store(|store| {
-            let paths = scope.paths(&root)?;
+            let paths = scope.paths(store, project, &root)?;
             query_output(
                 store
                     .first_failing(project, &paths, &binary, &name)
@@ -360,7 +455,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             scope,
             json,
         }) => with_store(|store| {
-            let paths = scope.paths(&root)?;
+            let paths = scope.paths(store, project, &root)?;
             let args: Vec<String> = serde_json::from_str(&args_json)
                 .map_err(|e| format!("--args-json must be an array of strings: {e}"))?;
             query_output(
@@ -371,7 +466,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             )
         }),
         Command::History(History::DiagnosticGroups { level, scope, json }) => with_store(|store| {
-            let paths = scope.paths(&root)?;
+            let paths = scope.paths(store, project, &root)?;
             query_output(
                 store
                     .diagnostic_groups(project, &paths, level)
@@ -379,9 +474,57 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
                 json,
             )
         }),
-        Command::History(History::Runs { limit, json }) => with_store(|store| {
+        Command::History(History::DiagnosticChanges {
+            before,
+            after,
+            level,
+            json,
+        }) => with_store(|store| {
+            let after = resolve(store, project, &root, after)?;
+            let before = match before {
+                Some(before) => before,
+                None => store
+                    .previous(&after)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| {
+                        format!("no earlier run of the same command as run {}", after.id)
+                    })?,
+            };
+            let changes = store.diagnostic_changes(project, before, after.id, level)?;
+            println!("{}", explain::diagnostic_changes(&changes, json));
+            Ok(())
+        }),
+        Command::History(History::Reuse { arguments, json }) => with_store(|store| {
+            let answer = store
+                .reuse(
+                    project,
+                    &arguments,
+                    &crate::Tree::observe(&root),
+                    crate::local_link::linked(&root),
+                )
+                .map_err(|e| e.to_string())?;
+            println!("{}", explain::reuse(&answer, json));
+            Ok(())
+        }),
+        Command::History(History::Unrun {
+            days,
+            checkouts,
+            json,
+        }) => with_store(|store| {
+            let scope = HistoryScope {
+                all_checkouts: checkouts.is_empty(),
+                checkouts,
+            };
+            let paths = scope.paths(store, project, &root)?;
+            let answer = store
+                .unrun(project, &paths, days)
+                .map_err(|e| e.to_string())?;
+            println!("{}", explain::unrun(&answer, &root, json));
+            Ok(())
+        }),
+        Command::History(History::Runs { limit, scope, json }) => with_store(|store| {
             let runs = store
-                .runs(project, &root.display().to_string(), limit)
+                .runs(project, &scope.paths(store, project, &root)?, limit)
                 .map_err(|e| e.to_string())?;
             if json {
                 println!("{}", json!(runs.iter().map(run_json).collect::<Vec<_>>()));
@@ -392,7 +535,7 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             }
             Ok(())
         }),
-        Command::History(History::Failures { run, json }) => with_store(|store| {
+        Command::History(History::Failures { run, full, json }) => with_store(|store| {
             let run = resolve(store, project, &root, run)?;
             let failures = store.failures(run.id).map_err(|e| e.to_string())?;
             if json {
@@ -406,14 +549,33 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             println!("{}", run_line(&run));
             if failures.is_empty() {
                 println!("no failed or flaky tests recorded");
+                if run.status != "passed" {
+                    println!(
+                        "the run {} for another reason: {} why {}",
+                        run.status,
+                        crate::cargo::xtask(&root),
+                        run.id
+                    );
+                }
             }
             for test in &failures {
                 println!(
                     "\n== {} {} {} ({} ms)",
                     test.status, test.binary, test.name, test.duration_ms
                 );
-                if let Some(output) = &test.output {
+                let output = test.output.as_deref().unwrap_or_default();
+                if full {
                     println!("{}", output.trim_end());
+                    continue;
+                }
+                let (lines, cut) = why::excerpt(output);
+                println!("{}", lines.join("\n"));
+                if cut {
+                    println!(
+                        "(excerpt; the whole output: {} history failures {} --full)",
+                        crate::cargo::xtask(&root),
+                        run.id
+                    );
                 }
             }
             Ok(())
@@ -508,23 +670,42 @@ fn status(store: &Store, project: &str, root: &Path, json: bool) -> Result<Strin
         lines.push(format!("  error {} {at}: {first}", d.package));
     }
     if !failures.is_empty() {
-        lines.push(format!("  output: xtask history failures {}", run.id));
-    }
-    if !errors.is_empty() {
         lines.push(format!(
-            "  messages: xtask history diagnostics {} --level error",
+            "  cause and rerun: {} why {}",
+            crate::cargo::xtask(root),
+            run.id
+        ));
+    } else if run.status != "passed" && run.status != "running" {
+        lines.push(format!(
+            "  cause and next command: {} why {}",
+            crate::cargo::xtask(root),
             run.id
         ));
     }
     Ok(lines.join("\n"))
 }
 
-/// The named run, or this checkout's last; a missing run is a failure.
+/// The named run, or this checkout's last, or else the last of the same
+/// committed tree elsewhere: a job runner may check a snapshot of it. A
+/// missing run is a failure.
 fn resolve(store: &Store, project: &str, root: &Path, run: Option<i64>) -> Result<RunRow, String> {
     let checkout = root.display().to_string();
     let row = match run {
         Some(id) => store.run(id),
-        None => store.last_run(project, &checkout),
+        None => store.last_run(project, &checkout).and_then(|last| {
+            let elsewhere = match (last.is_some(), crate::Tree::observe(root)) {
+                (false, tree) if tree.dirty.is_none() => tree
+                    .git_tree
+                    .map(|tree| store.same_tree_run(project, &tree))
+                    .transpose()?
+                    .flatten(),
+                _ => None,
+            };
+            match elsewhere {
+                Some(id) => store.run(id),
+                None => Ok(last),
+            }
+        }),
     }
     .map_err(|e| e.to_string())?;
     match row {
@@ -532,6 +713,19 @@ fn resolve(store: &Store, project: &str, root: &Path, run: Option<i64>) -> Resul
         Some(row) => Ok(row),
         None if run.is_some() => Err("no such run".into()),
         None => Err(format!("no recorded runs for {checkout}")),
+    }
+}
+
+/// An argument as a POSIX shell reads it back.
+fn quote(argument: &str) -> String {
+    let plain = !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_=/.,:+@%".contains(&byte));
+    if plain {
+        argument.to_owned()
+    } else {
+        format!("'{}'", argument.replace('\'', r"'\''"))
     }
 }
 
@@ -554,7 +748,10 @@ fn run_line(run: &RunRow) -> String {
         run.id, run.command, run.status
     );
     if let Some(failure) = &run.failure {
-        line += &format!(" ({failure})");
+        let mut lines = failure.trim_end().lines();
+        let first = lines.next().unwrap_or_default();
+        let more = if lines.next().is_some() { " ..." } else { "" };
+        line += &format!(" ({first}{more})");
     }
     line
 }

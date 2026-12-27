@@ -23,6 +23,24 @@ fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
     Ok(Changes::capture(root, base, &Tree::observe(root))?.files)
 }
 
+/// The selection alone, for cases about what is selected and not why.
+fn select(
+    root: &Path,
+    files: &[String],
+    packages: &[Package],
+    changed_tests: impl Fn(&str, &Package) -> Option<BTreeSet<String>>,
+) -> Selection {
+    trace(root, files, packages, changed_tests).0
+}
+
+fn narrowed(
+    root: &Path,
+    args: &[String],
+    narrowing: &Narrowing,
+) -> Result<(Vec<String>, bool), String> {
+    nextest_args(root, args, narrowing).map(|narrowed| (narrowed.args, narrowed.unchanged))
+}
+
 fn no_functions(_: &str, _: &Package) -> Option<BTreeSet<String>> {
     None
 }
@@ -456,7 +474,7 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
     );
     let none = Narrowing::default();
     let (args, unchanged) =
-        nextest_args(root, &files(&["--base=HEAD", "-E", "test(reads)"]), &none).unwrap();
+        narrowed(root, &files(&["--base=HEAD", "-E", "test(reads)"]), &none).unwrap();
     assert!(!unchanged);
     assert_eq!(
         args,
@@ -468,7 +486,7 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
         ])
     );
     assert_eq!(
-        nextest_args(
+        narrowed(
             root,
             &files(&["--base", "HEAD", "-E", "test(reads)"]),
             &none
@@ -480,15 +498,16 @@ fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
     let merge = Narrowing {
         base: Some("HEAD".into()),
         rerun: None,
+        failed: None,
     };
     assert_eq!(
-        nextest_args(root, &files(&["-E", "test(reads)"]), &merge).unwrap(),
+        narrowed(root, &files(&["-E", "test(reads)"]), &merge).unwrap(),
         (args, false)
     );
-    assert!(nextest_args(root, &files(&["--base"]), &none).is_err());
+    assert!(narrowed(root, &files(&["--base"]), &none).is_err());
     // A caller's own package choice is kept, and arguments after `--` stay last.
     assert_eq!(
-        nextest_args(
+        narrowed(
             root,
             &files(&["--base=HEAD", "--workspace", "--", "--nocapture"]),
             &none,
@@ -682,11 +701,12 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
     let rerun = Narrowing {
         base: None,
         rerun: Some(dir.path().to_owned()),
+        failed: None,
     };
     let failed = "(binary_id(=polylogue-store) & test(=writer::a)) \
                   | (binary_id(=polylogue::e2e) & test(=cli::c))";
     assert_eq!(
-        nextest_args(
+        narrowed(
             dir.path(),
             &files(&["--workspace", "-E", "kind(test)"]),
             &rerun
@@ -698,7 +718,7 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
         )
     );
     assert_eq!(
-        nextest_args(dir.path(), &[], &rerun).unwrap(),
+        narrowed(dir.path(), &[], &rerun).unwrap(),
         (
             files(&["-E", failed, "-p", "polylogue", "-p", "polylogue-store"]),
             false
@@ -712,14 +732,14 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
     .unwrap();
     let filter = "(binary_id(=client) & test(=restart))";
     assert_eq!(
-        nextest_args(dir.path(), &files(&["--locked", "--tests"]), &rerun).unwrap(),
+        narrowed(dir.path(), &files(&["--locked", "--tests"]), &rerun).unwrap(),
         (
             files(&["--locked", "--lib", "-E", filter, "-p", "client"]),
             false
         )
     );
     assert_eq!(
-        nextest_args(dir.path(), &files(&["--tests", "--workspace"]), &rerun).unwrap(),
+        narrowed(dir.path(), &files(&["--tests", "--workspace"]), &rerun).unwrap(),
         (files(&["--tests", "--workspace", "-E", filter]), false)
     );
     std::fs::write(
@@ -728,8 +748,105 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
         <testcase name="writer::a"/></testsuite></testsuites>"#,
     )
     .unwrap();
+    assert_eq!(narrowed(dir.path(), &[], &rerun).unwrap(), (vec![], true));
+}
+
+#[test]
+fn every_changed_file_names_the_rule_it_selected_by() {
+    let mut members = packages();
+    members[1].read_by_tests.push((
+        PathBuf::from("/w/README.md"),
+        ["readme_examples_run".to_owned()].into(),
+    ));
+    let owner = members[0].clone();
+    let source = |name: &str| {
+        let directory = owner.directory.strip_prefix("/w").unwrap();
+        directory.join(name).display().to_string()
+    };
+    let changed = [
+        source("src/lib.rs"),
+        source("src/other.rs"),
+        "README.md".to_owned(),
+        "docs/guide.md".to_owned(),
+    ];
+    let (selection, rules) = trace(Path::new("/w"), &changed, &members, no_functions);
+    let names: Vec<(&str, Vec<&str>)> = rules
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.rules.iter().map(Rule::name).collect(),
+            )
+        })
+        .collect();
     assert_eq!(
-        nextest_args(dir.path(), &[], &rerun).unwrap(),
-        (vec![], true)
+        names,
+        [
+            (changed[0].as_str(), vec!["package"]),
+            (changed[1].as_str(), vec!["covered"]),
+            ("README.md", vec!["read-by-tests"]),
+            ("docs/guide.md", vec!["no-tests"]),
+        ]
+    );
+    // The rules alone reproduce the selection a run uses.
+    let mut replayed = Tests::default();
+    for rule in rules.iter().flat_map(|file| &file.rules) {
+        rule.apply(&mut replayed);
+    }
+    replayed.normalize();
+    assert_eq!(Selection::Tests(replayed), selection);
+
+    let (selection, rules) = trace(
+        Path::new("/w"),
+        &files(&["docs/guide.md", "Cargo.lock"]),
+        &members,
+        no_functions,
+    );
+    assert_eq!(selection, Selection::Workspace);
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].path, "Cargo.lock");
+    assert_eq!(rules[0].rules, [Rule::WorkspaceSetting]);
+}
+
+#[test]
+fn a_failed_run_is_taken_out_of_the_arguments_once() {
+    let taken = |args: &[&str]| take_failed(&files(args));
+    assert_eq!(
+        taken(&["-p", "one", "--failed", "12", "--", "--failed", "x"]).unwrap(),
+        (files(&["-p", "one", "--", "--failed", "x"]), Some(12))
+    );
+    assert_eq!(taken(&["--failed=7"]).unwrap(), (vec![], Some(7)));
+    assert_eq!(
+        taken(&["--failed-later"]).unwrap(),
+        (files(&["--failed-later"]), None)
+    );
+    for refused in [
+        &["--failed"][..],
+        &["--failed", "last"],
+        &["--failed=1", "--failed=2"],
+    ] {
+        assert!(taken(refused).is_err(), "{refused:?}");
+    }
+    let only = Narrowing {
+        failed: Some([("store".to_owned(), "writes".to_owned())].into()),
+        ..Narrowing::default()
+    };
+    assert_eq!(
+        narrowed(
+            Path::new("/w"),
+            &files(&["--all-features", "-E", "test(w)"]),
+            &only
+        )
+        .unwrap(),
+        (
+            files(&[
+                "--all-features",
+                "-E",
+                "(test(w)) & ((binary_id(=store) & test(=writes)))",
+                "-p",
+                "store"
+            ]),
+            false
+        )
     );
 }

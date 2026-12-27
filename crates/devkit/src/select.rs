@@ -12,8 +12,10 @@
 //! `tests/` directory) selects the package's own tests; anything else selects
 //! the package and its reverse dependencies.
 mod functions;
+mod plan;
 
-use crate::Tree;
+use crate::{Tree, junit::FailedTest};
+pub use plan::{FileRules, Plan, Rule};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -237,10 +239,16 @@ impl Workspace {
 
     /// Select the tests from the captured paths and comparison revision.
     pub fn affected(&self, changes: &Changes) -> Result<Selection, String> {
+        Ok(self.plan(changes)?.selection)
+    }
+
+    /// The selection of [`Workspace::affected`] with the rule each changed
+    /// file selected by.
+    pub fn plan(&self, changes: &Changes) -> Result<Plan, String> {
         if self.root != changes.root {
             return Err("changed paths belong to a different checkout".into());
         }
-        let selection = select(
+        let (selection, files) = trace(
             &self.root,
             changes.files(),
             &self.packages,
@@ -252,7 +260,19 @@ impl Workspace {
         // selection holds no spans, and the landing queue selects for hours.
         proc_macro2::extra::invalidate_current_thread_spans();
         changes.verify_source()?;
-        Ok(selection)
+        Ok(Plan {
+            base: changes.base().to_owned(),
+            merge_base: changes.merge_base().to_owned(),
+            changed: changes.files().len(),
+            build: self.packages_to_build(&selection),
+            dependents: match &selection {
+                Selection::Workspace => BTreeSet::new(),
+                Selection::Tests(tests) => self.with_dependents(tests.with_dependents.iter()),
+            },
+            filter: selection.filterset(),
+            selection,
+            files,
+        })
     }
 
     /// Check the declared input readers against a complete test inventory
@@ -307,7 +327,17 @@ impl Workspace {
             .chain(tests.binaries.iter().map(|(package, _)| package.clone()))
             .chain(tests.functions.keys().cloned())
             .collect();
-        let mut pending: Vec<&String> = tests.with_dependents.iter().collect();
+        build.extend(self.with_dependents(tests.with_dependents.iter()));
+        Some(build)
+    }
+
+    /// The named packages and every member that depends on one of them,
+    /// directly or through others.
+    pub fn with_dependents<'a>(
+        &'a self,
+        packages: impl Iterator<Item = &'a String>,
+    ) -> BTreeSet<String> {
+        let mut pending: Vec<&String> = packages.collect();
         let mut reached = BTreeSet::new();
         while let Some(package) = pending.pop() {
             if !reached.insert(package.clone()) {
@@ -320,8 +350,7 @@ impl Workspace {
                     .map(|member| &member.name),
             );
         }
-        build.extend(reached);
-        Some(build)
+        reached
     }
 }
 
@@ -354,38 +383,41 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Selects the tests for `files`. `changed_tests` names the test functions a
-/// change to a package's Rust file is confined to, when it is.
-fn select(
+/// Selects the tests for `files`, with the rules each file selected by.
+/// `changed_tests` names the test functions a change to a package's Rust file
+/// is confined to, when it is. Once a file selects the workspace the others
+/// are not examined and have no entry.
+fn trace(
     root: &Path,
     files: &[String],
     packages: &[Package],
     changed_tests: impl Fn(&str, &Package) -> Option<BTreeSet<String>>,
-) -> Selection {
-    let mut tests = Tests::default();
+) -> (Selection, Vec<FileRules>) {
     // Workspace settings decide before any file is read.
-    if files.iter().any(|file| {
-        matches!(
-            file.as_str(),
-            "Cargo.toml" | "Cargo.lock" | "flake.nix" | "flake.lock"
-        ) || [".config/", ".cargo/"]
-            .iter()
-            .any(|prefix| file.starts_with(prefix))
-    }) {
-        return Selection::Workspace;
+    let settings: Vec<FileRules> = files
+        .iter()
+        .filter(|file| {
+            matches!(
+                file.as_str(),
+                "Cargo.toml" | "Cargo.lock" | "flake.nix" | "flake.lock"
+            ) || [".config/", ".cargo/"]
+                .iter()
+                .any(|prefix| file.starts_with(prefix))
+        })
+        .map(|file| FileRules::new(file, vec![Rule::WorkspaceSetting]))
+        .collect();
+    if !settings.is_empty() {
+        return (Selection::Workspace, settings);
     }
+    let mut tests = Tests::default();
+    let mut traced = Vec::new();
     for file in files {
         let path = lexical(&root.join(file));
-        let mut read = false;
+        let mut rules = Vec::new();
         for package in packages {
             for (declared, names) in &package.read_by_tests {
                 if path.starts_with(declared) {
-                    read = true;
-                    tests
-                        .functions
-                        .entry(package.name.clone())
-                        .or_default()
-                        .extend(names.iter().cloned());
+                    rules.push(Rule::ReadByTests(package.name.clone(), names.clone()));
                 }
             }
         }
@@ -393,40 +425,44 @@ fn select(
             .iter()
             .filter(|p| path.starts_with(&p.directory))
             .max_by_key(|p| p.directory.components().count());
-        let Some(package) = owner else {
+        if let Some(package) = owner {
+            let name = package.name.clone();
+            // A production edit already covers every test in this package.
+            // Still check other packages' declared input readers above.
+            rules.push(if tests.with_dependents.contains(&name) {
+                Rule::Covered(name)
+            } else if let Some((binary, _)) =
+                package.tests.iter().find(|(_, source)| *source == path)
+            {
+                Rule::TestBinary(name, binary.clone())
+            } else if let Some(names) = changed_tests(file, package) {
+                Rule::TestFunctions(name, names)
+            } else if test_only(package, &path) {
+                Rule::TestSource(name)
+            } else {
+                Rule::Package(name)
+            });
+        } else if rules.is_empty() {
             // Prose and hosted workflows change no local test's outcome
             // unless a test declares it reads them.
-            if read
-                || path.extension().is_some_and(|extension| extension == "md")
+            if path.extension().is_some_and(|extension| extension == "md")
                 || path.starts_with(root.join(".github"))
             {
-                continue;
+                rules.push(Rule::NoTests);
+            } else {
+                return (
+                    Selection::Workspace,
+                    vec![FileRules::new(file, vec![Rule::OutsidePackages])],
+                );
             }
-            return Selection::Workspace;
-        };
-        // A production edit already covers every test in this package.
-        // Still check other packages' declared input readers above.
-        if tests.with_dependents.contains(&package.name) {
-            continue;
         }
-        if let Some((binary, _)) = package.tests.iter().find(|(_, source)| *source == path) {
-            tests
-                .binaries
-                .insert((package.name.clone(), binary.clone()));
-        } else if let Some(names) = changed_tests(file, package) {
-            tests
-                .functions
-                .entry(package.name.clone())
-                .or_default()
-                .extend(names);
-        } else if test_only(package, &path) {
-            tests.packages.insert(package.name.clone());
-        } else {
-            tests.with_dependents.insert(package.name.clone());
+        for rule in &rules {
+            rule.apply(&mut tests);
         }
+        traced.push(FileRules::new(file, rules));
     }
     tests.normalize();
-    Selection::Tests(tests)
+    (Selection::Tests(tests), traced)
 }
 
 /// Whether `path` is compiled only into its package's own tests, so no
@@ -682,28 +718,81 @@ pub(crate) struct Narrowing {
     pub base: Option<String>,
     /// JUnit reports, a file or a directory, of an earlier run.
     pub rerun: Option<PathBuf>,
+    /// The failed tests of the run `--failed` named.
+    pub failed: Option<BTreeSet<FailedTest>>,
+}
+
+/// The arguments a nextest step runs with.
+#[derive(Debug)]
+pub(crate) struct Narrowed {
+    pub args: Vec<String>,
+    /// No tests remain selected, so the run needs no build.
+    pub unchanged: bool,
+    /// The changed files that selected tests, when a comparison did.
+    pub plan: Option<Plan>,
+}
+
+/// Takes devkit's `--failed RUN` (or `--failed=RUN`) out of the arguments.
+pub(crate) fn take_failed(args: &[String]) -> Result<(Vec<String>, Option<i64>), String> {
+    let mut remaining = Vec::new();
+    let mut failed = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = match arg.strip_prefix("--failed") {
+            _ if arg == "--" => {
+                remaining.push(arg.clone());
+                remaining.extend(args.cloned());
+                break;
+            }
+            Some("") => args.next().map(String::as_str).unwrap_or_default(),
+            Some(value) if value.starts_with('=') => &value[1..],
+            _ => {
+                remaining.push(arg.clone());
+                continue;
+            }
+        };
+        let run = value
+            .parse()
+            .map_err(|error| format!("--failed needs a run ID, not {value:?}: {error}"))?;
+        if failed.replace(run).is_some() {
+            return Err("--failed names one run".into());
+        }
+    }
+    Ok((remaining, failed))
 }
 
 /// Consumes devkit's `--changed` and `--base REF` (or `--base=REF`, which
 /// implies `--changed`) before nextest sees them, then applies `narrowing`.
-/// Explicit filtersets intersect the changed selection. Returns whether no
-/// tests remain selected, so the run needs no build.
+/// Explicit filtersets intersect the changed selection.
 pub(crate) fn nextest_args(
     root: &Path,
     args: &[String],
     narrowing: &Narrowing,
-) -> Result<(Vec<String>, bool), String> {
-    let (mut remaining, unchanged) = changed_args(root, args, narrowing.base.as_deref())?;
-    let Some(reports) = &narrowing.rerun else {
-        return Ok((remaining, unchanged));
-    };
-    if unchanged {
-        return Ok((remaining, true));
+) -> Result<Narrowed, String> {
+    let mut narrowed = changed_args(root, args, narrowing.base.as_deref())?;
+    if narrowed.unchanged {
+        return Ok(narrowed);
     }
-    let failed = crate::junit::failed(reports)?;
-    if failed.is_empty() {
-        return Ok((remaining, true));
+    if let Some(failed) = &narrowing.failed {
+        narrowed.args = only_failed(narrowed.args, failed)?;
     }
+    if let Some(reports) = &narrowing.rerun {
+        let failed = crate::junit::failed(reports)?;
+        if failed.is_empty() {
+            narrowed.unchanged = true;
+        } else {
+            narrowed.args = only_failed(narrowed.args, &failed)?;
+        }
+    }
+    Ok(narrowed)
+}
+
+/// Keeps only the named tests, and builds only their packages unless the
+/// arguments chose packages themselves.
+fn only_failed(
+    mut remaining: Vec<String>,
+    failed: &BTreeSet<FailedTest>,
+) -> Result<Vec<String>, String> {
     let filter = failed
         .iter()
         .map(|(binary, name)| format!("(binary_id(={binary}) & test(={name}))"))
@@ -715,7 +804,7 @@ pub(crate) fn nextest_args(
     if failed.iter().all(|(binary, _)| !binary.contains("::"))
         && remaining
             .iter()
-            .all(|arg| matches!(arg.as_str(), "--locked" | "--tests"))
+            .all(|arg| matches!(arg.as_str(), "--locked" | "--tests" | "--all-features"))
         && let Some(target) = remaining.iter_mut().find(|arg| *arg == "--tests")
     {
         *target = "--lib".into();
@@ -735,14 +824,14 @@ pub(crate) fn nextest_args(
             .flat_map(|package| ["-p".to_owned(), package.to_owned()]);
         remaining.splice(options..options, scope);
     }
-    Ok((remaining, false))
+    Ok(remaining)
 }
 
 fn changed_args(
     root: &Path,
     args: &[String],
     default_base: Option<&str>,
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<Narrowed, String> {
     let mut enabled = default_base.is_some();
     let mut base = default_base.unwrap_or("origin/master").to_owned();
     let mut remaining = Vec::new();
@@ -766,19 +855,31 @@ fn changed_args(
         }
     }
     if !enabled {
-        return Ok((remaining, false));
+        return Ok(Narrowed {
+            args: remaining,
+            unchanged: false,
+            plan: None,
+        });
     }
     let workspace = Workspace::read(root)?;
-    let selection = workspace.changed(&base)?;
-    if selection.is_empty() {
-        return Ok((remaining, true));
+    let plan = workspace.plan(&Changes::capture(
+        &workspace.root,
+        &base,
+        &Tree::observe(&workspace.root),
+    )?)?;
+    if plan.selection.is_empty() {
+        return Ok(Narrowed {
+            args: remaining,
+            unchanged: true,
+            plan: Some(plan),
+        });
     }
-    if let Some(filter) = selection.filterset() {
-        remaining = intersect_filter(&remaining, &filter)?;
+    if let Some(filter) = &plan.filter {
+        remaining = intersect_filter(&remaining, filter)?;
     }
     // Build only the packages whose tests can run, unless the caller chose
     // the packages itself.
-    if let Some(packages) = workspace.packages_to_build(&selection)
+    if let Some(packages) = &plan.build
         && !names_packages(&remaining)
     {
         let options = remaining
@@ -786,11 +887,15 @@ fn changed_args(
             .position(|arg| arg == "--")
             .unwrap_or(remaining.len());
         let scope = packages
-            .into_iter()
-            .flat_map(|package| ["-p".to_owned(), package]);
+            .iter()
+            .flat_map(|package| ["-p".to_owned(), package.clone()]);
         remaining.splice(options..options, scope);
     }
-    Ok((remaining, false))
+    Ok(Narrowed {
+        args: remaining,
+        unchanged: false,
+        plan: Some(plan),
+    })
 }
 
 /// Whether nextest arguments (before `--`) already choose packages.

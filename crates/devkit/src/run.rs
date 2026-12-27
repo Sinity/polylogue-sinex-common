@@ -96,6 +96,31 @@ pub struct Stage {
     pub ok: bool,
 }
 
+/// The units of one Cargo invocation, from its artifact messages.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Build {
+    #[cfg_attr(not(feature = "history"), allow(dead_code))]
+    pub stage: String,
+    pub fresh: usize,
+    /// `[package, target, kind, is_test]` of each unit that was not fresh.
+    pub rebuilt: Vec<Value>,
+}
+
+impl Build {
+    fn add(&mut self, message: &Value) {
+        if message["fresh"] == true {
+            self.fresh += 1;
+            return;
+        }
+        self.rebuilt.push(serde_json::json!([
+            package_name(message["package_id"].as_str().unwrap_or_default()),
+            message["target"]["name"],
+            message["target"]["kind"][0],
+            message["profile"]["test"],
+        ]));
+    }
+}
+
 /// A compiler or clippy message at warning level or above.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -270,6 +295,9 @@ pub struct Run {
     pub diagnostics: Vec<Diagnostic>,
     pub tests: Vec<TestOutcome>,
     pub failure: Option<String>,
+    pub(crate) builds: Vec<Build>,
+    /// What each nextest step was asked to run; see the store's `selections`.
+    pub(crate) selections: Vec<Value>,
     stalled: bool,
     cache: Option<cache::CompilerCache>,
     clock: Instant,
@@ -290,7 +318,14 @@ impl Run {
         {
             run.record = match crate::history::Store::open() {
                 Ok(store) => match store.begin(&run) {
-                    Ok(id) => Some((store, id)),
+                    Ok(id) => {
+                        if let Err(error) = crate::history::watch_ending(id) {
+                            eprintln!(
+                                "devkit: a signal ending this run will not be recorded: {error}"
+                            );
+                        }
+                        Some((store, id))
+                    }
                     Err(error) => {
                         eprintln!("devkit: not recording this run: {error}");
                         None
@@ -329,6 +364,8 @@ impl Run {
             diagnostics: Vec::new(),
             tests: Vec::new(),
             failure: None,
+            builds: Vec::new(),
+            selections: Vec::new(),
             stalled: false,
             cache: cache::CompilerCache::start(),
             clock: Instant::now(),
@@ -360,9 +397,20 @@ impl Run {
     /// Runs one timed step. The first failing step's message becomes the
     /// run's failure.
     pub fn step<T>(&mut self, name: &str, step: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.announce(name);
         let began = Instant::now();
         let result = step(self);
         self.record_step(name, began.elapsed(), result)
+    }
+
+    /// Names the stage that is beginning, for a run that never finishes.
+    fn announce(&self, _stage: &str) {
+        #[cfg(feature = "history")]
+        if let Some((store, id)) = &self.record
+            && let Err(error) = store.begin_stage(*id, _stage)
+        {
+            eprintln!("devkit: could not record the stage {_stage}: {error}");
+        }
     }
 
     fn record_step<T>(&mut self, name: &str, duration: Duration, result: Result<T>) -> Result<T> {
@@ -424,11 +472,11 @@ impl Run {
         command
             .arg(subcommand)
             .arg("--message-format=json-diagnostic-rendered-ansi")
-            .args(rest)
+            .args(cargo_arguments(rest.iter().copied()))
             .envs(env.iter().cloned());
         self.step(name, |run| {
             command.current_dir(&run.root);
-            run.capture_cargo_json(&mut command, None)
+            run.capture_cargo_json(name, &mut command, None)
         })
     }
 
@@ -473,7 +521,10 @@ impl Run {
     ) -> Result {
         #[cfg(feature = "pg")]
         crate::pg::Server::prepare_run(&options.env);
+        let (args, failed_run) = crate::select::take_failed(&options.args)?;
+        let failed = failed_run.map(|run| self.failed_in(run)).transpose()?;
         let narrowing = crate::select::Narrowing {
+            failed: failed.clone(),
             base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
             rerun: env::var_os(TEST_RERUN_ENV)
                 .filter(|v| !v.is_empty())
@@ -483,14 +534,20 @@ impl Run {
         // test starts); running none of them is then the right outcome.
         let allow_no_tests =
             options.allow_no_tests || narrowing.base.is_some() || narrowing.rerun.is_some();
-        let (selected_args, unchanged) = self.step(&format!("{name} selection"), |run| {
-            Ok(crate::select::nextest_args(
-                &run.root,
-                &options.args,
-                &narrowing,
-            )?)
+        let narrowed = self.step(&format!("{name} selection"), |run| {
+            Ok(crate::select::nextest_args(&run.root, &args, &narrowing)?)
         })?;
-        if unchanged {
+        let selected_args = narrowed.args;
+        self.selections.push(serde_json::json!({
+            "stage": name,
+            "arguments": selected_args,
+            "changes": narrowed.plan.as_ref().map(crate::select::Plan::to_json),
+            "rerun_reports": narrowing.rerun.is_some(),
+            "failed_run": failed_run,
+            "linked_common": crate::local_link::linked(&self.root),
+            "environment": environment_digest(env::vars_os()),
+        }));
+        if narrowed.unchanged {
             return self.step(name, |_| Ok(()));
         }
         let mut env = options.env.clone();
@@ -557,13 +614,19 @@ impl Run {
         .env_remove(TEST_RERUN_ENV)
         .env("XDG_STATE_HOME", &state)
         .current_dir(&self.root);
+        let build_name = format!("{name} build");
+        self.announce(&build_name);
         let began = Instant::now();
         let mut build_finished = None;
-        let result = self.capture_cargo_json(&mut test, Some(&mut build_finished));
-        let build_name = format!("{name} build");
+        let result = self.capture_cargo_json(&build_name, &mut test, Some(&mut build_finished));
         let result = if let Some(finished) = build_finished {
             self.record_step(&build_name, finished.duration_since(began), Ok(()))?;
-            self.record_step(name, finished.elapsed(), result)
+            let elapsed = finished.elapsed();
+            let listing = self.listing(&junit, elapsed);
+            if let Some(listing) = listing {
+                self.record_step(&format!("{name} listing"), listing, Ok(()))?;
+            }
+            self.record_step(name, elapsed - listing.unwrap_or_default(), result)
         } else {
             self.record_step(&build_name, began.elapsed(), result)?;
             Ok(())
@@ -582,7 +645,73 @@ impl Run {
             run.report_tests(outcomes)
         });
         drop(temp);
+        if let (Some(failed), Some(run)) = (&failed, failed_run) {
+            let gone: Vec<String> = failed
+                .iter()
+                .filter(|(binary, name)| {
+                    !self
+                        .tests
+                        .iter()
+                        .any(|test| test.binary == *binary && test.name == *name)
+                })
+                .map(|(binary, name)| format!("{binary} {name}"))
+                .collect();
+            if report.is_ok() && !gone.is_empty() {
+                eprintln!(
+                    "devkit: {} of the tests that failed in run {run} were not found here and did not run: {}",
+                    gone.len(),
+                    gone.join(", ")
+                );
+            }
+        }
         result.and(report)
+    }
+
+    /// The tests that failed in a recorded run of this project. A run without
+    /// any is an error: `--failed` never passes by running nothing.
+    fn failed_in(&self, _run: i64) -> Result<std::collections::BTreeSet<junit::FailedTest>> {
+        #[cfg(feature = "history")]
+        {
+            let store = crate::history::Store::open().map_err(|e| e.to_string())?;
+            let row = store
+                .run(_run)
+                .map_err(|e| e.to_string())?
+                .filter(|row| row.project == self.project)
+                .ok_or_else(|| format!("--failed: this project has no run {_run}"))?;
+            let failed: std::collections::BTreeSet<_> = store
+                .failures(row.id)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|test| test.status == "failed")
+                .map(|test| (crate::junit::binary_id(&test.binary).to_owned(), test.name))
+                .collect();
+            if failed.is_empty() {
+                return Err(format!(
+                    "--failed: run {_run} recorded no failed tests; see cargo xtask why {_run}"
+                )
+                .into());
+            }
+            Ok(failed)
+        }
+        #[cfg(not(feature = "history"))]
+        Err("--failed needs the run history".into())
+    }
+
+    /// How long nextest listed tests before running them: from the end of
+    /// the build, `elapsed` ago, to the report's start time. `None` when the
+    /// report does not place its start within that interval.
+    fn listing(&self, _junit: &Path, _elapsed: Duration) -> Option<Duration> {
+        #[cfg(feature = "history")]
+        {
+            let (store, _) = self.record.as_ref()?;
+            let started = crate::junit::started(&fs::read_to_string(_junit).ok()?)?;
+            let started = SystemTime::UNIX_EPOCH
+                + Duration::from_millis(store.time_ms(&started).ok()??.try_into().ok()?);
+            let ran = SystemTime::now().duration_since(started).ok()?;
+            _elapsed.checked_sub(ran)
+        }
+        #[cfg(not(feature = "history"))]
+        None
     }
 
     /// The workspace's cargo target directory.
@@ -601,10 +730,21 @@ impl Run {
 
     fn capture_cargo_json(
         &mut self,
+        stage: &str,
         command: &mut Command,
         build_finished: Option<&mut Option<Instant>>,
     ) -> Result {
+        self.builds.push(Build {
+            stage: stage.to_owned(),
+            ..Build::default()
+        });
         self.capture_build(command, build_finished, Duration::from_secs(15 * 60))
+    }
+
+    /// Runs `command` as a build is run, for tests of how one ends.
+    #[cfg(all(test, feature = "history"))]
+    pub(crate) fn cargo_like(&mut self, command: &mut Command) -> Result {
+        self.capture_build(command, None, Duration::from_secs(60))
     }
 
     fn capture_build(
@@ -616,8 +756,24 @@ impl Run {
         if self.json_result {
             command.env_remove(RESULT_ENV);
         }
+        // Cargo reports what is not a compiler message (an unknown package, a
+        // failed build script, a bad filterset) only on standard error. A
+        // terminal keeps that stream, with its colours and progress.
+        let keep_errors = !io::IsTerminal::is_terminal(&io::stderr());
+        if keep_errors {
+            command.stderr(Stdio::piped());
+        }
+        let errors_before = self.errors();
         let mut child = crate::process::Process::start(command.stdout(Stdio::piped()))?;
         let output = BufReader::new(child.stdout());
+        let errors = child.stderr().map(|stream| {
+            let (found, text) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                // The run may have stopped waiting for this text.
+                found.send(forward_errors(stream)).ok();
+            });
+            text
+        });
         let (progress, events) = std::sync::mpsc::sync_channel::<Option<String>>(1);
         let (result, stalled) = std::thread::scope(|scope| {
             let group = &child;
@@ -651,11 +807,30 @@ impl Run {
         }
         result?;
         let status = child.finish_command()?;
+        // Let the forwarded output drain before the summary. A process the
+        // command left behind can hold the stream open, so not for long.
+        let errors = errors.and_then(|text| text.recv_timeout(Duration::from_secs(2)).ok());
         if status.success() {
-            Ok(())
-        } else {
-            Err(format!("`{}` exited with {status}", describe(command)).into())
+            return Ok(());
         }
+        let mut failure = format!("`{}` exited with {status}", describe(command));
+        // Nextest's 100 means tests failed; the report says which. Recorded
+        // compiler errors likewise say more than Cargo's closing line.
+        if status.code() != Some(100)
+            && self.errors() == errors_before
+            && let Some(text) = errors
+            && !text.is_empty()
+        {
+            failure += &format!(": {text}");
+        }
+        Err(failure.into())
+    }
+
+    fn errors(&self) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.level == "error")
+            .count()
     }
 
     fn read_build(
@@ -682,6 +857,11 @@ impl Run {
                 }
             }
             match reason {
+                "compiler-artifact" => {
+                    if let Some(build) = self.builds.last_mut() {
+                        build.add(&message);
+                    }
+                }
                 "compiler-message" => {
                     // The same message arrives once per target that compiles
                     // the file (the library, then its tests); show and keep it once.
@@ -803,6 +983,19 @@ impl Run {
     fn finish_history(&mut self, _elapsed: Duration) -> Option<i64> {
         #[cfg(feature = "history")]
         if let Some((store, id)) = self.record.take() {
+            crate::process::forget_ending(id);
+            // A signal is also how a development stack is stopped in order.
+            // Only where a step failed too was the run cut short, and what
+            // the stopped children reported is then a consequence.
+            if self.failure.is_some()
+                && let Some(signal) = crate::process::ending_signal()
+            {
+                let stage = self.stages.iter().find(|stage| !stage.ok);
+                self.failure = Some(crate::history::ended_by(
+                    signal,
+                    stage.map(|stage| stage.name.as_str()),
+                ));
+            }
             match store.finish(id, self, _elapsed) {
                 Ok(()) => return Some(id),
                 Err(error) => eprintln!("devkit: could not record this run: {error}"),
@@ -813,7 +1006,9 @@ impl Run {
 
     #[cfg(feature = "history")]
     pub(crate) fn history_status(&self) -> &'static str {
-        if self.stalled {
+        if self.failure.is_some() && crate::process::ending_signal().is_some() {
+            "interrupted"
+        } else if self.stalled {
             "stalled"
         } else {
             self.status()
@@ -916,6 +1111,11 @@ impl Run {
         if errors + warnings > 0 {
             out += &format!("\n  diagnostics: {errors} errors, {warnings} warnings");
         }
+        if !self.builds.is_empty() {
+            let rebuilt: usize = self.builds.iter().map(|build| build.rebuilt.len()).sum();
+            let fresh: usize = self.builds.iter().map(|build| build.fresh).sum();
+            out += &format!("\n  Cargo units: {rebuilt} compiled, {fresh} fresh");
+        }
         for test in self.tests.iter().filter(|t| t.status == TestStatus::Failed) {
             out += &format!("\n  failed: {} {}", test.binary, test.name);
         }
@@ -924,13 +1124,119 @@ impl Run {
         }
         match (id, self.failure.is_some()) {
             (Some(id), true) => {
-                out += &format!("\n  recorded as run {id}; details: xtask history failures {id}")
+                out += &format!(
+                    "\n  recorded as run {id}; details: {} why {id}",
+                    crate::cargo::xtask(&self.root)
+                )
             }
             (Some(id), false) => out += &format!("\n  recorded as run {id}"),
             (None, _) => {}
         }
         out
     }
+}
+
+/// Cargo's spelling of arguments shared with `test`: nextest calls the
+/// compiler's job count `--build-jobs`, Cargo `--jobs`.
+pub(crate) fn cargo_arguments<'a>(args: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut own = true;
+    args.map(|arg| {
+        own &= arg != "--";
+        match arg.strip_prefix("--build-jobs") {
+            Some(value) if own && (value.is_empty() || value.starts_with('=')) => {
+                format!("--jobs{value}")
+            }
+            _ => arg.to_owned(),
+        }
+    })
+    .collect()
+}
+
+/// A hash of the variables that change what Cargo builds or how nextest and
+/// the tests run, without those that only place output, name services or
+/// identify the job. Equal hashes are needed to call two scopes the same.
+pub(crate) fn environment_digest(
+    variables: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> String {
+    let mut relevant: Vec<(String, String)> = variables
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .filter(|(name, _)| {
+            ["CARGO", "RUST", "NEXTEST", "PROPTEST", "DEVKIT_", "SQLX_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+                && !["CARGO_MANIFEST", "CARGO_PKG_", "CARGO_BIN_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+                && !matches!(
+                    name.as_str(),
+                    "CARGO"
+                        | "CARGO_HOME"
+                        | "CARGO_MAKEFLAGS"
+                        | "CARGO_TARGET_DIR"
+                        | "CARGO_PRIMARY_PACKAGE"
+                        | "RUSTUP_HOME"
+                        | "RUSTC_WRAPPER"
+                        | "DEVKIT_JOB_ID"
+                        | "DEVKIT_SCRATCH"
+                        | "DEVKIT_JUNIT"
+                        | "DEVKIT_JUNIT_DIR"
+                        | "DEVKIT_RUN_RESULT"
+                        | "DEVKIT_PG_SOCKET"
+                        | "DEVKIT_NATS_URL"
+                )
+        })
+        .collect();
+    relevant.sort();
+    let mut hasher = blake3::Hasher::new();
+    for (name, value) in relevant {
+        for text in [name, value] {
+            hasher.update(&(text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+/// Copies a child's standard error to this process's and returns its first
+/// error with the lines that explain it, without colours, at most 2 KiB.
+fn forward_errors(stream: process::ChildStderr) -> String {
+    const LIMIT: usize = 2048;
+    let mut stream = BufReader::new(stream);
+    let mut line = Vec::new();
+    let mut found = String::new();
+    loop {
+        line.clear();
+        match stream.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("devkit: reading command errors: {error}");
+                break;
+            }
+        }
+        // Losing our own stderr must not stop the child from being drained.
+        io::stderr().write_all(&line).ok();
+        if found.len() < LIMIT {
+            let text = strip_ansi(&String::from_utf8_lossy(&line));
+            if !found.is_empty() || text.trim_start().starts_with("error") {
+                found.push_str(&text);
+            }
+        }
+    }
+    let end = found
+        .char_indices()
+        .map(|(at, _)| at)
+        .take_while(|at| *at <= LIMIT)
+        .last()
+        .filter(|_| found.len() > LIMIT)
+        .unwrap_or(found.len());
+    found.truncate(end);
+    found.trim_end().to_owned()
 }
 
 fn seconds(duration: Duration) -> String {
@@ -964,9 +1270,19 @@ fn diagnostic(message: &Value) -> Option<Diagnostic> {
     if !matches!(level, "error" | "warning") {
         return None;
     }
-    let primary = inner["spans"]
+    let mut primary = inner["spans"]
         .as_array()
         .and_then(|spans| spans.iter().find(|s| s["is_primary"] == true));
+    // An error inside a library macro points into that library. Name the
+    // place in the workspace that called it.
+    while let Some(span) = primary
+        && span["file_name"]
+            .as_str()
+            .is_some_and(|file| Path::new(file).is_absolute())
+        && span["expansion"]["span"].is_object()
+    {
+        primary = Some(&span["expansion"]["span"]);
+    }
     Some(Diagnostic {
         package: package_name(message["package_id"].as_str().unwrap_or_default()),
         level: level.to_owned(),

@@ -18,6 +18,51 @@ use std::{
 
 type Groups = Arc<Mutex<BTreeMap<u32, Arc<AtomicI32>>>>;
 
+/// The first interrupt or termination signal this process received, or 0.
+#[cfg(feature = "history")]
+static ENDING: AtomicI32 = AtomicI32::new(0);
+#[cfg(feature = "history")]
+type Ending = Box<dyn Fn(i32) + Send>;
+#[cfg(feature = "history")]
+static ON_ENDING: Mutex<BTreeMap<i64, Ending>> = Mutex::new(BTreeMap::new());
+
+/// The signal that is ending this process, once one arrived.
+#[cfg(feature = "history")]
+pub(crate) fn ending_signal() -> Option<i32> {
+    Some(ENDING.load(Ordering::Acquire)).filter(|signal| *signal != 0)
+}
+
+/// Calls `record` when a signal ends this process, after its children were
+/// told and before the process itself dies. SIGKILL cannot be observed.
+#[cfg(feature = "history")]
+pub(crate) fn on_ending(id: i64, record: Ending) -> Result<(), String> {
+    groups()?;
+    ON_ENDING
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(id, record);
+    Ok(())
+}
+
+#[cfg(feature = "history")]
+pub(crate) fn forget_ending(id: i64) {
+    if let Ok(mut recorders) = ON_ENDING.lock() {
+        recorders.remove(&id);
+    }
+}
+
+#[cfg(feature = "history")]
+fn record_ending(signal: i32) {
+    let first = ENDING
+        .compare_exchange(0, signal, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    if first && let Ok(recorders) = ON_ENDING.lock() {
+        for record in recorders.values() {
+            record(signal);
+        }
+    }
+}
+
 fn groups() -> Result<&'static Groups, String> {
     static GROUPS: OnceLock<Result<Groups, String>> = OnceLock::new();
     GROUPS
@@ -29,17 +74,22 @@ fn groups() -> Result<&'static Groups, String> {
                 .name("devkit service signals".into())
                 .spawn(move || {
                     for signal in signals.forever() {
-                        let groups = watched.lock().unwrap();
-                        if groups.is_empty()
+                        let idle = {
+                            let groups = watched.lock().unwrap();
+                            for (&pid, received) in groups.iter() {
+                                received.store(signal, Ordering::Release);
+                                if let Err(error) = signal_group(pid, signal) {
+                                    eprintln!("devkit: could not forward signal {signal} to group {pid}: {error}");
+                                }
+                            }
+                            groups.is_empty()
+                        };
+                        #[cfg(feature = "history")]
+                        record_ending(signal);
+                        if idle
                             && let Err(error) = signal_hook::low_level::emulate_default_handler(signal)
                         {
                             eprintln!("devkit: could not restore signal {signal}: {error}");
-                        }
-                        for (&pid, received) in groups.iter() {
-                            received.store(signal, Ordering::Release);
-                            if let Err(error) = signal_group(pid, signal) {
-                                eprintln!("devkit: could not forward signal {signal} to group {pid}: {error}");
-                            }
                         }
                     }
                 })
@@ -133,6 +183,12 @@ impl Process {
     #[cfg(feature = "runner")]
     pub(crate) fn stdout(&mut self) -> std::process::ChildStdout {
         self.child.stdout.take().expect("piped stdout")
+    }
+
+    /// The child's standard error, when it was piped.
+    #[cfg(feature = "runner")]
+    pub(crate) fn stderr(&mut self) -> Option<std::process::ChildStderr> {
+        self.child.stderr.take()
     }
 
     #[cfg(feature = "runner")]

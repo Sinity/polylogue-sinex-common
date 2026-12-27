@@ -7,6 +7,7 @@
 //! diagnostic text and test name is stored once. Other programs may read it;
 //! the tables below are its interface.
 mod analysis;
+mod evidence;
 mod outcomes;
 mod queries;
 
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS runs (
     started_ms INTEGER NOT NULL,
     duration_ms INTEGER,
     -- running, passed, stalled or failed; a running row whose process is gone, or
-    -- whose machine has booted since, was interrupted
+    -- whose machine has booted since, was interrupted; interrupted is stored
+    -- when a signal the process could observe ended it
     status TEXT NOT NULL,
     failure TEXT,
     -- the committed Git tree object; NULL when the checkout could not be read
@@ -104,6 +106,34 @@ CREATE TABLE IF NOT EXISTS diagnostics (
     text_hash TEXT NOT NULL REFERENCES diagnostic_texts (hash)
 );
 CREATE INDEX IF NOT EXISTS diagnostics_by_run ON diagnostics (run);
+-- the stage a run began last, written as it begins: an interrupted run has
+-- no stages of its own, and this names where it ended
+CREATE TABLE IF NOT EXISTS progress (
+    run INTEGER PRIMARY KEY REFERENCES runs (id),
+    stage TEXT NOT NULL,
+    started_ms INTEGER NOT NULL
+);
+-- what Cargo reported for each recorded build: units it found fresh, and
+-- the units it ran the compiler for, as a JSON array of [package, target,
+-- kind, is_test]. A compiler wrapper may still have served those from a
+-- cache, and a fresh unit may come from a copied target directory.
+CREATE TABLE IF NOT EXISTS builds (
+    run INTEGER NOT NULL REFERENCES runs (id),
+    position INTEGER NOT NULL,
+    stage TEXT NOT NULL,
+    fresh INTEGER NOT NULL,
+    rebuilt TEXT NOT NULL,
+    PRIMARY KEY (run, position)
+);
+-- what each nextest step was asked to run, as JSON: the final arguments,
+-- the comparison and rerun that narrowed them, and each changed file with
+-- the rule it selected by
+CREATE TABLE IF NOT EXISTS selections (
+    run INTEGER NOT NULL REFERENCES runs (id),
+    position INTEGER NOT NULL,
+    plan TEXT NOT NULL,
+    PRIMARY KEY (run, position)
+);
 ";
 
 /// A recorded run's header.
@@ -120,7 +150,8 @@ pub struct RunRow {
     pub observation_error: Option<String>,
     pub started_ms: i64,
     pub duration_ms: Option<i64>,
-    /// passed, failed, stalled, running or interrupted
+    /// passed, failed, stalled, running or interrupted; a run a signal
+    /// ended names it in `failure`
     pub status: String,
     pub failure: Option<String>,
 }
@@ -228,14 +259,6 @@ impl Store {
     }
 
     pub(crate) fn begin(&self, run: &Run) -> rusqlite::Result<i64> {
-        let toolchain = Command::new("rustc")
-            .arg("--version")
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-        let host = std::fs::read_to_string("/etc/hostname")
-            .ok()
-            .map(|h| h.trim().to_owned());
         self.conn.execute(
             "INSERT INTO runs (project, checkout, command, args, head, dirty, toolchain, host,
                                pid, job_id, started_ms, status, git_tree, observation_error,
@@ -248,8 +271,8 @@ impl Store {
                 serde_json::to_string(&run.args).unwrap_or_default(),
                 run.tree.head,
                 run.tree.dirty,
-                toolchain,
-                host,
+                toolchain(),
+                host(),
                 std::process::id(),
                 run.job_id,
                 millis(run.started),
@@ -260,6 +283,50 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Records the stage a run is beginning.
+    pub(crate) fn begin_stage(&self, id: i64, stage: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO progress (run, stage, started_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT (run) DO UPDATE SET stage = excluded.stage, started_ms = excluded.started_ms",
+            params![id, stage, millis(SystemTime::now())],
+        )?;
+        Ok(())
+    }
+
+    /// The stage a run began last, and when; `None` for a run recorded
+    /// before stages were announced or ended before its first.
+    pub(crate) fn last_stage(&self, id: i64) -> rusqlite::Result<Option<(String, i64)>> {
+        self.conn
+            .query_row(
+                "SELECT stage, started_ms FROM progress WHERE run = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Records from the signal thread that a signal is ending the run. The
+    /// run's own `finish`, if it still gets to it, adds the full record.
+    fn end_by_signal(&self, id: i64, signal: i32) -> rusqlite::Result<()> {
+        // The process is about to be killed; do not wait long for a writer.
+        self.conn.busy_timeout(Duration::from_secs(1))?;
+        let stage = self.last_stage(id)?.map(|(stage, _)| stage);
+        self.conn.execute(
+            "UPDATE runs SET status = 'interrupted', failure = ?2 WHERE id = ?1 AND status = 'running'",
+            params![id, ended_by(signal, stage.as_deref())],
+        )?;
+        Ok(())
+    }
+
+    /// An RFC 3339 time in milliseconds since the epoch.
+    pub(crate) fn time_ms(&self, text: &str) -> rusqlite::Result<Option<i64>> {
+        self.conn.query_row(
+            "SELECT CAST(round((julianday(?1) - 2440587.5) * 86400000.0) AS INTEGER)",
+            [text],
+            |row| row.get(0),
+        )
     }
 
     pub(crate) fn finish(&self, id: i64, run: &Run, elapsed: Duration) -> rusqlite::Result<()> {
@@ -280,6 +347,24 @@ impl Store {
             tx.execute(
                 "INSERT INTO stages (run, position, name, duration_ms, ok) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, position as i64, stage.name, stage.duration.as_millis() as i64, stage.ok],
+            )?;
+        }
+        for (position, build) in run.builds.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO builds (run, position, stage, fresh, rebuilt) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    id,
+                    position as i64,
+                    build.stage,
+                    build.fresh as i64,
+                    serde_json::Value::Array(build.rebuilt.clone()).to_string()
+                ],
+            )?;
+        }
+        for (position, plan) in run.selections.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO selections (run, position, plan) VALUES (?1, ?2, ?3)",
+                params![id, position as i64, plan.to_string()],
             )?;
         }
         {
@@ -324,18 +409,25 @@ impl Store {
             .optional()
     }
 
-    /// Recent runs of a checkout, newest first.
+    /// Recent runs of the named checkouts, newest first.
     pub fn runs(
         &self,
         project: &str,
-        checkout: &str,
+        checkouts: &[String],
         limit: usize,
     ) -> rusqlite::Result<Vec<RunRow>> {
         let mut statement = self.conn.prepare(&format!(
-            "{RUN_SELECT} WHERE project = ?1 AND checkout = ?2 ORDER BY id DESC LIMIT ?3"
+            "{RUN_SELECT} WHERE project = ?1 AND checkout IN (SELECT value FROM json_each(?2)) ORDER BY id DESC LIMIT ?3"
         ))?;
         statement
-            .query_map(params![project, checkout, limit as i64], run_row)?
+            .query_map(
+                params![
+                    project,
+                    serde_json::to_string(checkouts).unwrap_or_default(),
+                    limit as i64
+                ],
+                run_row,
+            )?
             .collect()
     }
 
@@ -447,6 +539,20 @@ fn interrupted(boot: Option<String>, pid: i64, started: Option<i64>) -> bool {
     }
 }
 
+fn toolchain() -> Option<String> {
+    Command::new("rustc")
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+fn host() -> Option<String> {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|h| h.trim().to_owned())
+}
+
 fn boot_id() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .ok()
@@ -462,6 +568,30 @@ fn process_start(pid: i64) -> Option<i64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let fields = &stat[stat.rfind(')')? + 1..];
     fields.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// How a run a signal ended says so in its failure.
+pub(crate) fn ended_by(signal: i32, stage: Option<&str>) -> String {
+    let name = signal_hook::low_level::signal_name(signal)
+        .map_or_else(|| format!("signal {signal}"), str::to_owned);
+    match stage {
+        Some(stage) => format!("ended by {name} during {stage}"),
+        None => format!("ended by {name}"),
+    }
+}
+
+/// Records a signal that ends this process on the run it is recording.
+pub(crate) fn watch_ending(id: i64) -> Result<(), String> {
+    let path = Store::path();
+    crate::process::on_ending(
+        id,
+        Box::new(move |signal| {
+            let recorded = Store::open_at(&path).and_then(|store| store.end_by_signal(id, signal));
+            if let Err(error) = recorded {
+                eprintln!("devkit: could not record how run {id} ended: {error}");
+            }
+        }),
+    )
 }
 
 fn millis(time: SystemTime) -> i64 {

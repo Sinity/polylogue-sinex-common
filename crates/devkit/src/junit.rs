@@ -4,6 +4,14 @@ use crate::{TestStatus, run::TestOutcome};
 use quick_xml::{Reader, events::Event};
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
+/// A binary ID without the suffix a repeated run (`--stress-count`) gives
+/// each of its passes, which no filterset matches.
+pub(crate) fn binary_id(reported: &str) -> &str {
+    reported
+        .split_once("@stress-")
+        .map_or(reported, |(binary, _)| binary)
+}
+
 /// A failed test: its nextest binary ID and name.
 pub(crate) type FailedTest = (String, String);
 
@@ -34,7 +42,7 @@ fn read_failed(path: &Path, tests: &mut BTreeSet<FailedTest>) -> Result<(), Stri
         let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
         for test in outcomes(&xml)? {
             if test.status == TestStatus::Failed {
-                tests.insert((test.binary, test.name));
+                tests.insert((binary_id(&test.binary).to_owned(), test.name));
             }
         }
     } else {
@@ -111,6 +119,19 @@ pub(crate) fn outcomes(xml: &str) -> Result<Vec<TestOutcome>, String> {
                         .push_str(&text.decode().map_err(|e| e.to_string())?);
                 }
             }
+            // The reader reports `&lt;` and its like apart from the text.
+            Event::GeneralRef(reference) if capture => {
+                if let Some(case) = case.as_mut() {
+                    let name = reference.decode().map_err(|e| e.to_string())?;
+                    match reference.resolve_char_ref().map_err(|e| e.to_string())? {
+                        Some(character) => case.output.push(character),
+                        None => match quick_xml::escape::resolve_predefined_entity(&name) {
+                            Some(text) => case.output.push_str(text),
+                            None => case.output.push_str(&format!("&{name};")),
+                        },
+                    }
+                }
+            }
             Event::CData(text) if capture => {
                 if let Some(case) = case.as_mut() {
                     case.output.push_str(&String::from_utf8_lossy(&text));
@@ -174,6 +195,22 @@ impl Case {
             status,
             duration: self.duration,
             output: keep.then_some(self.output),
+        }
+    }
+}
+
+/// When nextest began running tests, after listing them: the report's own
+/// RFC 3339 timestamp.
+#[cfg(feature = "history")]
+pub(crate) fn started(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) | Event::Empty(e) if e.name().as_ref() == b"testsuites" => {
+                return attribute(&e, b"timestamp");
+            }
+            Event::Eof => return None,
+            _ => {}
         }
     }
 }

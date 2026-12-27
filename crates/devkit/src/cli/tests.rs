@@ -35,8 +35,9 @@ fn history_queries_parse_test_names_and_checkouts() {
         (binary.as_str(), name.as_str(), json),
         ("suite", "name", true)
     );
+    let store = Store::open_at(Path::new(":memory:")).unwrap();
     assert_eq!(
-        scope.paths(Path::new("/default")).unwrap(),
+        scope.paths(&store, "demo", Path::new("/default")).unwrap(),
         vec!["/repo/a", "/repo/b"]
     );
     assert!(
@@ -57,8 +58,9 @@ fn history_queries_parse_test_names_and_checkouts() {
     );
     let scope = HistoryScope {
         checkouts: vec!["relative".into()],
+        all_checkouts: false,
     };
-    assert!(scope.paths(Path::new("/default")).is_err());
+    assert!(scope.paths(&store, "demo", Path::new("/default")).is_err());
 }
 
 #[test]
@@ -236,5 +238,23 @@ fn reproduce_takes_the_job_reference_from_the_queue_comment() {
     assert_eq!(job.to_string(), reference);
     for invalid in ["42", "42/", "42/other/extra", "42/bad id"] {
         assert!(Cli::try_parse_from(["xtask", "reproduce", invalid]).is_err());
+    }
+}
+
+#[test]
+fn printed_commands_read_back_as_the_same_arguments() {
+    for argument in [
+        "-p",
+        "test(=a) | test(b)",
+        "",
+        "it's",
+        "--base=origin/master",
+        "$HOME `x`",
+    ] {
+        let output = Process::new("sh")
+            .args(["-c", &format!("printf %s {}", quote(argument))])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), argument);
     }
 }

@@ -13,6 +13,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The Cargo patch file present while the shared crates are linked,
+/// relative to the workspace root.
+pub const COMMON_PATCH_FILE: &str = ".cargo/local.toml";
+
+/// Whether the workspace builds against a local checkout of the shared
+/// crates, whose content its own Git tree does not record.
+pub fn linked(root: &Path) -> bool {
+    root.join(COMMON_PATCH_FILE).exists()
+}
+
 type Result<T> = std::result::Result<T, String>;
 
 /// One local dependency override and the workspace locks it owns.

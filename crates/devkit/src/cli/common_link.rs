@@ -1,16 +1,12 @@
 //! `link-common` and `unlink-common`: building a product against a local
 //! checkout of polylogue-sinex-common through [`LocalLink`].
-use crate::local_link::LocalLink;
+use crate::local_link::{COMMON_PATCH_FILE, LocalLink};
 use std::{
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
 };
 
 const REPOSITORY: &str = "https://github.com/Sinity/polylogue-sinex-common";
-
-/// The Cargo patch file present while the shared crates are linked,
-/// relative to the workspace root.
-pub const COMMON_PATCH_FILE: &str = ".cargo/local.toml";
 
 /// The two commands a product's xtask flattens into its own clap enum.
 #[derive(Debug, clap::Subcommand)]

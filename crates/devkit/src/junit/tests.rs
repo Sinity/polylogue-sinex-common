@@ -97,3 +97,21 @@ fn failures_from_shards_keep_binary_and_test_and_exclude_flakes() {
     fs::write(dir.path().join("broken.xml"), "<testsuites>").unwrap();
     assert!(failed(dir.path()).is_err());
 }
+
+#[test]
+fn failure_output_keeps_escaped_characters() {
+    let tests = outcomes(
+        r#"<testsuites tests="1"><testsuite name="s"><testcase name="t"><failure/>
+        <system-err>left: &lt;6&gt; &amp; &#39;x&#39;</system-err></testcase></testsuite></testsuites>"#,
+    )
+    .unwrap();
+    assert!(
+        tests[0]
+            .output
+            .as_deref()
+            .unwrap()
+            .contains("left: <6> & 'x'"),
+        "{:?}",
+        tests[0].output
+    );
+}

@@ -316,3 +316,67 @@ fn a_report_reads_one_snapshot_while_a_run_finishes() {
     assert!(finished.observation_error.is_some());
     assert_eq!(reader.failures(id).unwrap().len(), 1);
 }
+
+/// Not a case of its own: the process that the next test ends by a signal.
+#[test]
+#[ignore = "started by a_signal_that_ends_a_run_is_recorded_with_its_stage"]
+fn run_until_signalled() {
+    let mut run = Run::start("demo", "test", &[]);
+    let ready = std::env::var_os("SIGNAL_READY").unwrap();
+    let nested = std::env::var_os("SIGNAL_DURING_CHILD").is_some();
+    let result = run.step("test build", |run| {
+        if nested {
+            let script = "touch \"$SIGNAL_READY\"; sleep 60 & wait; exit 3";
+            run.cargo_like(Command::new("sh").args(["-c", script]))
+        } else {
+            std::fs::write(&ready, "").map_err(|e| e.to_string())?;
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(())
+        }
+    });
+    run.fail_with(&result);
+    run.finish();
+}
+
+#[test]
+fn a_signal_that_ends_a_run_is_recorded_with_its_stage() {
+    for during_child in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "history::tests::run_until_signalled",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("XDG_STATE_HOME", dir.path())
+            .env("SIGNAL_READY", &ready)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if during_child {
+            command.env("SIGNAL_DURING_CHILD", "1");
+        }
+        let mut child = command.spawn().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ready.exists() {
+            assert!(std::time::Instant::now() < deadline, "the run never began");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: the child is ours and not yet reaped.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+        let status = child.wait().unwrap();
+        if !during_child {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(libc::SIGTERM));
+        }
+        let store = Store::open_at(&dir.path().join("devkit/runs.db")).unwrap();
+        let row = store.run(1).unwrap().unwrap();
+        assert_eq!(row.status, "interrupted", "{:?}", row.failure);
+        assert_eq!(
+            row.failure.as_deref(),
+            Some("ended by SIGTERM during test build")
+        );
+    }
+}

@@ -213,3 +213,95 @@ fn build_deadline_ends_before_nextest_runs() {
         .unwrap();
     assert!(finish.is_some());
 }
+
+#[test]
+fn an_error_inside_a_library_macro_names_the_calling_line() {
+    let message = serde_json::json!({"package_id": "path+file:///x/a#a@0.1.0", "message": {
+        "level": "error", "code": null, "rendered": "error: mismatched",
+        "spans": [{"is_primary": true, "file_name": "/toolchain/macros.rs", "line_start": 46,
+            "expansion": {"span": {"file_name": "src/lib.rs", "line_start": 9, "expansion": null}}}]}});
+    let d = diagnostic(&message).unwrap();
+    assert_eq!((d.file.as_deref(), d.line), (Some("src/lib.rs"), Some(9)));
+}
+
+#[test]
+fn a_cargo_error_that_is_no_compiler_message_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/lib.rs"), "").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    let mut run = Run::unrecorded("fixture", "compile", &[]);
+    run.root = dir.path().into();
+    let failure = run
+        .cargo("compile", &["check", "--offline", "-p", "absent"])
+        .unwrap_err()
+        .to_string();
+    assert!(failure.contains("exit status: 101: error:"), "{failure}");
+    assert!(failure.contains("absent"), "{failure}");
+}
+
+#[test]
+fn builds_separate_fresh_units_from_compiled_ones() {
+    let mut build = Build::default();
+    for fresh in [true, false] {
+        build.add(
+            &serde_json::json!({"package_id": "path+file:///x/a#a@0.1.0", "fresh": fresh,
+            "target": {"name": "a_lib", "kind": ["lib"]}, "profile": {"test": true}}),
+        );
+    }
+    assert_eq!(build.fresh, 1);
+    assert_eq!(
+        build.rebuilt,
+        [serde_json::json!(["a", "a_lib", "lib", true])]
+    );
+}
+
+#[test]
+fn build_jobs_becomes_cargos_jobs_before_the_separator() {
+    assert_eq!(
+        cargo_arguments(
+            [
+                "-p",
+                "a",
+                "--build-jobs",
+                "2",
+                "--build-jobs=3",
+                "--",
+                "--build-jobs"
+            ]
+            .into_iter()
+        ),
+        ["-p", "a", "--jobs", "2", "--jobs=3", "--", "--build-jobs"]
+    );
+}
+
+#[test]
+fn the_environment_digest_ignores_placement_and_job_identity() {
+    let digest = |pairs: &[(&str, &str)]| {
+        environment_digest(
+            pairs
+                .iter()
+                .map(|(name, value)| (name.into(), value.into())),
+        )
+    };
+    let base = digest(&[("RUSTFLAGS", "-Cx"), ("CARGO_INCREMENTAL", "0")]);
+    assert_eq!(
+        base,
+        digest(&[
+            ("CARGO_INCREMENTAL", "0"),
+            ("DEVKIT_JOB_ID", "job"),
+            ("CARGO_TARGET_DIR", "/t"),
+            ("HOME", "/h"),
+            ("RUSTFLAGS", "-Cx"),
+        ])
+    );
+    assert_ne!(
+        base,
+        digest(&[("RUSTFLAGS", "-Cy"), ("CARGO_INCREMENTAL", "0")])
+    );
+    assert_ne!(base, digest(&[("CARGO_INCREMENTAL", "0")]));
+}
