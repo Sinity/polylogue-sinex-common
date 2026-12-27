@@ -169,21 +169,18 @@ Each changed file selects by the narrowest rule that holds for it:
 
 - `Cargo.toml`, `Cargo.lock`, `flake.nix`, `flake.lock`, `.config/` and
   `.cargo/` select the workspace.
-- A file a package declares as read by some of its tests selects those
-  tests by name:
-
-  ```toml
-  [package.metadata.devkit.read-by-tests]
-  "../../README.md" = ["readme_examples_run"]
-  ```
-
-  Paths are relative to the package directory. A directory matches all
-  descendants by path component, including new and deleted files. Names
-  match as nextest's `test(name)`. After running all test targets in the
-  selected packages, `Workspace::check_input_readers` checks every declared
-  name against the package's reported tests, including filtered cases.
-- Other Markdown outside packages and hosted workflows under `.github/`
-  select nothing; any other file outside packages selects the workspace.
+- Markdown outside packages, and hosted workflows under `.github/`, select
+  the tests that read them, and nothing when there are none. Any other file
+  outside packages selects the workspace.
+- A file outside a package is read by it when a string literal in its Rust
+  sources leads there through `..`, from the source file (`include_str!`) or
+  from the package directory (`CARGO_MANIFEST_DIR`). A directory stands for
+  everything below it, new and deleted files included. A literal inside a
+  test selects that test, one in a private item of a test file that file's
+  tests, one in shared test source the package's tests, and one in production
+  source the package and its reverse dependencies. This also holds for a file
+  inside another package. Name such a file in one literal: a path joined from
+  separate pieces, or the workspace directory alone, is not recognised.
 - A Cargo-declared integration-test file selects that package's test binary.
 - A change confined to test functions selects those tests within their
   package: every changed line must be inside a test in both versions, and
@@ -207,7 +204,8 @@ packages it reaches, the known tests, and what the build and the tests took in
 earlier passed runs on this host and toolchain that built the same packages.
 Estimates name their runs and are unknown without any. `--json` prints the
 same, with stable rule names: `workspace-setting`, `outside-packages`,
-`no-tests`, `read-by-tests`, `test-binary`, `test-functions`, `test-source`,
+`no-tests`, `read-by-tests`, `read-by-test-source`, `read-by-source`,
+`test-binary`, `test-functions`, `test-source`,
 `package` and `covered` (an earlier file selected that package already). Once
 a file selects the workspace the rest are not examined. `Workspace::plan`
 returns this with the selection; `affected` returns the selection alone.

@@ -4,13 +4,13 @@
 use super::*;
 use syn::spanned::Spanned;
 
-struct TestFunction {
-    name: String,
-    start: usize,
-    end: usize,
+pub(super) struct TestFunction {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
 }
 
-fn test_functions(source: &str) -> Option<Vec<TestFunction>> {
+pub(super) fn test_functions(source: &str) -> Option<Vec<TestFunction>> {
     fn collect(source: &str, items: &[syn::Item], tests: &mut Vec<TestFunction>) {
         for item in items {
             match item {
@@ -143,7 +143,10 @@ pub(super) fn changed_tests(
 }
 
 /// Calls `visit` with every token, groups' contents included.
-fn each_token(tokens: proc_macro2::TokenStream, visit: &mut impl FnMut(&proc_macro2::TokenTree)) {
+pub(super) fn each_token(
+    tokens: proc_macro2::TokenStream,
+    visit: &mut impl FnMut(&proc_macro2::TokenTree),
+) {
     for token in tokens {
         visit(&token);
         if let proc_macro2::TokenTree::Group(group) = &token {

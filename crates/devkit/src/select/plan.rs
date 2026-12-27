@@ -11,10 +11,15 @@ pub enum Rule {
     WorkspaceSetting,
     /// A file no package owns and no narrower rule covers.
     OutsidePackages,
-    /// Prose and hosted workflows no test declares it reads.
+    /// Prose and hosted workflows no package's source names.
     NoTests,
-    /// Tests of a package that declare they read the file.
+    /// Tests of another package whose source names the file.
     ReadByTests(String, BTreeSet<String>),
+    /// Another package's shared test source names the file: its own tests.
+    ReadByTestSource(String),
+    /// Another package's production source names the file: its tests and its
+    /// dependents'.
+    ReadBySource(String),
     /// A declared integration-test file: (package, binary).
     TestBinary(String, String),
     /// Only these test functions of the package changed.
@@ -39,10 +44,10 @@ impl Rule {
             Self::TestBinary(package, binary) => {
                 tests.binaries.insert((package.clone(), binary.clone()));
             }
-            Self::TestSource(package) => {
+            Self::TestSource(package) | Self::ReadByTestSource(package) => {
                 tests.packages.insert(package.clone());
             }
-            Self::Package(package) => {
+            Self::Package(package) | Self::ReadBySource(package) => {
                 tests.with_dependents.insert(package.clone());
             }
         }
@@ -55,6 +60,8 @@ impl Rule {
             Self::OutsidePackages => "outside-packages",
             Self::NoTests => "no-tests",
             Self::ReadByTests(..) => "read-by-tests",
+            Self::ReadByTestSource(_) => "read-by-test-source",
+            Self::ReadBySource(_) => "read-by-source",
             Self::TestBinary(..) => "test-binary",
             Self::TestFunctions(..) => "test-functions",
             Self::TestSource(_) => "test-source",
@@ -68,6 +75,8 @@ impl Rule {
         match self {
             Self::WorkspaceSetting | Self::OutsidePackages | Self::NoTests => None,
             Self::ReadByTests(package, _)
+            | Self::ReadByTestSource(package)
+            | Self::ReadBySource(package)
             | Self::TestBinary(package, _)
             | Self::TestFunctions(package, _)
             | Self::TestSource(package)
@@ -84,6 +93,12 @@ impl Rule {
             Self::NoTests => "no tests: prose or a hosted workflow no test reads".into(),
             Self::ReadByTests(package, names) => {
                 format!("{package} tests that read it: {}", list(names))
+            }
+            Self::ReadByTestSource(package) => {
+                format!("tests of {package}: its shared test source reads it")
+            }
+            Self::ReadBySource(package) => {
+                format!("tests of {package} and its dependents: its source reads it")
             }
             Self::TestBinary(package, binary) => format!("test binary {package}::{binary}"),
             Self::TestFunctions(package, names) => {
@@ -113,7 +128,7 @@ impl Rule {
 }
 
 /// A changed file and the rules it selected by: one, or several when tests
-/// of other packages also declare they read it.
+/// of other packages also read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRules {
     pub path: String,
