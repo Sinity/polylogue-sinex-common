@@ -136,6 +136,22 @@ impl DaySetting {
             }
         }
     }
+    pub fn week(&self, date: Date) -> Result<TimeRange, Error> {
+        let (first, last) = week_dates(date)?;
+        self.days(first, last)
+    }
+    pub fn month(&self, date: Date) -> Result<TimeRange, Error> {
+        self.days(
+            Date::new(date.year(), date.month(), 1).map_err(bad)?,
+            date.last_of_month(),
+        )
+    }
+    pub fn year(&self, year: i16) -> Result<TimeRange, Error> {
+        self.days(
+            Date::new(year, 1, 1).map_err(bad)?,
+            Date::new(year, 12, 31).map_err(bad)?,
+        )
+    }
     pub fn days_between(&self, from: Date, to: Date) -> Result<i64, Error> {
         days_between(from, to)
     }
@@ -537,6 +553,44 @@ pub fn is_time_expression(text: &str) -> bool {
         || calendar_period(&normalized, Date::constant(2000, 1, 1)).is_ok()
 }
 
+pub(crate) fn month_number(name: &str) -> Option<i8> {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    MONTHS
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case(name))
+        .map(|i| (i + 1) as i8)
+}
+
+fn quarter_dates(year: i16, quarter: i8) -> Result<(Date, Date), Error> {
+    let first = Date::new(year, 3 * quarter - 2, 1).map_err(bad)?;
+    Ok((
+        first,
+        Date::new(year, 3 * quarter, 1)
+            .map_err(bad)?
+            .last_of_month(),
+    ))
+}
+
+fn week_dates(date: Date) -> Result<(Date, Date), Error> {
+    let first = date
+        .checked_sub(i64::from(date.weekday().to_monday_zero_offset()).days())
+        .map_err(bad)?;
+    Ok((first, first.checked_add(6.days()).map_err(bad)?))
+}
+
 fn calendar_period(text: &str, today: Date) -> Result<(Date, Date), Error> {
     let one = |date| Ok((date, date));
     if let Ok(date) = text.parse::<Date>() {
@@ -547,11 +601,19 @@ fn calendar_period(text: &str, today: Date) -> Result<(Date, Date), Error> {
         "yesterday" => return one(today.yesterday().map_err(bad)?),
         "tomorrow" => return one(today.tomorrow().map_err(bad)?),
         "this week" | "last week" => {
-            let offset = i64::from(today.weekday().to_monday_zero_offset());
-            let first = today
-                .checked_sub((offset + if text == "last week" { 7 } else { 0 }).days())
-                .map_err(bad)?;
-            return Ok((first, first.checked_add(6.days()).map_err(bad)?));
+            return week_dates(if text == "last week" {
+                today.checked_sub(7.days()).map_err(bad)?
+            } else {
+                today
+            });
+        }
+        "this quarter" | "last quarter" => {
+            let at = if text == "last quarter" {
+                today.checked_sub(3.months()).map_err(bad)?
+            } else {
+                today
+            };
+            return quarter_dates(at.year(), (at.month() - 1) / 3 + 1);
         }
         "this month" | "last month" => {
             let first = Date::new(today.year(), today.month(), 1).map_err(bad)?;
@@ -573,6 +635,37 @@ fn calendar_period(text: &str, today: Date) -> Result<(Date, Date), Error> {
             ));
         }
         _ => {}
+    }
+    if let Some(n) = text
+        .strip_prefix("last ")
+        .and_then(|s| s.strip_suffix(" weeks"))
+    {
+        let days = n
+            .parse::<i64>()
+            .map_err(bad)?
+            .checked_mul(7)
+            .filter(|n| *n > 0)
+            .ok_or_else(|| bad("last N weeks requires a positive count"))?;
+        return Ok((
+            today
+                .checked_sub(jiff::Span::new().try_days(days - 1).map_err(bad)?)
+                .map_err(bad)?,
+            today,
+        ));
+    }
+    if let Some(n) = text
+        .strip_suffix(" weeks ago")
+        .or_else(|| text.strip_suffix(" week ago"))
+    {
+        let days = n
+            .parse::<i64>()
+            .map_err(bad)?
+            .checked_mul(7)
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| bad("weeks ago requires a nonnegative count"))?;
+        return one(today
+            .checked_sub(jiff::Span::new().try_days(days).map_err(bad)?)
+            .map_err(bad)?);
     }
     if let Some(n) = text
         .strip_prefix("last ")
@@ -621,22 +714,22 @@ fn calendar_period(text: &str, today: Date) -> Result<(Date, Date), Error> {
         }
         return one(today.checked_sub(offset.days()).map_err(bad)?);
     }
-    let months = [
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-    ];
-    if let Some(month) = months.iter().position(|&s| s == text) {
-        let first = Date::new(today.year(), (month + 1) as i8, 1).map_err(bad)?;
+    if let Some((name, day)) = text.split_once(' ')
+        && let Some(month) = month_number(name)
+        && day.len() <= 2
+        && day.bytes().all(|c| c.is_ascii_digit())
+    {
+        return one(Date::new(today.year(), month, day.parse().map_err(bad)?).map_err(bad)?);
+    }
+    if let Some((year, quarter)) = text.split_once("-q")
+        && year.len() == 4
+        && year.bytes().all(|c| c.is_ascii_digit())
+        && matches!(quarter, "1" | "2" | "3" | "4")
+    {
+        return quarter_dates(year.parse().map_err(bad)?, quarter.parse().map_err(bad)?);
+    }
+    if let Some(month) = month_number(text) {
+        let first = Date::new(today.year(), month, 1).map_err(bad)?;
         return Ok((first, first.last_of_month()));
     }
     if text.len() == 7 && text.as_bytes().get(4) == Some(&b'-') {
@@ -932,4 +1025,183 @@ pub enum TimeCondition {
     Within {
         range: TimeRange,
     },
+}
+
+use serde_json::Value as Json;
+use std::fmt;
+/// Evidence accompanying a source time. The timestamp stays in its domain
+/// field; this value validates its quality, precision and optional upper bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TimeAccuracy<T> {
+    pub quality: TimeQuality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub precision: Option<Precision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<T>,
+}
+
+/// How a time is known, for readers: `captured`, `intrinsic, minute`,
+/// `file_mtime, bounded until …`.
+impl<T: fmt::Display> fmt::Display for TimeAccuracy<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.quality.as_str())?;
+        if let Some(precision) = self.precision {
+            write!(f, ", {}", precision.as_str())?;
+        }
+        if let Some(until) = &self.until {
+            write!(f, " until {until}")?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Ord> Default for TimeAccuracy<T> {
+    fn default() -> Self {
+        Self::UNKNOWN
+    }
+}
+
+impl<T: Ord> TimeAccuracy<T> {
+    pub const UNKNOWN: Self = Self {
+        quality: TimeQuality::Unknown,
+        precision: None,
+        until: None,
+    };
+
+    pub const fn intrinsic(precision: Precision) -> Self {
+        Self {
+            quality: TimeQuality::Intrinsic,
+            precision: Some(precision),
+            until: None,
+        }
+    }
+
+    pub fn validate(self, at: Option<T>) -> Result<(), TimeAccuracyError> {
+        let Some(at) = at else {
+            return if self == Self::UNKNOWN {
+                Ok(())
+            } else {
+                Err(TimeAccuracyError::MissingTime)
+            };
+        };
+        if self.quality == TimeQuality::Unknown {
+            return Err(TimeAccuracyError::UnknownQuality);
+        }
+        let precision = self.precision.ok_or(TimeAccuracyError::MissingPrecision)?;
+        if self.until.as_ref().is_some_and(|until| until <= &at) {
+            return Err(TimeAccuracyError::InvalidBounds);
+        }
+        match precision {
+            Precision::Instant if self.until.is_some() => Err(TimeAccuracyError::InstantHasBounds),
+            Precision::Bounded if self.until.is_none() => Err(TimeAccuracyError::MissingBounds),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeAccuracyError {
+    MissingTime,
+    UnknownQuality,
+    MissingPrecision,
+    InvalidBounds,
+    InstantHasBounds,
+    MissingBounds,
+}
+
+impl std::error::Error for TimeAccuracyError {}
+impl fmt::Display for TimeAccuracyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MissingTime => "time accuracy requires a timestamp",
+            Self::UnknownQuality => "a known timestamp requires known quality",
+            Self::MissingPrecision => "a known timestamp requires precision",
+            Self::InvalidBounds => "a time upper bound must follow its timestamp",
+            Self::InstantHasBounds => "an instant cannot carry a time upper bound",
+            Self::MissingBounds => "bounded precision requires a time upper bound",
+        })
+    }
+}
+/// RFC 3339/ISO time with an explicit offset, preserving its stated resolution.
+pub fn rfc3339(value: &Json) -> Option<DecodedTime> {
+    let text = value.as_str()?;
+    let at = text.parse::<Timestamp>().ok()?;
+    let clock = text.split_once(['T', 't', ' '])?.1;
+    let clock = clock.split(['Z', 'z', '+', '-', '[']).next()?;
+    let precision = if clock.contains(['.', ',']) {
+        Precision::Instant
+    } else if clock.matches(':').count() >= 2 {
+        Precision::Second
+    } else if clock.contains(':') {
+        Precision::Minute
+    } else {
+        let until = at.checked_add(SignedDuration::from_secs(3600)).ok()?;
+        return Some(DecodedTime::new(
+            at,
+            TimeAccuracy {
+                quality: TimeQuality::Intrinsic,
+                precision: Some(Precision::Bounded),
+                until: Some(until),
+            },
+        ));
+    };
+    Some(DecodedTime::intrinsic(at, precision))
+}
+
+/// Integer epoch seconds state whole-second precision; a fractional encoding
+/// states a subsecond instant. Decimal arithmetic keeps the nanoseconds as written.
+pub fn epoch_seconds(value: &Json) -> Option<DecodedTime> {
+    let number = value.as_number()?;
+    let text = number.to_string();
+    let nanos = decimal_seconds(&text)?;
+    let precision = if number.as_i64().is_some() {
+        Precision::Second
+    } else {
+        Precision::Instant
+    };
+    Some(DecodedTime::intrinsic(from_nanos(nanos)?, precision))
+}
+
+/// Integer epoch milliseconds are subsecond instants, including exact seconds.
+pub fn epoch_millis(value: &Json) -> Option<DecodedTime> {
+    Some(DecodedTime::intrinsic(
+        Timestamp::from_millisecond(value.as_number()?.as_i64()?).ok()?,
+        Precision::Instant,
+    ))
+}
+
+/// Integer nanoseconds as written, including OTLP's decimal string representation.
+pub fn epoch_nanos(value: &Json) -> Option<DecodedTime> {
+    let text = match value {
+        Json::Number(number) => number.to_string(),
+        Json::String(text) => text.clone(),
+        _ => return None,
+    };
+    Some(DecodedTime::intrinsic(
+        from_nanos(text.parse().ok()?)?,
+        Precision::Instant,
+    ))
+}
+
+pub fn decimal_seconds(text: &str) -> Option<i128> {
+    crate::number::Decimal::parse(text)?.exact_scaled_i128(9)
+}
+fn from_nanos(ns: i128) -> Option<Timestamp> {
+    (Timestamp::MIN.as_nanosecond()..=Timestamp::MAX.as_nanosecond())
+        .contains(&ns)
+        .then(|| Timestamp::from_nanosecond(ns).ok())
+        .flatten()
+}
+#[derive(Clone, Copy, Debug)]
+pub struct DecodedTime {
+    pub at: Timestamp,
+    pub accuracy: TimeAccuracy<Timestamp>,
+}
+impl DecodedTime {
+    fn new(at: Timestamp, accuracy: TimeAccuracy<Timestamp>) -> Self {
+        Self { at, accuracy }
+    }
+    fn intrinsic(at: Timestamp, precision: Precision) -> Self {
+        Self::new(at, TimeAccuracy::intrinsic(precision))
+    }
 }

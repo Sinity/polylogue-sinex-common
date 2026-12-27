@@ -88,3 +88,80 @@ pub mod json {
         }
     }
 }
+
+/// Owned JSON identity. Keep the recursive operations guarded even on error
+/// returns, when a partially processed question falls out of scope.
+pub struct NormalForm(pub serde_json::Value);
+
+impl std::ops::Deref for NormalForm {
+    type Target = serde_json::Value;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl Drop for NormalForm {
+    fn drop(&mut self) {
+        json::drop(self.0.take());
+    }
+}
+impl Clone for NormalForm {
+    fn clone(&self) -> Self {
+        Self(json::clone(self))
+    }
+}
+impl PartialEq for NormalForm {
+    fn eq(&self, other: &Self) -> bool {
+        json::equal(self, other)
+    }
+}
+impl serde::Serialize for NormalForm {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        json::Deep(self).serialize(serializer)
+    }
+}
+impl std::fmt::Debug for NormalForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&serde_json::to_string(self).map_err(|_| std::fmt::Error)?)
+    }
+}
+
+/// Serde buffers internally tagged enums before dispatching to an AST
+/// variant. Those frames are outside our recursive visitors. Size their
+/// stack from JSON nesting, ignoring strings and escapes. A flat array
+/// needs the same space regardless of its length.
+pub fn decode<T: serde::de::DeserializeOwned + Send>(bytes: &[u8]) -> serde_json::Result<T> {
+    let (mut depth, mut peak) = (0usize, 0usize);
+    let (mut quoted, mut escape) = (false, false);
+    for &byte in bytes {
+        match byte {
+            _ if escape => escape = false,
+            b'\\' if quoted => escape = true,
+            b'"' => quoted = !quoted,
+            b'{' | b'[' if !quoted => {
+                depth += 1;
+                peak = peak.max(depth);
+            }
+            b'}' | b']' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let read = || {
+        let mut reader = serde_json::Deserializer::from_slice(bytes);
+        reader.disable_recursion_limit();
+        let value = T::deserialize(&mut reader)?;
+        reader.end()?;
+        Ok(value)
+    };
+    let stack = RED_ZONE.saturating_add(peak.saturating_mul(64 * 1024));
+    if stack <= SEGMENT {
+        return stacker::maybe_grow(stack, SEGMENT, read);
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn_scoped(scope, read)
+            .map_err(serde_json::Error::io)?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}

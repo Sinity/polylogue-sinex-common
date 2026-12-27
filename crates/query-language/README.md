@@ -591,14 +591,16 @@ the pinned commit position.
   `last 7 days` is a calendar span. Decimal durations keep nanoseconds and
   refuse precision that cannot be represented.
 - **Calendar:** ISO dates and datetimes, `today`, `yesterday`,
-  `this|last week|month`, `last N days`, and a bare `HH:MM`, all on the
+  `this|last week|month|quarter`, `last N days`, and a bare `HH:MM`, all on the
   logical day in the configured zone. A bare four-digit value is a calendar
   year; `20:26` and `T2026` are clock times.
 - **Natural-language dates** (`monday`, `3 days ago`, `last tuesday`,
   `march`) resolve to one instant or range, shown in the query's reading. A
   bare weekday is its latest occurrence including today; `last WEEKDAY` is
   strictly earlier; a named month is that month of the current logical
-  year; `last N days` includes the current logical day. A phrase or slash
+  year. `MONTH DAY` uses that year. `YYYY-qN` selects a calendar quarter.
+  `last N days` and `last N weeks` include the current logical day (N or
+  7N days). `N weeks ago` selects the day 7N dates earlier. A phrase or slash
   date with two readings is `ambiguous` and lists them.
 - **Bounds:** dates are half-open whole days; `between` two dates includes
   both days. A datetime or clock time written to the minute or second denotes
@@ -703,3 +705,8 @@ phrases for `read_as`, extensions); its compiler and each ranked list's
 cursor; reference resolution against its data; `fill` coverage states and
 `as of`; its read positions; the output schemas of its saved and kept
 sources; and the executor of mixed plans (Polylogue).
+
+Use `depth::NormalForm` for owned nested identities and `depth::decode` for
+structured query JSON. Run the ignored `deep::nesting_cost` test alone on
+Linux with output enabled to measure median parse time and process peak RSS
+at increasing arithmetic depths. These figures are observations, not deadlines.

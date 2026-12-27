@@ -1440,12 +1440,12 @@ impl Parser<'_> {
                             if t.text == "last"
                                 && !count.is_empty()
                                 && count.chars().all(|c| c.is_ascii_digit())
-                                && days == "days" =>
+                                && matches!(days.as_str(), "days" | "weeks") =>
                         {
                             vec![count, days]
                         }
                         (Some(period), _)
-                            if matches!(period.as_str(), "week" | "month" | "year") =>
+                            if matches!(period.as_str(), "week" | "month" | "quarter" | "year") =>
                         {
                             vec![period]
                         }
@@ -1463,7 +1463,7 @@ impl Parser<'_> {
                     }
                 } else if t.text.chars().all(|c| c.is_ascii_digit())
                     && self.peek().is_some_and(|t| {
-                        matches!(t.text.as_str(), "days" | "day" | "weeks" | "hours")
+                        matches!(t.text.as_str(), "days" | "day" | "week" | "weeks" | "hours")
                     })
                 {
                     phrase.push(' ');
@@ -1471,6 +1471,15 @@ impl Parser<'_> {
                     if self.take("ago") {
                         phrase.push_str(" ago");
                     }
+                } else if crate::time::month_number(&t.text).is_some()
+                    && self.peek().is_some_and(|next| {
+                        !next.quoted
+                            && matches!(next.text.len(), 1..=2)
+                            && next.text.bytes().all(|c| c.is_ascii_digit())
+                    })
+                {
+                    phrase.push(' ');
+                    phrase.push_str(&self.next()?.text);
                 } else if t.text.len() == 10
                     && t.text.as_bytes().get(4) == Some(&b'-')
                     && self.peek().is_some_and(|t| is_clock(&t.text))

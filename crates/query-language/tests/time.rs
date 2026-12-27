@@ -662,3 +662,47 @@ fn datetime_expression_keeps_written_precision() {
         );
     }
 }
+
+#[test]
+fn relative_and_quarter_phrases_resolve_to_ranges() {
+    for (phrase, start, end) in [
+        ("2 weeks ago", "2026-09-23T02:00Z", "2026-09-24T02:00Z"),
+        ("last 2 weeks", "2026-09-24T02:00Z", "2026-10-08T02:00Z"),
+        ("2024-q1", "2024-01-01T03:00Z", "2024-04-01T02:00Z"),
+        ("this quarter", "2026-10-01T02:00Z", "2027-01-01T03:00Z"),
+        ("last quarter", "2026-07-01T02:00Z", "2026-10-01T02:00Z"),
+        ("March 28", "2026-03-28T03:00Z", "2026-03-29T02:00Z"),
+    ] {
+        assert_eq!(
+            time::resolve(phrase, &clock()).unwrap().value,
+            time::Time::Span {
+                start: ts(start),
+                end: ts(end)
+            },
+            "{phrase}"
+        );
+    }
+    for bad in [
+        "2026-q0",
+        "2026-q5",
+        "last 0 weeks",
+        "February 29",
+        "9223372036854775807 weeks ago",
+    ] {
+        assert!(time::resolve(bad, &clock()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn week_and_month_ranges_follow_day_start() {
+    let day = clock().day;
+    let d = date("2026-03-29");
+    for (range, start, end) in [
+        (day.week(d), "2026-03-23T03:00Z", "2026-03-30T02:00Z"),
+        (day.month(d), "2026-03-01T03:00Z", "2026-04-01T02:00Z"),
+        (day.year(2026), "2026-01-01T03:00Z", "2027-01-01T03:00Z"),
+    ] {
+        let range = range.unwrap();
+        assert_eq!((range.start, range.end), (ts(start), ts(end)));
+    }
+}

@@ -235,3 +235,53 @@ fn repeated_projections_keep_all_inputs_without_unfolding_them() {
         }
     });
 }
+
+#[test]
+fn structured_ast_input_stack_safe() {
+    on_small_stack(|| {
+        let catalog = support::polylogue();
+        let query = parse(&repeat("NOT ", "words > 1", ""), &catalog).unwrap();
+        let bytes = serde_json::to_vec(&query).unwrap();
+        let decoded: query_language::ast::Query = query_language::depth::decode(&bytes).unwrap();
+        assert_eq!(decoded, query);
+        let mut trailing = bytes;
+        trailing.push(b'x');
+        assert!(query_language::depth::decode::<query_language::ast::Query>(&trailing).is_err());
+    });
+}
+
+#[test]
+#[ignore = "run alone with --nocapture for parser scaling and typing peak RSS"]
+fn nesting_cost() {
+    let catalog = support::sinex();
+    for depth in [10_000, 20_000] {
+        let text = format!("{}exit_code = 0{}", "(".repeat(depth), ")".repeat(depth));
+        let text = format!("commands where {text}");
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let query = parse(&text, &catalog).unwrap();
+            times.push(start.elapsed());
+            std::hint::black_box(query);
+        }
+        times.sort();
+        eprintln!("parentheses {depth} median {:?}", times[2]);
+    }
+    for depth in [25_000, 50_000, 100_000] {
+        let text = format!(
+            "commands | fields {}exit_code as total",
+            "exit_code + ".repeat(depth)
+        );
+        let query = parse(&text, &catalog).unwrap();
+        let bound = bind(&query, &catalog).unwrap();
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        eprintln!(
+            "typed {depth} {}",
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .unwrap()
+        );
+        std::hint::black_box(bound);
+    }
+}
