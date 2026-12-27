@@ -396,9 +396,14 @@ impl Run {
         self.cargo_with(name, args, &[])
     }
 
+    /// Scan Rust sources for ignored errors even when Clippy is deferred.
+    pub fn ignored_errors(&mut self) -> Result {
+        self.step("ignored errors", |run| bindings::check(&run.root))
+    }
+
     /// The same strict lint gate for all workspaces, including database-backed builds.
     pub fn clippy(&mut self, extra: &[&str], env: &[(String, String)]) -> Result {
-        self.step("ignored errors", |run| bindings::check(&run.root))?;
+        self.ignored_errors()?;
         let mut args = vec![
             "clippy",
             "--locked",
