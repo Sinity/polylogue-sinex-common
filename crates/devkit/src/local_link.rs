@@ -1,11 +1,12 @@
-//! Local checkout overrides for a Git dependency shared by Cargo workspaces.
+//! Building a Cargo workspace against a local checkout of a Git dependency.
 //!
-//! The caller chooses the repository, patch and original-lock backup paths.
-//! Linking resolves every workspace against the checkout and preserves the
-//! original locks until unlinking. Returned errors restore the files as they
-//! were before the operation, including an earlier active link.
-//! A killed process can leave the operation unfinished; original backups remain
-//! available for the caller's next unlink.
+//! A link is a Cargo configuration file, [`COMMON_PATCH_FILE`], that patches
+//! the dependency's crates to the checkout and names a lock file of its own.
+//! No tracked file changes: `Cargo.lock` keeps the pinned commit, and builds
+//! use it again once the link is removed.
+//!
+//! The checkout is read as it is at each build, and everything built in the
+//! workspace uses the link. Link in a worktree nobody else builds in.
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,151 +26,174 @@ pub fn linked(root: &Path) -> bool {
 
 type Result<T> = std::result::Result<T, String>;
 
-/// One local dependency override and the workspace locks it owns.
-///
-/// Paths are distinct and absolute. Each lock's parent is its Cargo workspace
-/// directory; each paired backup retains the Git-backed lock across relinks.
+/// Holds the resolved lock of the active link, relative to the workspace
+/// root. Git ignores it, and it is gone while nothing is linked.
+const LINKS: &str = ".cargo/common-link";
+
+/// A Cargo workspace and the Git dependency a local checkout replaces in it.
 pub struct LocalLink<'a> {
+    /// The directory of the workspace's `Cargo.toml`, `Cargo.lock` and
+    /// `.cargo/config.toml`, which includes [`COMMON_PATCH_FILE`] optionally.
+    pub root: &'a Path,
     pub repository: &'a str,
-    pub patch: &'a Path,
-    pub locks: &'a [(&'a Path, &'a Path)],
 }
 
 impl LocalLink<'_> {
-    /// Resolves every workspace against `checkout`, returning linked crate names.
+    /// Resolves the workspace against `checkout` and makes that the link in
+    /// force, returning the linked crates. The new link takes effect in one
+    /// rename after it resolved: until then, and after an error or a killed
+    /// process, builds use what they used before.
     pub fn link(&self, checkout: &Path) -> Result<Vec<String>> {
         let checkout = fs::canonicalize(checkout)
             .map_err(|error| format!("{}: {error}", checkout.display()))?;
-        let available = crate_directories(&metadata(&checkout, true)?);
-        self.change(|| {
-            for (lock, backup) in self.locks {
-                let original = read(lock)?;
-                if !backup.exists() {
-                    write(backup, &original)?;
-                }
-            }
-            // A new package may exist only in this checkout. Seed candidate
-            // patches before asking Cargo to resolve the product's Git graph.
-            let candidates = available.keys().cloned().collect();
-            write(self.patch, patch_config(self.repository, &candidates, &available)?.as_bytes())?;
-            let mut used = BTreeSet::new();
-            for (lock, _) in self.locks {
-                // Preserve the caller's lock while discovering declarations in
-                // the candidate graph, then retain only patches it actually uses.
-                let before = read(lock)?;
-                let graph = metadata(workspace(lock)?, false)?;
-                write(lock, &before)?;
-                used.extend(shared_crates(&graph, self.repository));
-            }
-            if used.is_empty() {
-                return Err(format!("no workspace dependency comes from {}", self.repository));
-            }
-            let patch = patch_config(self.repository, &used, &available)?;
-            write(self.patch, patch.as_bytes())?;
-            for (lock, _) in self.locks {
-                let resolved = metadata(workspace(lock)?, false)?;
-                if let Some(package) = resolved["packages"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|package| from_repository(&package["source"], self.repository))
-                {
-                    return Err(format!(
-                        "{}: crate {} still resolves to Git; the checkout does not satisfy this workspace",
-                        lock.display(),
-                        package["name"].as_str().unwrap_or("unknown")
-                    ));
-                }
-            }
-            Ok(used.into_iter().collect())
-        })
-    }
-
-    /// Restores original locks and removes the patch and original-lock backups.
-    pub fn unlink(&self) -> Result<Vec<PathBuf>> {
-        self.change(|| {
-            remove(self.patch)?;
-            let mut restored = Vec::new();
-            for (lock, backup) in self.locks {
-                if backup.exists() {
-                    fs::rename(backup, lock)
-                        .map_err(|error| format!("restoring {}: {error}", lock.display()))?;
-                    restored.push(lock.to_path_buf());
-                }
-            }
-            Ok(restored)
-        })
-    }
-
-    fn change<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
-        if self.locks.is_empty() {
-            return Err("a local dependency link needs a workspace lock".into());
-        }
-        let paths: BTreeSet<&Path> = std::iter::once(self.patch)
-            .chain(
-                self.locks
-                    .iter()
-                    .flat_map(|(lock, backup)| [*lock, *backup]),
-            )
-            .collect();
-        let snapshots: Vec<Snapshot> = paths
-            .into_iter()
-            .map(Snapshot::read)
-            .collect::<Result<_>>()?;
-        match operation() {
-            Ok(value) => Ok(value),
-            Err(error) => {
-                let failures: Vec<String> = snapshots
-                    .iter()
-                    .filter_map(|snapshot| snapshot.restore().err())
-                    .collect();
-                if failures.is_empty() {
-                    Err(error)
-                } else {
-                    Err(format!(
-                        "{error}; restoring previous files failed: {}",
-                        failures.join("; ")
-                    ))
-                }
-            }
-        }
-    }
-}
-
-struct Snapshot {
-    path: PathBuf,
-    bytes: Option<Vec<u8>>,
-}
-
-impl Snapshot {
-    fn read(path: &Path) -> Result<Self> {
-        let bytes = match fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("reading {}: {error}", path.display())),
+        let available = crate_directories(&crate::cargo_metadata(&checkout, &["--no-deps"])?);
+        let root = fs::canonicalize(self.root)
+            .map_err(|error| format!("{}: {error}", self.root.display()))?;
+        let _held = hold(&root)?;
+        let active = active_link(&root)?;
+        keep_only(&root, active.as_deref())?;
+        let resolved = self.resolve(&root, &available);
+        let kept = match &resolved {
+            Ok((_, directory)) => Some(directory.as_path()),
+            Err(_) => active.as_deref(),
         };
-        Ok(Self {
-            path: path.to_owned(),
-            bytes,
-        })
+        // What is no longer in force is unused, so failing to remove it
+        // leaves only a directory that the next link or unlink removes.
+        let removed = keep_only(&root, kept);
+        let (names, _) = resolved?;
+        removed?;
+        Ok(names)
     }
 
-    fn restore(&self) -> Result<()> {
-        match &self.bytes {
-            Some(bytes) => write(&self.path, bytes),
-            None => remove(&self.path),
+    /// Resolves a candidate beside the link in force, then replaces it.
+    fn resolve(
+        &self,
+        root: &Path,
+        available: &BTreeMap<String, PathBuf>,
+    ) -> Result<(Vec<String>, PathBuf)> {
+        let links = root.join(LINKS);
+        let directory = (0_u64..)
+            .map(|number| links.join(number.to_string()))
+            .find(|directory| !directory.exists())
+            .expect("a free number");
+        fs::create_dir_all(&directory)
+            .map_err(|error| format!("creating {}: {error}", directory.display()))?;
+        write(&links.join(".gitignore"), b"*\n")?;
+        let pinned = root.join("Cargo.lock");
+        let pinned =
+            fs::read(&pinned).map_err(|error| format!("reading {}: {error}", pinned.display()))?;
+        let candidate = Candidate {
+            root,
+            config: directory.join("local.toml"),
+            lock: directory.join("Cargo.lock"),
+        };
+        // A new package may exist only in this checkout. Seed the patches of
+        // every crate before asking Cargo to resolve the workspace's graph,
+        // then keep only those it uses.
+        let every = available.keys().cloned().collect();
+        let graph = candidate.resolve(
+            &patch_config(self.repository, &every, available, &candidate.lock)?,
+            &pinned,
+        )?;
+        let used = shared_crates(&graph, self.repository);
+        if used.is_empty() {
+            return Err(format!(
+                "no workspace dependency comes from {}",
+                self.repository
+            ));
+        }
+        let graph = candidate.resolve(
+            &patch_config(self.repository, &used, available, &candidate.lock)?,
+            &pinned,
+        )?;
+        if let Some(package) = graph["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|package| from_repository(&package["source"], self.repository))
+        {
+            return Err(format!(
+                "crate {} still resolves to Git; the checkout does not satisfy this workspace",
+                package["name"].as_str().unwrap_or("unknown")
+            ));
+        }
+        let patch = root.join(COMMON_PATCH_FILE);
+        fs::rename(&candidate.config, &patch)
+            .map_err(|error| format!("writing {}: {error}", patch.display()))?;
+        Ok((used.into_iter().collect(), directory))
+    }
+
+    /// Returns builds to the commit `Cargo.lock` pins. Whether anything was
+    /// linked.
+    pub fn unlink(&self) -> Result<bool> {
+        let root = self.root;
+        let _held = hold(root)?;
+        let linked = linked(root);
+        remove(fs::remove_file, &root.join(COMMON_PATCH_FILE))?;
+        remove(fs::remove_dir_all, &root.join(LINKS))?;
+        Ok(linked)
+    }
+}
+
+/// A link being resolved, which no other Cargo command sees.
+struct Candidate<'a> {
+    root: &'a Path,
+    config: PathBuf,
+    lock: PathBuf,
+}
+
+impl Candidate<'_> {
+    /// Cargo's graph of the workspace under `config`, from the `pinned` lock.
+    /// The settings given on the command line win over a link in force.
+    fn resolve(&self, config: &str, pinned: &[u8]) -> Result<Value> {
+        write(&self.config, config.as_bytes())?;
+        write(&self.lock, pinned)?;
+        crate::cargo_metadata(self.root, &["--config".as_ref(), self.config.as_os_str()])
+    }
+}
+
+/// Keeps other link commands of this workspace waiting until dropped.
+fn hold(root: &Path) -> Result<fs::File> {
+    let directory = root.join(".cargo");
+    fs::File::open(&directory)
+        .and_then(|held| held.lock().map(|()| held))
+        .map_err(|error| format!("locking {}: {error}", directory.display()))
+}
+
+/// The directory of the link in force, from the lock its patch file names.
+fn active_link(root: &Path) -> Result<Option<PathBuf>> {
+    let patch = root.join(COMMON_PATCH_FILE);
+    let config = match fs::read_to_string(&patch) {
+        Ok(config) => config,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("reading {}: {error}", patch.display())),
+    };
+    Ok(config
+        .lines()
+        .find_map(|line| line.strip_prefix(LOCK_SETTING))
+        .and_then(|lock| serde_json::from_str::<PathBuf>(lock).ok())
+        .and_then(|lock| lock.parent().map(Path::to_owned)))
+}
+
+/// Removes every resolved link but `kept`.
+fn keep_only(root: &Path, kept: Option<&Path>) -> Result<()> {
+    let links = root.join(LINKS);
+    if kept.is_none() {
+        return remove(fs::remove_dir_all, &links);
+    }
+    let failed = |error: io::Error| format!("reading {}: {error}", links.display());
+    let entries = match fs::read_dir(&links) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(failed)?;
+        if entry.file_type().map_err(failed)?.is_dir() && Some(entry.path().as_path()) != kept {
+            remove(fs::remove_dir_all, &entry.path())?;
         }
     }
-}
-
-fn workspace(lock: &Path) -> Result<&Path> {
-    lock.parent()
-        .ok_or_else(|| format!("{} has no parent", lock.display()))
-}
-
-fn metadata(workspace: &Path, no_dependencies: bool) -> Result<Value> {
-    let arguments: &[&str] = if no_dependencies { &["--no-deps"] } else { &[] };
-    crate::cargo_metadata(workspace, arguments)
+    Ok(())
 }
 
 fn from_repository(source: &Value, repository: &str) -> bool {
@@ -204,13 +228,17 @@ fn crate_directories(metadata: &Value) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
+const LOCK_SETTING: &str = "lockfile-path = ";
+
 fn patch_config(
     repository: &str,
     used: &BTreeSet<String>,
     available: &BTreeMap<String, PathBuf>,
+    lock: &Path,
 ) -> Result<String> {
     let mut config = format!(
-        "# Local dependency checkout; removed by unlinking.\n[patch.{}]\n",
+        "# Local dependency checkout; removed by unlinking.\n[resolver]\n{LOCK_SETTING}{}\n\n[patch.{}]\n",
+        toml_string(&lock.display().to_string()),
         toml_string(repository)
     );
     for name in used {
@@ -229,23 +257,17 @@ fn toml_string(value: &str) -> String {
     serde_json::to_string(value).expect("a string is JSON serializable")
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|error| format!("reading {}: {error}", path.display()))
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("creating {}: {error}", parent.display()))?;
-    }
     fs::write(path, bytes).map_err(|error| format!("writing {}: {error}", path.display()))
 }
 
-fn remove(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("removing {}: {error}", path.display())),
+/// Removes `path` with `how`; one that is not there is already removed.
+fn remove(how: impl Fn(PathBuf) -> io::Result<()>, path: &Path) -> Result<()> {
+    match how(path.to_owned()) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(format!("removing {}: {error}", path.display()))
+        }
+        _ => Ok(()),
     }
 }
 

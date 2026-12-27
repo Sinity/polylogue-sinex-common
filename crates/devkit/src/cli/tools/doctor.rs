@@ -155,7 +155,7 @@ fn checks(root: &Path) -> Vec<Check> {
     check(
         "shared crates",
         if crate::local_link::linked(root) {
-            Err("linked to a local checkout, so Cargo.lock must not be committed".into())
+            Err("linked to a local checkout, not the commit Cargo.lock pins".into())
         } else {
             Ok("as Cargo.lock pins them".into())
         },

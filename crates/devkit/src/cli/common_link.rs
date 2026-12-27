@@ -1,6 +1,6 @@
 //! `link-common` and `unlink-common`: building a product against a local
 //! checkout of polylogue-sinex-common through [`LocalLink`].
-use crate::local_link::{COMMON_PATCH_FILE, LocalLink};
+use crate::local_link::LocalLink;
 use std::{
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
@@ -22,14 +22,26 @@ pub enum CommonLink {
     UnlinkCommon,
 }
 
-/// Runs `command` for the current workspace. `extra_locks` are the
-/// workspace-relative locks of further workspaces that use the shared
-/// crates (such as `fuzz/Cargo.lock`); each is linked when it exists or a
-/// link left its backup.
-pub fn common_link(command: CommonLink, extra_locks: &[&str]) -> ExitCode {
-    let result = workspace_root().and_then(|root| match command {
-        CommonLink::LinkCommon { checkout } => link(&root, checkout, extra_locks),
-        CommonLink::UnlinkCommon => unlink(&root, extra_locks),
+/// Runs `command` for the current workspace.
+pub fn common_link(command: CommonLink) -> ExitCode {
+    let result = workspace_root().and_then(|root| {
+        let link = LocalLink {
+            root: &root,
+            repository: REPOSITORY,
+        };
+        match command {
+            CommonLink::LinkCommon { checkout } => link_common(&link, checkout),
+            CommonLink::UnlinkCommon => link.unlink().map(|linked| {
+                println!(
+                    "{}",
+                    if linked {
+                        "builds use the commit Cargo.lock pins again"
+                    } else {
+                        "polylogue-sinex-common was not linked"
+                    }
+                );
+            }),
+        }
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -40,78 +52,17 @@ pub fn common_link(command: CommonLink, extra_locks: &[&str]) -> ExitCode {
     }
 }
 
-fn link(root: &Path, checkout: Option<PathBuf>, extra_locks: &[&str]) -> Result<(), String> {
+fn link_common(link: &LocalLink<'_>, checkout: Option<PathBuf>) -> Result<(), String> {
     let checkout = checkout
         .or_else(|| std::env::var_os("POLYLOGUE_SINEX_COMMON").map(PathBuf::from))
-        .unwrap_or_else(|| root.join("../polylogue-sinex-common"));
-    let locks = locks(root, extra_locks);
-    let names = with_link(root, &locks, |link| link.link(&checkout))?;
+        .unwrap_or_else(|| link.root.join("../polylogue-sinex-common"));
+    let names = link.link(&checkout)?;
     println!(
-        "linked {} to {}; run `cargo xtask unlink-common` before committing the workspace {}",
+        "linked {} to {}; `cargo xtask unlink-common` returns to the commit Cargo.lock pins",
         names.join(", "),
         checkout.display(),
-        if locks.len() == 1 { "lock" } else { "locks" },
     );
     Ok(())
-}
-
-fn unlink(root: &Path, extra_locks: &[&str]) -> Result<(), String> {
-    let restored = with_link(root, &locks(root, extra_locks), |link| link.unlink())?;
-    if restored.is_empty() {
-        println!("polylogue-sinex-common was not linked");
-    }
-    for path in restored {
-        println!(
-            "restored {} as it was before linking",
-            path.strip_prefix(root).unwrap_or(&path).display()
-        );
-    }
-    Ok(())
-}
-
-/// Each lock with the backup that keeps its Git-pinned original: the
-/// workspace's own `Cargo.lock`, then every extra lock that exists or has a
-/// backup, backed up as `.cargo/common-link.<its directory>.lock`.
-pub(crate) fn locks(root: &Path, extra_locks: &[&str]) -> Vec<(PathBuf, PathBuf)> {
-    let mut locks = vec![(
-        root.join("Cargo.lock"),
-        root.join(".cargo/common-link.lock"),
-    )];
-    for extra in extra_locks {
-        let directory = Path::new(extra)
-            .parent()
-            .map(|parent| {
-                parent
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("-")
-            })
-            .unwrap_or_default();
-        let lock = root.join(extra);
-        let backup = root.join(format!(".cargo/common-link.{directory}.lock"));
-        if lock.exists() || backup.exists() {
-            locks.push((lock, backup));
-        }
-    }
-    locks
-}
-
-fn with_link<T>(
-    root: &Path,
-    locks: &[(PathBuf, PathBuf)],
-    operation: impl FnOnce(LocalLink<'_>) -> Result<T, String>,
-) -> Result<T, String> {
-    let patch = root.join(COMMON_PATCH_FILE);
-    let locks: Vec<(&Path, &Path)> = locks
-        .iter()
-        .map(|(lock, backup)| (lock.as_path(), backup.as_path()))
-        .collect();
-    operation(LocalLink {
-        repository: REPOSITORY,
-        patch: &patch,
-        locks: &locks,
-    })
 }
 
 fn workspace_root() -> Result<PathBuf, String> {

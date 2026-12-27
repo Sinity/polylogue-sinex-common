@@ -117,28 +117,32 @@ passes explicit package selectors through to Cargo.
 
 ## Local dependency links
 
-`devkit::local_link::LocalLink` builds several Cargo workspaces against one
-checkout of a Git dependency. The product supplies the repository URL, patch
-path, and each workspace's existing lock and original-backup paths.
+`devkit::local_link::LocalLink` builds a Cargo workspace against a local
+checkout of a Git dependency. `devkit::cli::CommonLink` is the
+`link-common [CHECKOUT]` and `unlink-common` pair for polylogue-sinex-common,
+which a product's xtask flattens and passes to `devkit::cli::common_link`.
+The checkout defaults to `$POLYLOGUE_SINEX_COMMON`, else
+`../polylogue-sinex-common`.
 
-`devkit::cli::CommonLink` is the `link-common [CHECKOUT]` and `unlink-common`
-pair for polylogue-sinex-common, which a product's xtask flattens and passes
-to `devkit::cli::common_link(command, extra_locks)`. The checkout defaults to
-`$POLYLOGUE_SINEX_COMMON`, else `../polylogue-sinex-common`; the patch is
-`COMMON_PATCH_FILE`. `extra_locks` names further workspaces' locks (Polylogue:
-`fuzz/Cargo.lock`), each linked when it exists or a link left its backup.
+A link is `COMMON_PATCH_FILE` (`.cargo/local.toml`): Cargo configuration that
+patches the shared crates the workspace uses to the checkout and sets
+`resolver.lockfile-path` (Cargo 1.97) to a lock of its own under
+`.cargo/common-link/`. Git ignores both, and no tracked file changes, so
+`Cargo.lock` can be committed while linked. The product's
+`.cargo/config.toml` includes the file optionally and its `.gitignore` names
+it.
 
-`link(checkout)` discovers the shared crates, writes the Cargo patch, keeps
-the original locks and resolves every workspace. A crate still resolving to
-Git is an error, including Cargo falling back to Git when the checkout's
-version does not satisfy a workspace. Successful relinks keep the same
-original backups. `unlink()` restores those locks, removes the patch and
-backups. Linking happens only when the product CLI requests it.
+`link(checkout)` resolves the workspace beside whatever is in force and
+replaces it by one rename. An error or a killed process leaves builds as they
+were. A crate still resolving to Git is an error, including when the
+checkout's version does not satisfy the workspace. The new lock starts from
+`Cargo.lock`; link again after that changes. `unlink()` removes the link.
 
-Both operations restore the preceding file contents on a returned error,
-including the preceding active link and any absent files. A rollback failure
-is included in the error. Process termination can interrupt the operation;
-the original-lock backups remain available for unlinking.
+Everything built in a linked checkout uses the link, and the shared crates
+are read as they are at each build. Link in a worktree nobody else builds
+in, against a checkout nobody edits meanwhile. AgentCTL snapshots do not
+carry the link. `--changed` selects the whole workspace while linked, because
+no changed path of the product names what changed in the shared crates.
 
 ## Changed-package selection
 

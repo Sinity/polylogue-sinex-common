@@ -69,10 +69,12 @@ Only failing batches are split. Scheduled workflows run the full suites
 on master several times a day; their failures are fixed forward. The scheduled `products` workflow links both product tips to
 common master for cross-repository verification.
 
-The `Update product locks` workflow runs on pushes to `master`. It skips
-pushes confined to the CI workflows, AgentCTL descriptor, contributor
-instructions, this page and the development guide. A manual run always
-selects the current tip. The workflow opens or updates a pull request on
+The `Update product locks` workflow runs on pushes to `master` that change
+a library the products ship. A moved pin rebuilds every shared crate in a
+product, so pushes confined to `devkit`, xtask, tests, prose and this
+repository's operations leave the pins alone and arrive with the next
+library update. When a product needs such a change now, start the workflow
+by hand: it always selects the current tip. The workflow opens or updates a pull request on
 each product's `update-polylogue-sinex-common` branch to move every workspace
 lock to the new commit. A fresh branch with only direct pin changes enters
 the normal signed queue immediately. Cargo validates the new revision with
@@ -84,14 +86,14 @@ concurrent push rejects the update until the next run starts from the new
 tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with
 Contents and Pull requests read/write access to both products.
 
-To work on this repository and a product together, check both out side by
-side and run `cargo xtask link-common` in the product: it writes a git-ignored
-`.cargo/local.toml`, which the product's tracked `.cargo/config.toml` includes
-optionally, so the product builds against the local checkout. Common is found
-by argument, then `POLYLOGUE_SINEX_COMMON`, then `../polylogue-sinex-common`.
-`cargo xtask unlink-common` restores the original workspace locks.
-`devkit::local_link::LocalLink` owns patching, lock backups and error rollback;
-each product supplies its checkout discovery and workspace paths.
+To work on this repository and a product together, run
+`cargo xtask link-common PATH` in a worktree of the product that nobody else
+builds in, and `cargo xtask unlink-common` to return to the pinned commit.
+The link lives in git-ignored files under `.cargo`; the product's tracked
+`.cargo/config.toml` includes `.cargo/local.toml` optionally. `Cargo.lock`
+keeps the pin throughout. Without a path, Common is `POLYLOGUE_SINEX_COMMON`,
+else `../polylogue-sinex-common`. [devkit](crates/devkit/README.md#local-dependency-links)
+owns the mechanism.
 A cross-repository change merges here first, after verifying the affected consumers;
 the callers are then converted on the update
 branches the workflow opens.

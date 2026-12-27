@@ -151,37 +151,6 @@ fn common_link_commands_parse_as_a_product_flattens_them() {
 }
 
 #[test]
-fn extra_locks_join_only_when_present_or_left_backed_up() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    let own = (
-        root.join("Cargo.lock"),
-        root.join(".cargo/common-link.lock"),
-    );
-    assert_eq!(
-        common_link::locks(root, &["fuzz/Cargo.lock"]),
-        std::slice::from_ref(&own)
-    );
-
-    std::fs::create_dir(root.join("fuzz")).unwrap();
-    std::fs::write(root.join("fuzz/Cargo.lock"), "").unwrap();
-    let fuzz = (
-        root.join("fuzz/Cargo.lock"),
-        root.join(".cargo/common-link.fuzz.lock"),
-    );
-    assert_eq!(
-        common_link::locks(root, &["fuzz/Cargo.lock"]),
-        [own.clone(), fuzz.clone()]
-    );
-
-    // A link interrupted after the lock was removed still restores it.
-    std::fs::remove_file(&fuzz.0).unwrap();
-    std::fs::create_dir(root.join(".cargo")).unwrap();
-    std::fs::write(&fuzz.1, "").unwrap();
-    assert_eq!(common_link::locks(root, &["fuzz/Cargo.lock"]), [own, fuzz]);
-}
-
-#[test]
 fn failures_exit_nonzero_and_answer_json_on_stdout_under_json() {
     let mut out = Vec::new();
     let mut err = Vec::new();

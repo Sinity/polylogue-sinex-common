@@ -425,6 +425,36 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
 }
 
 #[test]
+fn a_linked_checkout_of_the_shared_crates_selects_the_workspace() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git_ok(root, &["init", "-q", "-b", "master"]);
+    std::fs::write(root.join(".gitignore"), "/.cargo/local.toml\n").unwrap();
+    git_ok(root, &["add", "."]);
+    git_ok(
+        root,
+        &[
+            "-c",
+            "user.name=Synthetic",
+            "-c",
+            "user.email=synthetic@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    assert_eq!(changed_files(root, "master").unwrap(), files(&[]));
+    std::fs::create_dir(root.join(".cargo")).unwrap();
+    std::fs::write(root.join(".cargo/local.toml"), "").unwrap();
+    let changed = changed_files(root, "master").unwrap();
+    assert_eq!(changed, [".cargo/local.toml"]);
+    assert_eq!(
+        select(root, &changed, &packages(), no_functions),
+        Selection::Workspace
+    );
+}
+
+#[test]
 fn git_diff_narrows_test_bodies_but_keeps_helpers_at_package_scope() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();

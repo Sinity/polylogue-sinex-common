@@ -193,6 +193,11 @@ impl Changes {
             &root,
             &["ls-files", "--others", "--exclude-standard", "-z"],
         )?));
+        // Git ignores a link to a local checkout of the shared crates, whose
+        // changes no path here names.
+        if crate::local_link::linked(&root) {
+            files.push(crate::local_link::COMMON_PATCH_FILE.into());
+        }
         let changes = Self {
             root,
             source: source.clone(),
