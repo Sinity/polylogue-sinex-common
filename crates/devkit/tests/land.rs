@@ -466,7 +466,7 @@ fn exercise(case: &str) {
     let result = run();
     let stderr = String::from_utf8_lossy(&result.stderr);
     let writes = fs::read_to_string(lab.join("writes")).unwrap_or_default();
-    let tip = git(origin, &["rev-parse", "master"]);
+    let tip = git(origin, &["rev-parse", "HEAD"]);
     assert_eq!(
         fs::read_to_string(controller.join("change")).unwrap(),
         "uncommitted"
