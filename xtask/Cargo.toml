@@ -8,3 +8,6 @@ publish.workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 devkit = { path = "../crates/devkit", features = ["pg"] }
+
+[dev-dependencies]
+tempfile = "3"

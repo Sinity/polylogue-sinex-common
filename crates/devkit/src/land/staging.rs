@@ -58,6 +58,9 @@ pub(super) fn squash(parent: &str, p: &Pull) -> Result<Option<String>, String> {
     }
 }
 
+/// After so many refusals of one head the queue leaves it out.
+const REFUSALS: i64 = 3;
+
 pub(super) struct Batch {
     pub indices: Vec<usize>,
     base: String,
@@ -139,35 +142,28 @@ impl CheckedBatch {
         if staged.len() != self.batch.indices.len() {
             return Err(format!("{range} does not hold one squash per member"));
         }
-        let prefix_job = match super::prefix::check(cycle.base, &staged)? {
-            super::prefix::Check::Passed(job) => job.map(|j| j.to_string()),
+        let (prefix_job, prefixes_compile) = match super::prefix::check(cycle.base, &staged)? {
+            super::prefix::Check::Passed(job) => (job.map(|j| j.to_string()), true),
+            super::prefix::Check::ParentBroken(job) => {
+                eprintln!(
+                    "land: a staged prefix does not compile, nor does the tree before it \
+                     (job {job}, base {}); the combined check alone decides",
+                    cycle.base
+                );
+                (Some(job.to_string()), false)
+            }
             super::prefix::Check::Failed(index, job) => {
-                let i = self.batch.indices[index];
-                let p = &members[i];
+                let p = &members[self.batch.indices[index]];
                 let summary = format!(
                     "Adding #{} to the staged group failed the prefix type check in job {job}.",
                     p.number
                 );
                 if cycle.unchanged(members, &self.batch.indices, cycle.base)? {
-                    let text = format!(
-                        "<!-- land-queue sent back {} -->\n{summary} Base `{}`. Push a new head to requeue.",
-                        p.head, cycle.base
-                    );
-                    cmd(
-                        "gh",
-                        &[
-                            "pr",
-                            "comment",
-                            &p.number.to_string(),
-                            "-R",
-                            cycle.repo,
-                            "--body",
-                            &text,
-                        ],
-                    )?;
+                    let reason = format!("{summary} Base `{}`.", cycle.base);
+                    super::send_back(cycle.repo, p, &reason)?;
                 }
                 outcome.failures.push(summary);
-                outcome.advanced = true;
+                outcome.set_aside = true;
                 return Ok(outcome);
             }
         };
@@ -184,7 +180,8 @@ impl CheckedBatch {
             let tree = git(&["rev-parse", &format!("{staged}^{{tree}}")])?;
             let scope = json!({"repo":cycle.repo,"branch":cycle.branch,"base":cycle.base,
                 "order":order,"position":index,"number":p.number,"head":p.head,"parent":parent,
-                "tree":tree,"staged":staged,"checked":check.commit,"combined":self.batch.sha,"prefix_job":prefix_job});
+                "tree":tree,"staged":staged,"checked":check.commit,"combined":self.batch.sha,"prefix_job":prefix_job,
+                "prefixes_compile":prefixes_compile});
             let subject = format!("{} (#{})", p.title, p.number);
             let intent = json!({"scope":scope,"subject":subject,"title":p.title,
                 "sources":receipt::sources(cycle.base,p)?,"job":check.job.to_string(),
@@ -206,25 +203,36 @@ impl CheckedBatch {
                 }
                 squash_merge(cycle, p, &subject)
             })();
-            let error = reply.as_ref().err().cloned();
-            let Some(sha) = attempt.observe(reply, cycle.branch)? else {
-                let reason = error.ok_or("unconfirmed landing")?;
-                outcome.refusal = Some(if reason.contains("Base branch was modified") {
-                    "base modified"
-                } else if reason.contains("not mergeable") {
-                    "mergeability"
-                } else if reason.contains("HTTP 405") {
-                    "other 405"
-                } else if reason.contains("HTTP 409") {
-                    "head conflict"
-                } else {
-                    "unconfirmed or changed inputs"
-                });
-                outcome.failures.push(reason);
-                return Ok(outcome);
+            let sha = match attempt.observe(reply, cycle.branch)? {
+                Ok(sha) => sha,
+                Err(reason) => {
+                    outcome.refusal = Some(if reason.contains("Base branch was modified") {
+                        "base modified"
+                    } else if reason.contains("not mergeable") {
+                        "mergeability"
+                    } else if reason.contains("HTTP 405") {
+                        "other 405"
+                    } else if reason.contains("HTTP 409") {
+                        "head conflict"
+                    } else {
+                        "unconfirmed or changed inputs"
+                    });
+                    if receipt::refusals(cycle.repo, p)? >= REFUSALS {
+                        let answer = reason
+                            .rsplit_once("gh: ")
+                            .map_or(&*reason, |(_, said)| said);
+                        let said = format!(
+                            "GitHub refused to merge this change {REFUSALS} times, last with `{answer}`."
+                        );
+                        super::send_back(cycle.repo, p, &said)?;
+                        outcome.set_aside = true;
+                    }
+                    outcome.failures.push(reason);
+                    return Ok(outcome);
+                }
             };
             parent = sha;
-            outcome.advanced = true;
+            outcome.landed = true;
             println!("merged #{} at {parent}, verified tree {tree}", p.number);
         }
         Ok(outcome)

@@ -163,7 +163,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ],
     )?;
     let (repo, branch) = info.split_once('\t').ok_or("missing default branch")?;
-    let _queue_lock = if dry {
+    // Neither a dry run nor a verification merges anything.
+    let _queue_lock = if dry || verify {
         None
     } else {
         Some(receipt::lock(repo)?)
@@ -173,9 +174,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut reasons = std::collections::BTreeMap::new();
     loop {
         if !dry && !verify {
-            receipt::recover(repo, branch)?;
+            receipt::follow(repo, branch)?;
         }
-        let members = pulls::list(repo, branch, &numbers, verify, !dry && !verify)?;
+        let mut members = pulls::list(repo, branch, &numbers, verify, !dry && !verify)?;
+        if !dry && !verify {
+            // One that GitHub refuses must not keep the others waiting.
+            let mut refused = std::collections::BTreeMap::new();
+            for p in &members {
+                refused.insert(p.number, receipt::refusals(repo, p)?);
+            }
+            members.sort_by_key(|p| refused[&p.number]);
+        }
         if members.is_empty() && number.is_some() {
             return Err("pull request not ready or already sent back".into());
         }
@@ -193,21 +202,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 Err(outcome.failures.join("\n"))
             };
         }
+        if outcome.landed {
+            consecutive = 0;
+        }
         if let Some(reason) = outcome.refusal {
             consecutive += 1;
             *reasons.entry(reason).or_insert(0u64) += 1;
             eprintln!("landing refusals by reason: {reasons:?}");
-            if consecutive >= 3 {
+            if consecutive >= 3 && !outcome.set_aside {
                 return Err(format!("three consecutive refused batches: {reasons:?}"));
             }
-        } else {
-            consecutive = 0;
         }
         for failure in outcome.failures {
             eprintln!("land: {failure}");
         }
         println!("land: cycle complete");
-        if !outcome.advanced && consecutive == 0 {
+        if !outcome.landed && !outcome.set_aside && outcome.refusal.is_none() {
             thread::sleep(Duration::from_secs(60));
         }
     }
@@ -215,8 +225,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
 #[derive(Default)]
 struct Outcome {
-    advanced: bool,
+    landed: bool,
+    /// A request was sent back although the combined tree passed, so the
+    /// others are staged again at once.
+    set_aside: bool,
     failures: Vec<String>,
+    /// Why the batch ended before its last member landed.
     refusal: Option<&'static str>,
 }
 
@@ -241,9 +255,8 @@ fn batch(
     }
     if accepted.is_empty() {
         return Ok(Outcome {
-            advanced: false,
-            refusal: None,
             failures: vec!["no clean merge".into()],
+            ..Outcome::default()
         });
     }
     println!(
@@ -274,9 +287,8 @@ fn batch(
                 std::slice::from_ref(&p.head),
             )?;
             return Ok(Outcome {
-                advanced: false,
-                refusal: None,
                 failures: vec![cycle.reject(p, &check, &failure.summary)?],
+                ..Outcome::default()
             });
         }
         cycle.validate(&accepted, &[0])?;
@@ -309,7 +321,15 @@ impl Cycle<'_> {
             .any(|now| now.head == p.head)
             && tip(self.branch)? == self.base
         {
-            send_back(self.repo, p, self.base, &check.job, summary)?;
+            let job = &check.job;
+            send_back(
+                self.repo,
+                p,
+                &format!(
+                    "{summary} Base `{}`.\n\nReproduce with `cargo xtask reproduce {job}`.",
+                    self.base
+                ),
+            )?;
         }
         Ok(message)
     }
@@ -350,9 +370,10 @@ fn protection(repo: &str, branch: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn send_back(repo: &str, p: &Pull, base: &str, job: &Job, summary: &str) -> Result<(), String> {
+/// Say on the request why the queue leaves this head out from now on.
+fn send_back(repo: &str, p: &Pull, reason: &str) -> Result<(), String> {
     let text = format!(
-        "<!-- land-queue sent back {} -->\n{summary} Base `{base}`.\n\nReproduce with `cargo xtask reproduce {job}`. Push a new head to requeue.",
+        "<!-- land-queue sent back {} -->\n{reason} Push a new head to requeue.",
         p.head
     );
     cmd(
@@ -420,9 +441,8 @@ impl Cycle<'_> {
             }
         }
         Ok(Outcome {
-            advanced: false,
-            refusal: None,
             failures,
+            ..Outcome::default()
         })
     }
 }

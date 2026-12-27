@@ -29,6 +29,10 @@ if [[ "$1 $2" == 'job start' ]]; then
     for sha in "$@"; do
         [[ $(git rev-parse "$sha^") == "$parent" ]]
         git rev-parse "$sha^{tree}" >> "$LAB/prefixes"
+        if [[ $CASE == broken-base ]]; then
+            echo '{"operation":"exec","terminal":true,"phase":"failed","exit_code":39,"task_id":43,"job_id":"prefix-job"}'
+            exit 4
+        fi
         if [[ $CASE == masked ]] || { [[ $CASE == late-prefix ]] && git cat-file -e "$sha:extra" 2>/dev/null; }; then
             printf '{"operation":"exec","terminal":true,"phase":"failed","exit_code":%s,"task_id":43,"job_id":"prefix-job"}' "$code"
             exit 4
@@ -80,7 +84,7 @@ interrupt() {
 }
 head() {
     case "$1" in
-        17) if [[ $CASE == changed && -s $LAB/checks ]]; then echo "$NEW_HEAD"; else echo "$HEAD_SHA"; fi ;;
+        17) if [[ $CASE == changed && -s $LAB/checks || $CASE == other-head && -f $LAB/merged-17 ]]; then echo "$NEW_HEAD"; else echo "$HEAD_SHA"; fi ;;
         18)
             if [[ $CASE == moved && -s $LAB/checks ]] || [[ $CASE == peer && -f $LAB/merged-17 ]]; then
                 echo "$NEW_HEAD"
@@ -99,6 +103,7 @@ pull() {
     fi
     local title='Edit source' auto=null
     if [[ $CASE == auto ]]; then auto='{}'; fi
+    if [[ $CASE == closed && -f $LAB/late ]]; then state=closed; fi
     if [[ $CASE == single-word ]]; then title=Edit; fi
     if [[ $CASE == bare ]]; then title='#123'; fi
     printf '{"auto_merge":%s,"user":{"login":"submitter"},"merged_by":{"login":"forge"},"merged_at":"2000-01-01T04:00:00+04:00","number":%s,"state":"%s","merged":%s,"merge_commit_sha":%s,"draft":%s,"mergeable":true,"title":"%s","base":{"ref":"master"},"head":{"sha":"%s","repo":{"full_name":"owner/sample-project"}}}' "$auto" "$number" "$state" "$merged" "$sha" "$draft" "$title" "$(head "$number")"
@@ -108,7 +113,7 @@ case "$1 $2" in
         [[ $6 == --body ]]
         echo "$3" >> "$LAB/comments"
         printf '%s\n' "$7" >> "$LAB/writes" ;;
-    'repo view') printf 'owner/sample-project\tmaster\n' ;;
+    'repo view') printf 'owner/sample-project\t%s\n' "$(git -C "$LAB/origin.git" symbolic-ref --short HEAD)" ;;
     'api --paginate')
         case "$4" in
             */reviews\?*) interrupt reviews; echo '[[{"user":{"login":"reader"},"state":"APPROVED"}]]' ;;
@@ -130,7 +135,7 @@ case "$1 $2" in
                     (cd "$LAB/second" && ! "$TEST_BIN" --exact invoke_land --nocapture >"$LAB/blocked" 2>&1)
                     grep -q 'landing queue lock' "$LAB/blocked"
                 fi
-                if [[ $CASE == rescan && -s $LAB/writes || $CASE == restage && -f $LAB/merged-18 ]]; then
+                if [[ $CASE == set-aside && -s $LAB/comments || $CASE == rescan && -s $LAB/writes || $CASE == restage && -f $LAB/merged-18 ]]; then
                     echo 'rescanned' >&2
                     exit 1
                 fi
@@ -181,7 +186,8 @@ case "$1 $2" in
             number=${number%/merge}
             [[ $3 == PUT && $4 == */merge && $6 == merge_method=squash && $8 == "sha=$(head "$number")" ]]
             interrupt intent
-            if [[ $CASE == refused ]]; then
+            if [[ $CASE == refused || $CASE == stop || $CASE == set-aside && $number == 17 ||
+                  $CASE == late-refused && -f $LAB/late ]]; then
                 echo 'gh: Changes must be made through the merge queue (HTTP 405)' >&2
                 exit 1
             fi
@@ -199,7 +205,7 @@ case "$1 $2" in
             git merge --squash "${8#sha=}" >&2
             [[ ${10} == "commit_title=Edit source (#$number)" ]]
             git commit -qm "${10#commit_title=}" -m "Co-authored-by: Peer <peer@example.org>"
-            if [[ $CASE == late-accept ]]; then
+            if [[ $CASE == late-* || $CASE == renamed || $CASE == other-head || $CASE == closed ]]; then
                 git rev-parse HEAD > "$LAB/late"
                 echo 'gh: Bad Gateway (HTTP 502)' >&2
                 exit 1
@@ -225,7 +231,9 @@ case "$1 $2" in
         parent=$(git rev-parse "$sha^")
         if [[ $CASE == tree ]]; then tree=$NEW_HEAD; fi
         if [[ $CASE == parent ]]; then parent=$NEW_HEAD; fi
-        printf '{"sha":"%s","message":"%s\\n\\nCo-authored-by: Peer <peer@example.org>","author":{"name":"Fixture"},"committer":{"name":"Forge"},"verification":{"verified":true,"reason":"valid"},"tree":{"sha":"%s"},"parents":[{"sha":"%s"}]}' "$sha" "$(git show -s --format=%s "$sha")" "$tree" "$parent" ;;
+        trailer='Co-authored-by: Peer <peer@example.org>'
+        if [[ $CASE == lost-coauthor ]]; then trailer=''; fi
+        printf '{"sha":"%s","message":"%s\\n\\n%s","author":{"name":"Fixture"},"committer":{"name":"Forge"},"verification":{"verified":true,"reason":"valid"},"tree":{"sha":"%s"},"parents":[{"sha":"%s"}]}' "$sha" "$(git show -s --format=%s "$sha")" "$trailer" "$tree" "$parent" ;;
     *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 "#;
@@ -338,6 +346,9 @@ fn exercise(case: &str) {
                 | "interrupted"
                 | "peer"
                 | "refused"
+                | "stop"
+                | "set-aside"
+                | "broken-base"
                 | "moved"
                 | "unavailable"
                 | "interaction"
@@ -373,12 +384,12 @@ fn exercise(case: &str) {
     fs::write(controller.join("change"), "uncommitted").unwrap();
     let args = if case == "draft" {
         ["--verify", "17"]
-    } else if matches!(case, "rescan" | "restage") {
+    } else if matches!(case, "rescan" | "restage" | "stop" | "set-aside") {
         ["--queue", ""]
     } else {
         ["--queue", "--once"]
     };
-    let run = || {
+    let run_with = |args: [&str; 2]| {
         isolated(env::current_exe().unwrap())
             .args(["--exact", "invoke_land", "--nocapture"])
             .current_dir(&controller)
@@ -397,6 +408,16 @@ fn exercise(case: &str) {
             .output()
             .unwrap()
     };
+    let run = || run_with(args);
+    // The controller of this repository is at work in another clone.
+    let queue_lock = (case == "draft").then(|| {
+        let state = lab.join(".local/state/devkit");
+        fs::create_dir_all(&state).unwrap();
+        let name = blake3::hash(b"owner/sample-project");
+        let file = fs::File::create(state.join(format!("landing-{name}.lock"))).unwrap();
+        file.try_lock().unwrap();
+        file
+    });
     let result = run();
     let stderr = String::from_utf8_lossy(&result.stderr);
     let writes = fs::read_to_string(lab.join("writes")).unwrap_or_default();
@@ -431,11 +452,30 @@ fn exercise(case: &str) {
         )
         .unwrap()
     };
+    let outcomes = || {
+        db().prepare("SELECT outcome FROM landings ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get::<_, Option<String>>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
     if case.starts_with("restart-") {
         assert!(
             lab.join("interrupted").exists() && !result.status.success(),
             "{case} {stderr}"
         );
+        if matches!(case, "restart-status" | "restart-intent") {
+            // The attempt was recorded before anything became public.
+            let open: Vec<i64> = db()
+                .prepare("SELECT number FROM landings WHERE outcome IS NULL")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(open, [17], "{case}");
+        }
         let restarted = run();
         assert!(
             restarted.status.success(),
@@ -455,19 +495,68 @@ fn exercise(case: &str) {
         return;
     }
     match case {
-        "late-accept" => {
+        "stop" => {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(merged(&writes), ["17", "18", "17"]);
+            assert!(!lab.join("comments").exists());
+            assert_eq!(tip, base);
+            return;
+        }
+        "set-aside" => {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(merged(&writes), ["17", "18", "17", "17"]);
+            assert_eq!(fs::read_to_string(lab.join("comments")).unwrap(), "17\n");
+            assert!(
+                writes.contains(&format!("sent back {head}"))
+                    && writes.contains("refused to merge this change 3 times")
+                    && writes.contains("merge queue"),
+                "{writes}"
+            );
+            assert_eq!(receipts(), 1);
+            assert_eq!(git(origin, &["rev-parse", "master^"]), base);
+            return;
+        }
+        "closed" => {
+            assert!(
+                !result.status.success() && stderr.contains("502"),
+                "{stderr}"
+            );
+            assert!(run().status.success());
+            assert_eq!(outcomes(), [Some("not landed".to_owned())]);
+            assert_eq!(merged(&writes), ["17"]);
+            return;
+        }
+        "late-refused" => {
+            // GitHub answers nothing useful, then refuses, then turns out to
+            // have accepted the first request.
+            assert!(
+                !result.status.success() && stderr.contains("502"),
+                "{stderr}"
+            );
+            let second = run();
+            assert!(!second.status.success());
+            assert!(String::from_utf8_lossy(&second.stderr).contains("merge queue"));
+            assert_eq!(outcomes(), [None, None]);
+            git(publisher, &["push", "-q", "origin", "master"]);
+            fs::rename(lab.join("late"), lab.join("merged-17")).unwrap();
+            assert!(run().status.success());
+            assert_eq!(
+                outcomes(),
+                [Some("merged".to_owned()), Some("not landed".to_owned())]
+            );
+            return;
+        }
+        "late-accept" | "renamed" | "other-head" => {
             assert!(
                 !result.status.success() && stderr.contains("502"),
                 "{stderr}"
             );
             assert!(writes.contains("state=pending"));
-            assert_eq!(
-                db().query_row("SELECT outcome FROM landings", [], |r| r
-                    .get::<_, String>(0))
-                    .unwrap(),
-                "not merged"
-            );
+            assert_eq!(outcomes(), [None]);
             git(publisher, &["push", "-q", "origin", "master"]);
+            if case == "renamed" {
+                git(origin, &["branch", "-m", "master", "main"]);
+            }
             fs::rename(lab.join("late"), lab.join("merged-17")).unwrap();
             let next = run();
             assert!(
@@ -475,7 +564,12 @@ fn exercise(case: &str) {
                 "{}",
                 String::from_utf8_lossy(&next.stderr)
             );
-            assert_eq!(receipts(), 1);
+            let outcome = if case == "other-head" {
+                "not landed"
+            } else {
+                "merged"
+            };
+            assert_eq!(outcomes(), [Some(outcome.to_owned())]);
             assert_eq!(
                 merged(&fs::read_to_string(lab.join("writes")).unwrap()),
                 ["17"]
@@ -660,6 +754,9 @@ fn exercise(case: &str) {
         assert_eq!(statuses.len(), landed.len(), "{writes}");
         assert_eq!(merged(&writes), landed);
         assert_eq!(receipts(), landed.len() as i64);
+        if case == "broken-base" {
+            assert!(stderr.contains("nor does the tree before it"), "{stderr}");
+        }
         if case == "ordered" {
             let (intent, observation, recorded): (String, String, i64) = db()
                 .query_row(
@@ -773,9 +870,18 @@ fn exercise(case: &str) {
     let status = events.next().unwrap();
     assert!(status.contains(&format!("statuses/{head} ")));
     assert!(status.contains(&format!("sha256:{}", source[2])));
+    if case == "lost-coauthor" {
+        assert!(stderr.contains("landed without its co-authors"), "{stderr}");
+        assert!(stderr.contains("Peer <peer@example.org>"), "{stderr}");
+        assert_eq!(receipts(), 1);
+    }
     if case == "draft" {
         assert_eq!(source[0], head);
         assert_eq!(tip, base);
+        let queue = run_with(["--queue", "--once"]);
+        assert!(!queue.status.success());
+        assert!(String::from_utf8_lossy(&queue.stderr).contains("landing queue lock"));
+        drop(queue_lock);
     } else {
         // A stale change is checked as it would land.
         assert_eq!(source[0] == head, matches!(case, "fresh" | "lost-merge"));
@@ -800,7 +906,15 @@ fn invoke_land() {
             assert!(devkit::land::run(&args).is_err());
             return;
         }
-        if matches!(env::var("CASE").unwrap().as_str(), "rescan" | "restage") {
+        if env::var("CASE").unwrap() == "stop" {
+            let error = devkit::land::run(&args).unwrap_err();
+            assert!(error.contains("three consecutive refused"), "{error}");
+            return;
+        }
+        if matches!(
+            env::var("CASE").unwrap().as_str(),
+            "rescan" | "restage" | "set-aside"
+        ) {
             let start = std::time::Instant::now();
             let error = devkit::land::run(&args).unwrap_err();
             assert!(error.contains("rescanned"), "{error}");
@@ -816,7 +930,7 @@ fn invoke_land() {
 }
 
 #[test]
-fn verify_qualifies_a_draft_without_merging() {
+fn verify_qualifies_a_draft_while_the_queue_runs_without_merging() {
     exercise("draft");
 }
 
@@ -988,4 +1102,44 @@ fn a_cancelled_prefix_job_retries_once() {
 #[test]
 fn a_merge_after_the_observation_window_updates_the_original_attempt() {
     exercise("late-accept");
+}
+
+#[test]
+fn a_late_merge_is_recorded_after_a_later_attempt_was_refused() {
+    exercise("late-refused");
+}
+
+#[test]
+fn a_late_merge_is_recorded_after_the_branch_was_renamed() {
+    exercise("renamed");
+}
+
+#[test]
+fn a_late_merge_of_another_head_does_not_stop_the_queue() {
+    exercise("other-head");
+}
+
+#[test]
+fn an_attempt_ends_when_its_request_is_closed() {
+    exercise("closed");
+}
+
+#[test]
+fn three_refused_batches_without_progress_stop_the_queue() {
+    exercise("stop");
+}
+
+#[test]
+fn a_request_refused_three_times_is_set_aside_and_its_peer_lands() {
+    exercise("set-aside");
+}
+
+#[test]
+fn a_base_that_does_not_compile_blames_nobody() {
+    exercise("broken-base");
+}
+
+#[test]
+fn a_lost_coauthor_is_reported_without_stopping() {
+    exercise("lost-coauthor");
 }

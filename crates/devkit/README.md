@@ -226,7 +226,9 @@ Run `cargo xtask land NUMBER` to check and land one ready pull request.
 without merging. `--dry-run` builds the proposal without checks or writes
 to GitHub. `--queue` takes up to eight ready same-repository changes,
 oldest first. `--once` stops after one cycle. A lock beside the history database
-excludes concurrent controllers for the same repository across local clones. After a confirmed advance
+excludes concurrent controllers for the same repository across local clones
+of one host. `--verify` and `--dry-run` merge nothing and do not take it.
+After a confirmed advance
 the queue immediately reads the next batch, even when an earlier group
 failed. Without progress it waits one minute. Transient connection and
 gateway errors on reads get two retries with backoff. They never count
@@ -279,11 +281,17 @@ changes in one PR. Before the first merge, one AgentCTL job checks
 each intermediate tree in order in a private clone, reusing one Cargo target.
 It runs the product’s `xtask compile --tests` on affected packages, including
 dependents, or on the workspace when selection is broad or empty. This adds
-up to N−1 type checks for N requests. A failure stops the batch before
-publication. The queue names the first failing addition on its PR and
-restages the other requests for a new combined check. An interrupted prefix
-job gets one retry. A second interruption stops the controller. The prefix
-job is recorded separately from the signed combined check.
+up to N−1 type checks for N requests. When the compiler reports errors in a
+prefix, the same job compiles the tree before it and then that prefix again.
+Only if the first passes and the second fails again does the queue stop the
+batch before publication, name the addition on its PR and restage the other
+requests for a new combined check. If the tree before it does not compile
+either, nobody is blamed and the combined check alone decides, so a fix for
+a broken default branch can land. Any other failure (a download, a full
+disk, a database that did not start, a failing build script) is an
+interruption. An interrupted prefix job gets one retry. A second interruption
+stops the controller. The prefix job is recorded separately from the signed
+combined check.
 
 The controller checkout owns one persistent Cargo target under
 `$CARGO_TARGET_DIR/prefixes` (or `target/prefixes`). It is shared across
@@ -304,8 +312,10 @@ the head, title and base before requesting each merge. GitHub enforces the
 head but offers no expected-base argument for this request. Use a single
 publisher. A competing push inside the request can only be detected afterward.
 A refusal, unexpected result or change of base stops publication. The next
-cycle stages open changes on the observed tip. The continuous queue counts
-refusals by reason and stops after three consecutive refused batches.
+cycle stages open changes on the observed tip, those GitHub refused before
+last. A head that was refused three times is named on its PR and left out
+until a new head is pushed. The continuous queue counts refusals by reason
+and stops after three consecutive refused batches in which nothing landed.
 It never retries a PUT in place.
 
 The devkit history database records each merge attempt in `landings`.
@@ -313,12 +323,15 @@ The devkit history database records each merge attempt in `landings`.
 dates, committers, controller and check job identities and digests.
 A missing `controller_job` marks an older record. A null value means the
 controller ran outside AgentCTL. A pending row precedes the success status.
-On a stop the queue marks its own current success pending again if the PR
-has not merged. It checks uncertain requests again after one, two and four
-seconds before recording the observed state. Only a stable, open PR at the
-expected head and parent can be recorded as not merged after that wait.
-The next cycles recheck uncertain requests for late merges until another
-attempt takes over. A definite refusal ends the attempt immediately.
+After every request, refused or not, the queue reads the PR again for up to
+seven seconds. If it has not merged, the queue marks its own success pending
+again and leaves the attempt open, with an empty `outcome`. Each cycle looks
+at every open attempt until the PR has landed (`merged`), or was closed, or
+stayed open for seven days (`not landed`). A landing with another head, or
+one recorded for another attempt, is `not landed` for this one. `mismatch`
+marks a landing that differs from what was checked. It stops the batch that
+made the request. Found later, it is reported and the queue goes on.
+The queue also reports recorded co-authors that the landed message lacks.
 `observation` includes the parent, tree, commit, actual subject, authorship,
 reviews and GitHub signature verdict. Use GitHub’s `merged_at` for integration
 time. The observed ref and `observed_ms` describe a separate local read,

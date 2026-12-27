@@ -1,10 +1,15 @@
-//! Write the intent before PUT. A controller that lost the reply (or died
-//! before recording it) reconciles this same row before listing open PRs.
+//! Every merge request is recorded before it is sent. An attempt stays open
+//! until it is known what became of it: its pull request landed, was closed,
+//! or stayed open for [`FOLLOWED`]. Each cycle looks at the open ones first, so
+//! a merge that GitHub completes late, or whose reply was lost, is recorded.
 use super::{Pull, api, gate, git, pulls, tip};
 use crate::history::Store;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long an attempt whose pull request stays open is followed.
+const FOLLOWED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 fn now() -> i64 {
     SystemTime::now()
@@ -27,8 +32,6 @@ fn open() -> Result<Store, String> {
             sha TEXT, outcome TEXT, observation TEXT, recorded_ms INTEGER,
             UNIQUE(repo, number, sha)
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS pending_landing
-            ON landings(repo) WHERE outcome IS NULL;
     ",
         )
         .map_err(|e| e.to_string())?;
@@ -112,103 +115,160 @@ impl Attempt {
         Ok(Self { store, id, intent })
     }
 
-    fn finish(&self, outcome: &str, data: Value) -> Result<(), String> {
-        let changed = self.store.connection().execute(
-            "UPDATE landings SET outcome=?,observation=?,recorded_ms=?,sha=COALESCE(?,sha) WHERE id=? AND (outcome IS NULL OR outcome IN ('unconfirmed','not merged'))",
-            params![outcome,data.to_string(),now(),data["sha"].as_str(),self.id]).map_err(|e| e.to_string())?;
+    fn settle(&self, outcome: &str, sha: Option<&str>, data: Value) -> Result<(), String> {
+        let changed = self
+            .store
+            .connection()
+            .execute(
+                "UPDATE landings SET outcome=?,sha=?,observation=?,recorded_ms=?
+                 WHERE id=? AND outcome IS NULL",
+                params![outcome, sha, data.to_string(), now(), self.id],
+            )
+            .map_err(|e| e.to_string())?;
         if changed != 1 {
             return Err("landing already settled".into());
         }
         Ok(())
     }
 
+    /// This pull request did not land through this attempt, for `reason`.
+    fn not_landed(&self, reason: &str) -> Result<(), String> {
+        self.settle("not landed", None, json!({"reason": reason}))
+    }
+
+    fn scope(&self, field: &str) -> Result<&str, String> {
+        self.intent["scope"][field]
+            .as_str()
+            .ok_or_else(|| format!("missing {field}"))
+    }
+
+    fn number(&self) -> Result<u64, String> {
+        self.intent["scope"]["number"]
+            .as_u64()
+            .ok_or_else(|| "missing number".into())
+    }
+
+    /// The pull request now. With `wait`, read again for a few seconds: an
+    /// accepted merge can precede its visibility at the read endpoint.
+    fn pull(&self, wait: bool) -> Result<Value, String> {
+        let path = format!("repos/{}/pulls/{}", self.scope("repo")?, self.number()?);
+        let mut pr = api(&path)?;
+        for delay in [1, 2, 4] {
+            if !wait || pr["merged"] == true {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(delay));
+            pr = api(&path)?;
+        }
+        Ok(pr)
+    }
+
+    /// What became of the request GitHub answered with `reply`: the commit it
+    /// landed as, or why it did not land yet. An error means that something
+    /// landed which was not checked.
     pub fn observe(
         &self,
         reply: Result<String, String>,
         branch: &str,
-    ) -> Result<Option<String>, String> {
-        self.reconcile(reply, branch, false)
+    ) -> Result<Result<String, String>, String> {
+        let pr = self.pull(true)?;
+        if pr["merged"] != true {
+            let reason = reply
+                .err()
+                .unwrap_or_else(|| "accepted, but the pull request is still open".into());
+            self.keep_open(&pr, &reason)?;
+            return Ok(Err(reason));
+        }
+        match self.record(&pr, Some(&reply), branch)? {
+            Landing::Checked(sha) => Ok(Ok(sha)),
+            Landing::Elsewhere(reason) => Ok(Err(reason)),
+            Landing::Unchecked => Err(self.unchecked()?),
+        }
     }
 
-    fn reconcile(
-        &self,
-        reply: Result<String, String>,
-        default_branch: &str,
-        follow_up: bool,
-    ) -> Result<Option<String>, String> {
-        let scope = &self.intent["scope"];
-        let repo = scope["repo"].as_str().ok_or("missing repository")?;
-        let branch = scope["branch"].as_str().ok_or("missing branch")?;
-        let number = scope["number"].as_u64().ok_or("missing number")?;
-        if let Ok(sha) = &reply {
-            self.store
-                .connection()
-                .execute(
-                    "UPDATE landings SET sha=? WHERE id=? AND sha IS NULL",
-                    params![sha, self.id],
-                )
-                .map_err(|e| e.to_string())?;
-        }
-        let path = format!("repos/{repo}/pulls/{number}");
-        let mut pr = api(&path)?;
-        let reason = reply
-            .as_ref()
-            .err()
-            .map(String::as_str)
-            .unwrap_or("accepted");
-        let refused = reason.contains("HTTP 405")
-            || reason.contains("HTTP 409")
-            || reason.starts_with("merge refused for #");
-        if !refused && !follow_up {
-            // A lost response can precede visibility at the read endpoint.
-            for delay in [1, 2, 4] {
-                if pr["merged"] == true {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_secs(delay));
-                pr = api(&path)?;
-            }
-        }
-        let renamed = branch != default_branch;
-        if pr["merged"] == false && reply.is_err() {
-            if follow_up {
-                return Ok(None);
-            }
-            let head = scope["head"].as_str().ok_or("missing head")?;
-            let stable = !renamed
-                && pr["state"] == "open"
-                && pr["head"]["sha"] == head
-                && pr["base"]["ref"] == branch
-                && tip(branch)? == scope["parent"];
-            gate::withdraw(
-                repo,
-                head,
-                &self.intent,
-                if refused {
-                    "Merge refused"
-                } else if !stable {
-                    "Landing inputs changed"
-                } else {
-                    "Merge not confirmed"
-                },
-            )?;
-            let disposition = if refused {
-                "refused"
-            } else if stable {
-                "not merged"
-            } else {
-                "unconfirmed"
+    fn unchecked(&self) -> Result<String, String> {
+        Ok(format!(
+            "{} after #{} differs from the tested chain",
+            self.scope("branch")?,
+            self.number()?
+        ))
+    }
+
+    /// Withdraw the status this attempt posted and go on following it.
+    fn keep_open(&self, pr: &Value, reason: &str) -> Result<(), String> {
+        gate::withdraw(
+            self.scope("repo")?,
+            self.scope("head")?,
+            &self.intent,
+            "Not merged",
+        )?;
+        let observation = json!({"error": reason, "refused": refused(reason),
+            "state": pr["state"], "head": pr["head"]["sha"]});
+        self.store
+            .connection()
+            .execute(
+                "UPDATE landings SET observation=?,recorded_ms=? WHERE id=?",
+                params![observation.to_string(), now(), self.id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Look again at an attempt of an earlier cycle or controller.
+    fn follow(&self, observed: bool, started_ms: i64, branch: &str) -> Result<(), String> {
+        let pr = self.pull(!observed)?;
+        if pr["merged"] == true {
+            return match self.record(&pr, None, branch)? {
+                Landing::Unchecked => Err(self.unchecked()?),
+                _ => Ok(()),
             };
-            self.finish(disposition,json!({"error":reason,"state":pr["state"],"head":pr["head"]["sha"],"stable":stable}))?;
-            return Ok(None);
         }
-        if pr["merged"] != true {
-            return Err(format!("unconfirmed merge of #{number}"));
+        if !observed {
+            self.keep_open(&pr, "interrupted before confirmation")?;
         }
+        if pr["state"] == "closed" {
+            self.not_landed("the pull request was closed")
+        } else if now() - started_ms >= FOLLOWED.as_millis() as i64 {
+            self.not_landed("the pull request stayed open for seven days")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Record the landing of a merged pull request.
+    fn record(
+        &self,
+        pr: &Value,
+        reply: Option<&Result<String, String>>,
+        branch: &str,
+    ) -> Result<Landing, String> {
+        let (repo, number) = (self.scope("repo")?, self.number()?);
+        let scope = &self.intent["scope"];
         let sha = pr["merge_commit_sha"]
             .as_str()
             .ok_or("missing merged SHA")?;
+        if pr["head"]["sha"] != scope["head"] {
+            let reason = format!("another head landed as {sha}");
+            self.not_landed(&reason)?;
+            return Ok(Landing::Elsewhere(reason));
+        }
         let landed = api(&format!("repos/{repo}/git/commits/{sha}"))?;
+        let message = landed["message"].as_str().ok_or("missing merge message")?;
+        let title = message.lines().next().unwrap_or_default();
+        let parents = landed["parents"].as_array().ok_or("missing parents")?;
+        let checked = reply
+            .and_then(|reply| reply.as_ref().ok())
+            .is_none_or(|reply| reply == sha)
+            && landed["sha"] == sha
+            && landed["tree"]["sha"] == scope["tree"]
+            && parents.len() == 1
+            && parents[0]["sha"] == scope["parent"]
+            && title == self.intent["subject"];
+        if self.another_landed(sha, (!checked).then_some(&landed))? {
+            let reason = format!("another attempt landed as {sha}");
+            self.not_landed(&reason)?;
+            return Ok(Landing::Elsewhere(reason));
+        }
         let reviews = pulls::pages(&format!("repos/{repo}/pulls/{number}/reviews?per_page=100"))?
             .into_iter()
             .map(|r| {
@@ -218,81 +278,153 @@ impl Attempt {
                 })
             })
             .collect::<Vec<_>>();
-        let current = tip(default_branch)?;
-        let observed = now();
-        let message = landed["message"].as_str().ok_or("missing merge message")?;
-        let title = message.lines().next().unwrap_or_default();
         let coauthors: Vec<_> = message
             .lines()
             .filter_map(|line| line.split_once(':'))
             .filter(|(key, _)| key.eq_ignore_ascii_case("Co-authored-by"))
             .map(|(_, value)| value.trim())
             .collect();
-        let valid = reply.as_ref().ok().is_none_or(|s| s == sha)
-            && pr["head"]["sha"] == scope["head"]
-            && (pr["base"]["ref"] == branch || (renamed && pr["base"]["ref"] == default_branch))
-            && landed["sha"] == sha
-            && landed["tree"]["sha"] == scope["tree"]
-            && landed["parents"]
-                .as_array()
-                .is_some_and(|p| p.len() == 1 && p[0]["sha"] == scope["parent"])
-            && title == self.intent["subject"];
-        self.finish(if valid {"merged"} else {"mismatch"}, json!({
-            "sha":sha,"reply":reply.as_ref().ok(),"error":reply.as_ref().err(),"title":title,"pr_title":pr["title"],
+        let author = landed["author"]["email"].as_str().unwrap_or_default();
+        let missing = missing_coauthors(&self.intent["sources"], &coauthors, author);
+        if !missing.is_empty() {
+            eprintln!("land: #{number} landed without its co-authors {missing:?}");
+        }
+        let current = tip(branch)?;
+        self.settle(if checked {"merged"} else {"mismatch"}, Some(sha), json!({
+            "sha":sha,"reply":reply.and_then(|r| r.as_ref().ok()),
+            "error":reply.and_then(|r| r.as_ref().err()),"title":title,"pr_title":pr["title"],
             "submitter":pr["user"]["login"],"merged_by":pr["merged_by"]["login"],
             "merged_at":pr["merged_at"],"author":landed["author"],"committer":landed["committer"],
-            "coauthors":coauthors,
-            "reviews":reviews,"parents":landed["parents"],"tree":landed["tree"]["sha"],
+            "coauthors":coauthors,"missing_coauthors":missing,
+            "reviews":reviews,"parents":parents,"tree":landed["tree"]["sha"],
             "verified":landed["verification"]["verified"],"reason":landed["verification"]["reason"],
-            "ref":current,"observed_branch":default_branch,"observed_ms":observed
+            "ref":current,"observed_branch":branch,"observed_ms":now()
         }))?;
-        if !valid {
-            return Err(format!(
-                "{branch} after #{number} differs from the tested chain"
-            ));
-        }
-        if current != sha {
-            return Err(format!("{branch} moved after #{number}"));
-        }
-        Ok(Some(sha.to_owned()))
+        Ok(if checked {
+            Landing::Checked(sha.to_owned())
+        } else {
+            Landing::Unchecked
+        })
+    }
+
+    /// Whether `sha` is recorded for another attempt of this pull request, or
+    /// `landed`, which is not what this one asked for, is what another did.
+    fn another_landed(&self, sha: &str, landed: Option<&Value>) -> Result<bool, String> {
+        self.store
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM landings WHERE repo=? AND number=? AND id<>?
+                 AND (sha=? OR (json_extract(intent,'$.scope.parent')=?
+                 AND json_extract(intent,'$.scope.tree')=?)))",
+                params![
+                    self.scope("repo")?,
+                    i64::try_from(self.number()?).map_err(|e| e.to_string())?,
+                    self.id,
+                    sha,
+                    landed.and_then(|l| l["parents"][0]["sha"].as_str()),
+                    landed.and_then(|l| l["tree"]["sha"].as_str())
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
     }
 }
 
-pub(super) fn recover(repo: &str, branch: &str) -> Result<(), String> {
+enum Landing {
+    /// As this attempt checked it.
+    Checked(String),
+    /// This attempt's head on another parent, or as another tree or subject.
+    Unchecked,
+    /// Not through this attempt.
+    Elsewhere(String),
+}
+
+/// Whether GitHub answered that it did not merge.
+fn refused(reason: &str) -> bool {
+    ["HTTP 405", "HTTP 409", "merge refused for #"]
+        .iter()
+        .any(|answer| reason.contains(answer))
+}
+
+/// The recorded co-authors, by address, that the landed message lacks.
+fn missing_coauthors<'a>(sources: &'a Value, landed: &[&str], author: &str) -> Vec<&'a str> {
+    let address = |person: &str| {
+        person
+            .rsplit_once('<')
+            .map_or(person, |(_, address)| address.trim_end_matches('>'))
+            .to_ascii_lowercase()
+    };
+    let present: Vec<_> = landed
+        .iter()
+        .copied()
+        .chain([author])
+        .map(address)
+        .collect();
+    let mut missing: Vec<_> = sources
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|source| source["coauthors"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|person| !present.contains(&address(person)))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    missing
+}
+
+/// How often GitHub refused to merge this head.
+pub(super) fn refusals(repo: &str, p: &Pull) -> Result<i64, String> {
+    open()?
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM landings WHERE repo=? AND number=?
+             AND json_extract(intent,'$.scope.head')=? AND json_extract(observation,'$.refused')",
+            params![
+                repo,
+                i64::try_from(p.number).map_err(|e| e.to_string())?,
+                p.head
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// Look at every attempt that is still open, those GitHub refused last: of two
+/// that asked for the same commit, the other one landed. What became of an
+/// earlier attempt says nothing against the changes waiting now, so it is only
+/// reported.
+pub(super) fn follow(repo: &str, branch: &str) -> Result<(), String> {
     let store = open()?;
-    // Keep an eye on an uncertain PUT even after the bounded wait. A
-    // fresher intent for this same PR takes over reconciliation.
     let rows = store
         .connection()
         .prepare(
-            "SELECT id,intent,sha,outcome FROM landings l WHERE repo=? AND
-         (outcome IS NULL OR (outcome IN ('not merged','unconfirmed') AND NOT EXISTS
-         (SELECT 1 FROM landings n WHERE n.repo=l.repo AND n.number=l.number AND n.id>l.id)))
-         ORDER BY id DESC",
+            "SELECT id,intent,observation IS NOT NULL,started_ms FROM landings
+             WHERE repo=? AND outcome IS NULL
+             ORDER BY json_extract(observation,'$.refused'), id DESC",
         )
         .and_then(|mut q| {
             q.query_map([repo], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, i64>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| e.to_string())?;
-    for (id, intent, sha, outcome) in rows {
+    for (id, intent, observed, started_ms) in rows {
         let attempt = Attempt {
             store: open()?,
             id,
             intent: serde_json::from_str(&intent).map_err(|e| e.to_string())?,
         };
-        attempt.reconcile(
-            sha.ok_or_else(|| "interrupted before confirmation".into()),
-            branch,
-            outcome.is_some(),
-        )?;
+        if let Err(error) = attempt.follow(observed, started_ms, branch) {
+            eprintln!("land: following an earlier attempt: {error}");
+        }
     }
     Ok(())
 }

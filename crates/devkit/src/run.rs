@@ -18,7 +18,7 @@ pub const LINTS: &[&str] = &[
     "-Dclippy::dbg_macro",
 ];
 
-const RESULT_ENV: &str = "DEVKIT_RUN_RESULT";
+pub(crate) const RESULT_ENV: &str = "DEVKIT_RUN_RESULT";
 /// Set by a merge check: every test step selects the tests affected since
 /// the merge base with this commit, as `--base` does.
 const TEST_BASE_ENV: &str = "DEVKIT_TEST_BASE";
@@ -1059,6 +1059,7 @@ impl Run {
             "command": self.command,
             "args": self.args,
             "tests": tests,
+            "compiler_errors": self.errors(),
             "status": self.status(),
             "run_id": run_id,
         })
