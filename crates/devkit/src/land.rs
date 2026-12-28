@@ -112,6 +112,21 @@ fn read(program: &str, args: &[&str]) -> Result<String, String> {
 fn api(path: &str) -> Result<Value, String> {
     serde_json::from_str(&read("gh", &["api", path])?).map_err(|e| e.to_string())
 }
+
+// A status or a merge can be accepted before its read endpoint catches up.
+// Repeat only the observation, never the write.
+fn read_after_write(path: &str, waiting: impl Fn(&Value) -> bool) -> Result<Value, String> {
+    let mut value = api(path)?;
+    for delay in [1, 2, 4] {
+        if !waiting(&value) {
+            break;
+        }
+        thread::sleep(Duration::from_secs(delay));
+        value = api(path)?;
+    }
+    Ok(value)
+}
+
 fn git(args: &[&str]) -> Result<String, String> {
     cmd("git", args)
 }

@@ -275,6 +275,8 @@ result’s digest on each pull request head just before merging it. The
 description pairs the signed digest with a BLAKE3 hash of the scope, including
 the original base, ordered heads, position, expected parent, staged tree
 and checked commit. The controller confirms the current status after posting.
+If the correct head has no `local-check` yet, it reads again after 1, 2 and
+4 seconds. It posts once and stops on a conflicting result.
 The queue never reads this status as proof. Private keys, reports and test output stay on
 the host.
 

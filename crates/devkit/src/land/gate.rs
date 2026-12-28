@@ -188,7 +188,15 @@ pub(super) fn publish(repo: &str, head: &str, check: &Check, scope: &Value) -> R
     .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
     // A successful POST can already have been superseded. Only the current
     // value can confirm publication, including after a lost response.
-    let combined = super::api(&format!("repos/{repo}/commits/{head}/status"))?;
+    // Only absence on the right head can mean our write is still invisible.
+    // A competing result must stop publication immediately.
+    let path = format!("repos/{repo}/commits/{head}/status");
+    let combined = super::read_after_write(&path, |current| {
+        current["sha"] == head
+            && current["statuses"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|row| row["context"] != CONTEXT))
+    })?;
     let response = combined["statuses"]
         .as_array()
         .filter(|_| combined["sha"] == head)

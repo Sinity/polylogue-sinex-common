@@ -152,15 +152,7 @@ impl Attempt {
     /// accepted merge can precede its visibility at the read endpoint.
     fn pull(&self, wait: bool) -> Result<Value, String> {
         let path = format!("repos/{}/pulls/{}", self.scope("repo")?, self.number()?);
-        let mut pr = api(&path)?;
-        for delay in [1, 2, 4] {
-            if !wait || pr["merged"] == true {
-                break;
-            }
-            std::thread::sleep(Duration::from_secs(delay));
-            pr = api(&path)?;
-        }
-        Ok(pr)
+        super::read_after_write(&path, |pr| wait && pr["merged"] != true)
     }
 
     /// What became of the request GitHub answered with `reply`: the commit it

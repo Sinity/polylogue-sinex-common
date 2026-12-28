@@ -262,6 +262,11 @@ case "$1 $2" in
         fi ;;
     'api repos/owner/sample-project/commits/'*/status)
         sha=${2%/status}
+        if [[ $CASE == delayed-status && -f $LAB/merged-17 && ! -f $LAB/missed-status ]]; then
+            touch "$LAB/missed-status"
+            printf '{"sha":"%s","statuses":[]}' "${sha##*/}"
+            exit
+        fi
         description=$(cat "$LAB/status")
         if [[ $CASE == wrong-status ]]; then description=unrelated; fi
         if [[ $CASE == stale-order ]]; then description="${description%% *} old-order"; fi
@@ -383,6 +388,7 @@ fn exercise(case: &str) {
         || matches!(
             case,
             "ordered"
+                | "delayed-status"
                 | "prose-first"
                 | "prose-last"
                 | "masked"
@@ -918,6 +924,10 @@ fn exercise(case: &str) {
                 .unwrap();
             assert_eq!(checked, [false, true]);
         }
+        if case == "delayed-status" {
+            assert!(lab.join("missed-status").exists());
+            assert_eq!(writes.matches("statuses/").count(), 2);
+        }
         if case == "ordered" {
             let (intent, observation, recorded): (String, String, i64) = db()
                 .query_row(
@@ -1121,6 +1131,11 @@ fn a_failure_posts_the_exact_job_once_and_waits_for_a_new_head() {
 #[test]
 fn a_checked_batch_merges_each_request_in_order() {
     exercise("ordered");
+}
+
+#[test]
+fn delayed_visibility_of_the_second_status_does_not_repeat_the_gate_or_either_write() {
+    exercise("delayed-status");
 }
 
 #[test]
