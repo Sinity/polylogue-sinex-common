@@ -74,11 +74,10 @@ repository's operations leave the pins alone and arrive with the next
 library update. When a product needs such a change now, start the workflow
 by hand: it always selects the current tip. The workflow opens or updates a pull request on
 each product's `update-polylogue-sinex-common` branch to move every workspace
-lock to the new commit. A fresh branch with only direct pin changes enters
-the normal signed queue immediately. Cargo validates the new revision with
-registry versions locked. If dependency resolution must change, the workflow
-leaves the PR in draft for the caller edits. Existing drafts stay in draft.
-Updates start from the branch's current tip and keep its caller commits
+lock to the new commit. It is always a draft, because a product's landing
+queue takes every ready pull request: mark it ready when the product should
+move. Each later update makes it a draft again. The update keeps registry
+versions unless dependency resolution must change. Updates start from the branch's current tip and keep its caller commits
 and pull request description, and a
 concurrent push rejects the update until the next run starts from the new
 tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with
