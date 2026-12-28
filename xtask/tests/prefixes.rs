@@ -249,7 +249,14 @@ fn runtime_readers_cannot_mask_an_error_in_the_code_landing_with_a_guide() {
 
 #[test]
 fn a_mixed_change_still_checks_the_package_embedding_the_guide() {
-    let (lab, _) = two_packages(r#"const _: &[u8; 1] = include_bytes!("../../docs/guide.md");"#);
+    // No single literal identifies the document. Discover the embedding
+    // package even though the tooling change already selects a package.
+    let (lab, _) = two_packages(
+        r#"#[macro_use] mod macros;
+const _: &[u8; 1] = page!("guide.md");"#,
+    );
+    fs::write(lab.repo().join("a/src/macros.rs"),
+        r#"macro_rules! page { ($file:literal) => { include_bytes!(concat!("../../", "docs/", $file)) } }"#).unwrap();
     fs::create_dir(lab.repo().join("docs")).unwrap();
     let base = lab.commit("docs/guide.md", "a");
     fs::write(lab.repo().join("docs/guide.md"), "ab").unwrap();

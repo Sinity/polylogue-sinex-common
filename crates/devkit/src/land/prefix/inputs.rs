@@ -2,14 +2,7 @@
 //! Work against the staged objects, never the controller's working tree.
 use super::{Command, Path, output};
 
-#[derive(PartialEq)]
-pub(super) enum Change {
-    Reuse,
-    Select,
-    Embedded,
-}
-
-pub(super) fn document(file: &str) -> bool {
+fn document(file: &str) -> bool {
     file.ends_with(".md") && (!file.contains('/') || file.starts_with("docs/"))
         || file.starts_with(".github/workflows/")
             && (file.ends_with(".yml") || file.ends_with(".yaml"))
@@ -18,7 +11,7 @@ pub(super) fn document(file: &str) -> bool {
 /// Only repository prose and hosted workflows have a non-build contract.
 /// Keep includes (including test-only and multiline ones) and build scripts
 /// conservative. A test opening a directory at runtime still runs in the gate.
-pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, String> {
+pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Vec<String>, String> {
     let files = output(Command::new("git").current_dir(root).args([
         "diff",
         "--name-only",
@@ -28,11 +21,11 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
         sha,
         "--",
     ]))?;
-    let mut change = Change::Reuse;
+    let mut inputs = Vec::new();
     let mut names = Vec::new();
     for file in files.split_terminator('\0') {
         if !document(file) {
-            change = Change::Select;
+            inputs.push(file.to_owned());
             continue;
         }
         // The closing quote distinguishes a literal from e.g. a doc link.
@@ -40,12 +33,12 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
         names.push(format!("{name}\""));
     }
     if names.is_empty() {
-        return Ok(change);
+        return Ok(inputs);
     }
     // A reference in a source that can embed a file is enough. Never infer
     // absence from a failed search. Dynamic readers must declare the directory
     // in the build script or keep their data outside these prose directories.
-    let grep = |args: &[&str], paths: &[&str]| -> Result<Vec<u8>, String> {
+    let grep = |args: &[&str], paths: &[&str]| -> Result<Vec<String>, String> {
         let run = Command::new("git")
             .current_dir(root)
             .args(["grep", "-lz"])
@@ -55,7 +48,9 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
             .output()
             .map_err(|e| e.to_string())?;
         match run.status.code() {
-            Some(0 | 1) => Ok(run.stdout),
+            Some(0 | 1) => String::from_utf8(run.stdout)
+                .map(|objects| objects.split_terminator('\0').map(str::to_owned).collect())
+                .map_err(|e| e.to_string()),
             _ => Err(format!(
                 "git grep {sha}: {}",
                 String::from_utf8_lossy(&run.stderr)
@@ -70,24 +65,37 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
         ],
         &["*.rs"],
     )?;
-    if !scripts.is_empty() || !directories.is_empty() {
-        return Ok(Change::Embedded);
-    }
+    // A macro can assemble a path from pieces. The ordinary reader scan
+    // need not know that path. Select the embedding source itself.
+    let mut embeds: Vec<_> = scripts.into_iter().chain(directories).collect();
     let mut args = vec!["-F"];
     args.extend(names.iter().flat_map(|name| ["-e", name.as_str()]));
-    let references = String::from_utf8(grep(&args, &["*.rs"])?).map_err(|e| e.to_string())?;
-    for object in references.split_terminator('\0') {
-        let source = output(Command::new("git").current_dir(root).args(["show", object]))?;
-        // A macro can forward a path to include_str! in another module.
-        // Look at the call site. A plain function reading a file is runtime.
-        let Ok(tokens) = source.parse() else {
-            return Ok(Change::Embedded);
+    for object in grep(&args, &["*.rs"])? {
+        let source = output(
+            Command::new("git")
+                .current_dir(root)
+                .args(["show", &object]),
+        )?;
+        // A plain function reading a file is runtime. If the source cannot
+        // be tokenized, keep its package in the build.
+        let embedded = match source.parse() {
+            Ok(tokens) => macro_input(tokens, &names),
+            Err(_) => true,
         };
-        if macro_input(tokens, &names) {
-            return Ok(Change::Embedded);
+        if embedded {
+            embeds.push(object);
         }
     }
-    Ok(change)
+    for object in embeds {
+        let (rev, path) = object.split_once(':').ok_or("missing source path")?;
+        if rev != sha {
+            return Err("unexpected source revision".into());
+        }
+        inputs.push(path.to_owned());
+    }
+    inputs.sort_unstable();
+    inputs.dedup();
+    Ok(inputs)
 }
 
 fn macro_input(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
@@ -135,7 +143,7 @@ pub(super) fn coverage<'a>(
     let mut basis = base;
     let mut result = Vec::new();
     for &sha in staged {
-        if changed(root, parent, sha)? != Change::Reuse {
+        if !changed(root, parent, sha)?.is_empty() {
             basis = sha;
         }
         result.push(basis);
