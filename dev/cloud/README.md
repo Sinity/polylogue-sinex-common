@@ -70,12 +70,23 @@ support user xattrs while rejecting POSIX ACLs.
 The frontend tools use the upstream npm tarballs directly, without npm install
 scripts or changing workspace manifests. Their versions match the shared
 development shell so the committed web-shell bundle remains reproducible.
-Every native setup checks the installed tools, starts a throwaway PostgreSQL
-cluster, creates and queries a TimescaleDB hypertable, checks synthetic vector
-dimensions/cosine distance/HNSW index ordering, and checks a throwaway
-NATS JetStream server. Both services stop before setup returns. The native
-PostgreSQL is for local test sockets and omits ICU, Readline, zlib and TLS;
-it is not a production database installation.
+
+To upgrade a native prefix missing `pg_stat_statements` or `btree_gist`,
+rerun the native setup command above with the original `CLOUD_PREFIX` and
+`CLOUD_NATIVE_BOOTSTRAP`, then source its `env.sh` again. Setup uses the
+installed PostgreSQL headers and PGXS to build missing extensions from
+the pinned PostgreSQL archive. This also works after removing the build
+tree. Native setup fetches the archive if missing and reuses the core tools
+and pgvector when their pins match. The usual locked Cargo fetch still runs.
+
+Every native setup checks the installed tools and starts a throwaway
+PostgreSQL cluster with TimescaleDB and `pg_stat_statements` preloaded.
+It verifies that statement statistics record a `pg_trgm` similarity query,
+tests a `btree_gist` exclusion constraint, creates and queries a TimescaleDB
+hypertable, and checks pgvector dimensions, cosine distance and HNSW index
+ordering. It also checks a throwaway NATS JetStream server. Both services
+stop before setup returns. The native PostgreSQL build is for local test
+sockets and omits ICU, Readline, zlib and TLS. Use it only for tests.
 
 Setup fetches each existing Cargo workspace with `--locked`. It prepares the
 committed dependency graph, without auto-linking a sibling common checkout.
@@ -130,6 +141,18 @@ this exercises the common toolchain and cached dependencies offline.
     cargo test --frozen -p canonical-json
 )
 ```
+
+For the full Common workspace with cached dependencies, run from its root:
+
+```sh
+. "${CLOUD_PREFIX:-../.cloud}/env.sh"
+unset CARGO_NET_OFFLINE
+cargo nextest run --workspace --all-features --locked --offline --no-fail-fast
+```
+
+Keep `--offline` on the outer command. Exporting `CARGO_NET_OFFLINE=true`
+also prevents child Cargo processes in devkit tests from checking out their
+temporary local `file://` Git fixtures.
 
 For Claude Code on the web, the shared product environment prepares the
 included Nix shells in parallel during the setup window. It defers Cargo
