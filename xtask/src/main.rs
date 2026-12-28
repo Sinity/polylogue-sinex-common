@@ -1,7 +1,7 @@
 //! `cargo xtask check` for this repository, plus devkit's shared commands.
 use clap::Parser;
 use devkit::cli::tools;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 const PROJECT: &str = "polylogue-sinex-common";
 
 use devkit::{Nextest, Run};
@@ -49,7 +49,7 @@ enum Cli {
 
 fn main() -> ExitCode {
     match Cli::parse() {
-        Cli::Lint => tools::recorded(PROJECT, "lint", |run| Ok(lint(run)?)),
+        Cli::Lint => tools::recorded(PROJECT, "lint", |run| Ok(lint(run, None)?)),
         Cli::Run { args } => tools::cargo(PROJECT, "run", &args),
         Cli::Bench { args } => tools::cargo(PROJECT, "bench", &args),
         Cli::Check => {
@@ -87,12 +87,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn lint(run: &mut Run) -> devkit::Result {
+fn lint(run: &mut Run, packages: Option<&BTreeSet<String>>) -> devkit::Result {
     run.command(
         "fmt",
         devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
     )?;
-    run.clippy(&["--all-features"], &[])
+    let mut args = vec!["--all-features"];
+    if let Some(packages) = packages {
+        if packages.is_empty() {
+            return run.ignored_errors();
+        }
+        args.extend(packages.iter().flat_map(|package| ["-p", package.as_str()]));
+    }
+    run.clippy(&args, &[])
 }
 
 fn generate(check: bool) -> Result<(), String> {
@@ -105,10 +112,30 @@ fn generate(check: bool) -> Result<(), String> {
 
 fn check(run: &mut Run) -> devkit::Result {
     run.step("generated files", |_| Ok(generate(true)?))?;
-    lint(run)?;
+    // A signed diff check uses the same reverse-dependency closure as the
+    // tests. Local and scheduled checks, and unknown changes, stay complete.
+    let packages = if let Some(base) = std::env::var("DEVKIT_TEST_BASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        let workspace = devkit::select::Workspace::read(&run.root)?;
+        let changes = devkit::select::Changes::capture(&run.root, &base, &run.tree)?;
+        workspace.plan(&changes)?.build
+    } else {
+        None
+    };
+    lint(run, packages.as_ref())?;
+    let affected = |name: &str| {
+        packages
+            .as_ref()
+            .is_none_or(|selected| selected.contains(name))
+    };
     // Compile runtime and fixture surfaces without the workspace's all-feature
-    // unification, then retain the complete clippy and conformance run below.
+    // unification only for affected packages.
     for package in ["query-language", "web-shell", "devkit"] {
+        if !affected(package) {
+            continue;
+        }
         run.cargo(
             &format!("minimal-{package}"),
             &[
@@ -121,61 +148,73 @@ fn check(run: &mut Run) -> devkit::Result {
             ],
         )?;
     }
-    // The wire vocabulary alone, as a product's pure protocol crate links
-    // it; its tests exercise the runtime, so only the library is built.
-    run.cargo(
-        "minimal-command-surface",
-        &[
-            "check",
-            "--locked",
-            "-p",
-            "command-surface",
-            "--lib",
-            "--no-default-features",
-        ],
-    )?;
-    // Sinex's serde_json has no arbitrary_precision; built alone, this
-    // package checks canonical-json the way Sinex links it.
-    run.command(
-        "plain-canonical-json",
-        devkit::cargo_command()
-            .args(["test", "--locked", "-p", "canonical-json-plain"])
-            .env("CANONICAL_JSON_PLAIN", "1"),
-    )?;
-    run.cargo(
-        "devkit-service-fixtures",
-        &[
-            "check",
-            "--locked",
-            "-p",
-            "devkit",
-            "--all-targets",
-            "--no-default-features",
-            "--features",
-            "pg,nats",
-        ],
-    )?;
-    run.cargo(
-        "devkit-runner",
-        &[
-            "check",
-            "--locked",
-            "-p",
-            "devkit",
-            "--all-targets",
-            "--no-default-features",
-            "--features",
-            "runner",
-        ],
-    )?;
-    run.command(
-        "web-shell",
-        std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
-    )?;
+    if affected("command-surface") {
+        // The wire vocabulary alone, as a product's pure protocol crate links
+        // it; its tests exercise the runtime, so only the library is built.
+        run.cargo(
+            "minimal-command-surface",
+            &[
+                "check",
+                "--locked",
+                "-p",
+                "command-surface",
+                "--lib",
+                "--no-default-features",
+            ],
+        )?;
+    }
+    if affected("canonical-json-plain") {
+        // Sinex's serde_json has no arbitrary_precision; built alone, this
+        // package checks canonical-json the way Sinex links it.
+        run.command(
+            "plain-canonical-json",
+            devkit::cargo_command()
+                .args(["test", "--locked", "-p", "canonical-json-plain"])
+                .env("CANONICAL_JSON_PLAIN", "1"),
+        )?;
+    }
+    if affected("devkit") {
+        run.cargo(
+            "devkit-service-fixtures",
+            &[
+                "check",
+                "--locked",
+                "-p",
+                "devkit",
+                "--all-targets",
+                "--no-default-features",
+                "--features",
+                "pg,nats",
+            ],
+        )?;
+        run.cargo(
+            "devkit-runner",
+            &[
+                "check",
+                "--locked",
+                "-p",
+                "devkit",
+                "--all-targets",
+                "--no-default-features",
+                "--features",
+                "runner",
+            ],
+        )?;
+    }
+    if affected("web-shell") {
+        run.command(
+            "web-shell",
+            std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
+        )?;
+    }
+    let mut args = vec!["--all-features".into()];
+    if packages.is_none() {
+        args.push("--workspace".into());
+    }
     run.nextest(
         "test",
         &Nextest {
-            args: vec!["--workspace".into(), "--all-features".into()],
+            args,
             junit: std::env::var_os("DEVKIT_JUNIT").map(Into::into),
             ..Nextest::default()
         },

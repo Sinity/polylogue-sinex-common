@@ -339,8 +339,13 @@ fn exercise(case: &str) {
     git(publisher, &["add", "."]);
     git(publisher, &["commit", "-qm", "Initial"]);
     git(publisher, &["checkout", "-qb", "change"]);
-    fs::write(publisher.join("change"), "proposed").unwrap();
-    git(publisher, &["add", "change"]);
+    let first = if case == "prose-first" {
+        "README.md"
+    } else {
+        "change"
+    };
+    fs::write(publisher.join(first), "proposed").unwrap();
+    git(publisher, &["add", first]);
     git(
         publisher,
         &[
@@ -368,6 +373,8 @@ fn exercise(case: &str) {
         || matches!(
             case,
             "ordered"
+                | "prose-first"
+                | "prose-last"
                 | "masked"
                 | "late-prefix"
                 | "tree"
@@ -397,8 +404,13 @@ fn exercise(case: &str) {
         } else {
             git(publisher, &["checkout", "-qb", "second"]);
         }
-        fs::write(publisher.join("extra"), "second change").unwrap();
-        git(publisher, &["add", "extra"]);
+        let second = if case == "prose-last" {
+            "README.md"
+        } else {
+            "extra"
+        };
+        fs::write(publisher.join(second), "second change").unwrap();
+        git(publisher, &["add", second]);
         git(publisher, &["commit", "-qm", "Independent edit"]);
         git(publisher, &["push", "-q", "origin", "second"]);
         other = git(publisher, &["rev-parse", "HEAD"]);
@@ -717,6 +729,31 @@ fn exercise(case: &str) {
                     2
                 );
             }
+            return;
+        }
+        "prose-first" | "prose-last" => {
+            assert!(result.status.success(), "{stderr}");
+            assert_eq!(merged(&writes), ["17", "18"]);
+            assert_eq!(checks.lines().count(), 1);
+            assert!(!lab.join("prefixes").exists());
+            assert_eq!(receipts(), 2);
+            let basis: String = db()
+                .query_row(
+                    "SELECT json_extract(intent,'$.scope.prefix_basis') FROM landings
+                 WHERE json_extract(intent,'$.scope.position')=0",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let combined = checks.split_whitespace().next().unwrap();
+            assert_eq!(
+                basis,
+                if case == "prose-first" {
+                    &base
+                } else {
+                    combined
+                }
+            );
             return;
         }
         "push" | "stale" => {
@@ -1286,4 +1323,10 @@ fn a_base_that_does_not_compile_blames_nobody() {
 #[test]
 fn a_lost_coauthor_is_reported_without_stopping() {
     exercise("lost-coauthor");
+}
+
+#[test]
+fn one_code_change_and_prose_need_only_the_combined_gate() {
+    exercise("prose-first");
+    exercise("prose-last");
 }

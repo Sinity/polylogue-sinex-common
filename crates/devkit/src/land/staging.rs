@@ -142,7 +142,11 @@ impl CheckedBatch {
         if staged.len() != self.batch.indices.len() {
             return Err(format!("{range} does not hold one squash per member"));
         }
-        let (prefixes, job) = super::prefix::check(cycle.base, &staged)?;
+        let super::prefix::Checks {
+            verdict: prefixes,
+            job,
+            basis,
+        } = super::prefix::check(cycle.base, &staged)?;
         let prefix_job = job.map(|job| job.to_string());
         if let Some(rejected) = prefixes.rejected {
             let p = &members[self.batch.indices[rejected.index]];
@@ -173,6 +177,7 @@ impl CheckedBatch {
                 cycle.base
             );
         }
+        let unchecked: Vec<_> = prefixes.unchecked.iter().map(|&i| staged[i]).collect();
         let check = &self.check;
         let mut parent = self.batch.base.clone();
         let order: Vec<_> = self
@@ -187,7 +192,7 @@ impl CheckedBatch {
             let scope = json!({"repo":cycle.repo,"branch":cycle.branch,"base":cycle.base,
                 "order":order,"position":index,"number":p.number,"head":p.head,"parent":parent,
                 "tree":tree,"staged":staged,"checked":check.commit,"combined":self.batch.sha,"prefix_job":prefix_job,
-                "prefix_checked":!prefixes.unchecked.contains(&index)});
+                "prefix_basis":basis[index],"prefix_checked":!unchecked.contains(&basis[index])});
             let subject = format!("{} (#{})", p.title, p.number);
             let intent = json!({"scope":scope,"subject":subject,"title":p.title,
                 "sources":receipt::sources(cycle.base,p)?,"job":check.job.to_string(),

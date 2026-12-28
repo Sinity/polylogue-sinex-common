@@ -503,13 +503,10 @@ impl Run {
     /// The same strict lint gate for all workspaces, including database-backed builds.
     pub fn clippy(&mut self, extra: &[&str], env: &[(String, String)]) -> Result {
         self.ignored_errors()?;
-        let mut args = vec![
-            "clippy",
-            "--locked",
-            "--workspace",
-            "--all-targets",
-            "--keep-going",
-        ];
+        let mut args = vec!["clippy", "--locked", "--all-targets", "--keep-going"];
+        if !extra.contains(&"-p") && !extra.contains(&"--package") {
+            args.push("--workspace");
+        }
         args.extend_from_slice(extra);
         args.extend_from_slice(LINTS);
         self.cargo_with("clippy", &args, env)

@@ -29,7 +29,10 @@ tools support the existing notification and browser checks.
 The shell installs this checkout's Git hooks when `core.hooksPath` is unset.
 An explicitly configured hook path is preserved. The hooks check staged
 whitespace and staged Rust formatting before a commit using the pinned format shell.
-Clippy and the affected tests run in the local merge check; the whole suite runs in the scheduled Full check workflow (`check.yml`).
+A host merge check uses the affected packages and dependents for Clippy,
+feature combinations and tests. An empty selection still checks generated
+files, formatting and ignored errors. A local `cargo xtask check` without a
+base and the scheduled Full check workflow (`check.yml`) cover the workspace.
 Timezone tests use the shell's declared tzdata,
 and notification tests start their own configured private D-Bus service.
 

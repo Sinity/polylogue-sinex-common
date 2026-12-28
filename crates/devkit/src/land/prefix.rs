@@ -1,5 +1,7 @@
-//! Type-check all proper prefixes in one verification slot. The signed gate
+//! Type-check distinct intermediate builds in one verification slot. The signed gate
 //! covers the combined tree. No status is posted until both have finished.
+mod inputs;
+
 use super::{Job, output};
 use crate::{run::RESULT_ENV, select::Workspace};
 use serde_json::{Value, json};
@@ -64,15 +66,30 @@ impl Verdict {
     }
 }
 
-/// The verdict on the proper prefixes of `staged`, and the job that found it.
-pub(super) fn check(base: &str, staged: &[&str]) -> Result<(Verdict, Option<Job>), String> {
-    let Some((_, prefixes)) = staged.split_last() else {
-        return Err("empty batch".into());
-    };
-    if prefixes.is_empty() {
-        return Ok((Verdict::default(), None));
-    }
+pub(super) struct Checks<'a> {
+    pub verdict: Verdict,
+    pub job: Option<Job>,
+    pub basis: Vec<&'a str>,
+}
+
+pub(super) fn check<'a>(base: &'a str, staged: &[&'a str]) -> Result<Checks<'a>, String> {
     let source = env::current_dir().map_err(|e| e.to_string())?;
+    let basis = inputs::coverage(&source, base, staged)?;
+    // Preserve original positions for failure attribution, even across a
+    // skipped member. Don't allocate a verification slot for an empty plan.
+    let last = staged
+        .iter()
+        .zip(&basis)
+        .take(staged.len() - 1)
+        .rposition(|(sha, input)| sha == input);
+    let Some(last) = last else {
+        return Ok(Checks {
+            verdict: Verdict::default(),
+            job: None,
+            basis,
+        });
+    };
+    let prefixes = &staged[..=last];
     // Use the controller checkout's managed target, independent of which
     // verification slot runs this job. Its lifecycle follows that checkout.
     let target =
@@ -115,7 +132,11 @@ pub(super) fn check(base: &str, staged: &[&str]) -> Result<(Verdict, Option<Job>
             && report["exit_code"] == 0
             && let Some(verdict) = Verdict::read(verdict.path(), prefixes.len())
         {
-            return Ok((verdict, Some(job)));
+            return Ok(Checks {
+                verdict,
+                job: Some(job),
+                basis,
+            });
         }
         if attempt == 1 {
             return Err(format!("prefix check interrupted twice, last job {job}"));
@@ -178,11 +199,15 @@ fn check_in_clone(
     let git = |args: &[&str]| {
         output(Command::new("git").current_dir(root).args(args)).map(|s| s.trim().to_owned())
     };
-    // Build `packages` as they are at `sha`. A kill or a full disk is an error
-    // here: it says nothing about the tree.
-    let build = |sha: &str, packages: &Option<BTreeSet<String>>| -> Result<Built, String> {
+    let checkout = |sha: &str| {
         git(&["checkout", "--quiet", "--detach", sha])?;
-        let workspace = Workspace::read(root)?;
+        Workspace::read(root)
+    };
+    // A kill or full disk says nothing about the tree.
+    let build = |sha: &str,
+                 workspace: &Workspace,
+                 packages: &Option<BTreeSet<String>>|
+     -> Result<Built, String> {
         let mut command = compiler();
         command
             .current_dir(root)
@@ -197,8 +222,10 @@ fn check_in_clone(
             .filter(|name| packages.as_ref().is_some_and(|p| p.contains(*name)))
             .flat_map(|name| ["-p", name])
             .collect();
-        if selected.is_empty() {
+        if packages.is_none() {
             command.arg("--workspace");
+        } else if selected.is_empty() {
+            return Ok(Built::Yes);
         }
         let run = command
             .args(selected)
@@ -239,18 +266,29 @@ fn check_in_clone(
         if git(&["show", "-s", "--format=%P", sha])? != parent {
             return Err(format!("unexpected prefix parent for {sha}"));
         }
-        git(&["checkout", "--quiet", "--detach", sha])?;
-        let workspace = Workspace::read(root)?;
-        let packages = workspace.packages_to_build(&workspace.changed(base)?);
+        let change = inputs::changed(root, parent, sha)?;
+        if change == inputs::Change::Reuse {
+            eprintln!("prefix {sha} has the same compiler inputs as {parent}");
+            parent = sha;
+            continue;
+        }
+        let workspace = checkout(sha)?;
+        let selection = workspace.changed(parent)?;
+        // A build script or macro can name inputs unknown to the test selector.
+        let packages = if change == inputs::Change::Embedded && selection.is_empty() {
+            None
+        } else {
+            workspace.packages_to_build(&selection)
+        };
         // Blame a change only if the tree without it builds and the tree with
         // it fails again.
         let mut found = "checked";
-        if let Built::No { .. } = build(sha, &packages)? {
-            if let Built::No { .. } = build(parent, &packages)? {
+        if let Built::No { .. } = build(sha, &workspace, &packages)? {
+            if let Built::No { .. } = build(parent, &checkout(parent)?, &packages)? {
                 eprintln!("neither {sha} nor {parent} before it builds");
                 verdict.unchecked.push(index);
                 found = "could not judge";
-            } else if let Built::No { compiler } = build(sha, &packages)? {
+            } else if let Built::No { compiler } = build(sha, &checkout(sha)?, &packages)? {
                 eprintln!("prefix {sha} does not build, {parent} before it does");
                 verdict.rejected = Some(Rejected { index, compiler });
                 return Ok(verdict);

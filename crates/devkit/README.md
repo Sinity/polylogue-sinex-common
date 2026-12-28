@@ -300,11 +300,22 @@ publishing or merging. `JOB` pairs the task number with a stable job ID
 (`TASK_NUMBER/JOB_ID`) so a reused number cannot select another commit.
 
 The queue uses GitHub squash merges, oldest first. Put mutually dependent
-changes in one PR. Before the first merge, one AgentCTL job checks
-each intermediate tree in order in a private clone, reusing one Cargo target.
-It runs the product’s `xtask compile --tests` on affected packages, including
-dependents, or on the workspace when selection is broad or empty. This adds
-up to N−1 type checks for N requests. When a prefix fails, with or without a
+changes in one PR. GitHub can refuse the next squash after earlier ones
+have landed. A later change can also hide a compiler error in an earlier one.
+The signed gate checks the combined tree once, including tests that open
+documents at runtime. Before publication the queue checks only distinct
+intermediate compiler inputs. A batch of prose and one code change needs
+no separate job, whichever comes first. The landing receipt records the
+staged commit, base or combined commit providing that coverage (`prefix_basis`).
+
+Root Markdown, Markdown in `docs/` and workflow YAML are runtime inputs
+unless embedded. The queue checks the staged Git objects for literal
+filenames in Rust sources with includes, directory embeds and build scripts
+that name those inputs. Put generated compiler inputs outside these paths.
+For other changes one job in a private clone runs `xtask compile --tests`
+on each step's affected packages and dependents, relative to its immediate
+parent. An unknown scope checks the workspace. An empty scope runs no
+compiler. When a prefix fails, with or without a
 compiler error, the same job compiles the tree before it and then that prefix
 again. Only if the first passes and the second fails again does the queue stop
 the batch before publication, name the addition on its PR and restage the

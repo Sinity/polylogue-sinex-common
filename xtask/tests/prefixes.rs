@@ -165,3 +165,99 @@ fn a_full_disk_is_no_verdict() {
         assert!(stderr.contains("a disk or tmpfs is full"), "{stderr}");
     }
 }
+
+#[test]
+fn runtime_docs_skip_cargo_and_keep_the_position_of_the_next_error() {
+    // Even on a broken base a test that opens this file cannot make the
+    // compiler see a change. Checking it would produce an unchecked verdict.
+    let (lab, base) = Lab::new(&format!(
+        "{BROKEN}#[test] fn reads() {{assert!(std::fs::read_to_string(\"../docs/guide.md\").is_ok());}}\n"
+    ));
+    fs::create_dir(lab.repo().join("docs")).unwrap();
+    let docs = lab.commit("docs/guide.md", "updated");
+    let fixed = lab.commit("a/src/lib.rs", GOOD);
+    let next = lab.commit("docs/next.md", "more");
+    let bad = lab.commit("a/src/lib.rs", BROKEN);
+    assert_eq!(
+        lab.verdict(&base, &[&docs, &fixed, &next, &bad]),
+        (vec![], Some((3, true)))
+    );
+}
+
+#[test]
+fn embedded_docs_are_build_inputs_even_in_tests() {
+    let (lab, _) = Lab::new(
+        "#[cfg(test)] const _: &[u8; 1] = include_bytes!(\n  \"../../docs/guide.md\"\n);\n",
+    );
+    fs::create_dir(lab.repo().join("docs")).unwrap();
+    let base = lab.commit("docs/guide.md", "a");
+    let wrong = lab.commit("docs/guide.md", "ab");
+    assert_eq!(lab.verdict(&base, &[&wrong]), (vec![], Some((0, true))));
+}
+
+#[test]
+fn a_known_empty_selection_never_falls_back_to_the_workspace() {
+    let (lab, base) = Lab::new(BROKEN);
+    fs::create_dir(lab.repo().join("notes")).unwrap();
+    let prose = lab.commit("notes/howto.md", "guidelines");
+    assert_eq!(lab.verdict(&base, &[&prose]), (vec![], None));
+}
+
+#[test]
+fn the_parent_of_a_new_package_has_no_targets_for_it() {
+    // Checking all packages on the parent would find the unrelated error in
+    // "a" and let "another" through without a verdict.
+    let (lab, _) = Lab::new(BROKEN);
+    let base = lab.commit("Cargo.toml", "[workspace]\nmembers=['a*']\nresolver='2'\n");
+    fs::create_dir_all(lab.repo().join("another/src")).unwrap();
+    fs::write(
+        lab.repo().join("another/Cargo.toml"),
+        "[package]\nname='another'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    let added = lab.commit("another/src/lib.rs", BROKEN);
+    assert_eq!(lab.verdict(&base, &[&added]), (vec![], Some((0, false))));
+}
+
+#[test]
+fn only_the_new_packages_of_each_step_need_checking() {
+    let (lab, _) = Lab::new(BROKEN);
+    fs::create_dir_all(lab.repo().join("b/src")).unwrap();
+    fs::write(
+        lab.repo().join("b/Cargo.toml"),
+        "[package]\nname='b'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(lab.repo().join("b/src/lib.rs"), GOOD).unwrap();
+    fs::write(lab.repo().join("Cargo.lock"), "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"b\"\nversion = \"0.1.0\"\n").unwrap();
+    let base = lab.commit(
+        "Cargo.toml",
+        "[workspace]\nmembers=['a','b']\nresolver='2'\n",
+    );
+    let still_broken = lab.commit("a/src/lib.rs", &format!("{BROKEN}\n"));
+    let bad = lab.commit("b/src/lib.rs", BROKEN);
+    assert_eq!(
+        lab.verdict(&base, &[&still_broken, &bad]),
+        (vec![0], Some((1, true)))
+    );
+}
+
+#[test]
+fn a_workflow_only_gate_runs_without_building_any_package() {
+    let (lab, _) = Lab::new(BROKEN);
+    fs::create_dir(lab.repo().join("dev")).unwrap();
+    let base = lab.commit("dev/verbs.json", include_str!("../../dev/verbs.json"));
+    fs::create_dir_all(lab.repo().join(".github/workflows")).unwrap();
+    lab.commit(".github/workflows/check.yml", "name: Scheduled checks\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("check")
+        .current_dir(lab.repo())
+        .env("XDG_STATE_HOME", lab.dir.path().join("state"))
+        .env("CARGO_TARGET_DIR", lab.dir.path().join("target"))
+        .env("DEVKIT_TEST_BASE", base)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!lab.dir.path().join("target/debug").exists());
+}
