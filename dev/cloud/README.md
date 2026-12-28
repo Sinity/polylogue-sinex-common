@@ -104,39 +104,48 @@ binaries after fetching; the default leaves builds to the requested task.
 Run `cargo xtask` commands directly in cloud sessions. Each test run owns its
 throwaway services; no operator host services are required.
 
-In current Codex Cloud, finish and test setup in the active environment,
-then save and Publish. Publication snapshots the prepared filesystem; it
-does not provide a privileged installer phase. Start a fresh task from the
-published environment to verify reuse. See the [current product's lifecycle
-documentation](https://learn.chatgpt.com/docs/environments/cloud-environments).
-NixOS VM tests and operator-data benchmarks need their corresponding host
-capabilities and data.
+## Hosted sessions
 
-In Claude Code on the web, one environment serves all three repositories.
-Sessions and routines include the checkouts they need under `/home/user`,
-which are cloned before the environment's setup script runs. The setup script
-prepares each included checkout and keeps going when one fails, so the
-session can read the log:
+For [Codex Cloud](https://learn.chatgpt.com/docs/environments/cloud-environments),
+finish setup in the active environment, save and publish it. Choose the saved
+environment for a **new** task. A resumed setup session can reuse its own
+filesystem. A default task can have only the current repository, even when
+a prepared multi-repository environment exists. With a CLI that supports
+`codex exec --cloud --env`, use the saved launch ID from the provider.
+A display name or a published version number need not be a launch ID.
+
+Before installing anything in the new task, check the expected repositories
+and the prepared shell. From the parent of the three product checkouts,
+this exercises the common toolchain and cached dependencies offline.
 
 ```bash
-#!/bin/bash
-exec >>/root/cloud-setup.log 2>&1
-for repo in polylogue-sinex-common sinex polylogue; do
-    [ -f "/home/user/$repo/dev/cloud/setup.sh" ] || continue
-    started=$(date +%s)
-    if bash "/home/user/$repo/dev/cloud/setup.sh"; then
-        echo "$repo: prepared in $(($(date +%s) - started))s"
-    else
-        echo "$repo: setup failed"
-    fi
-done
-exit 0
+(
+    set -e
+    for repo in polylogue-sinex-common sinex polylogue; do
+        git -C "$repo" rev-parse --verify HEAD
+    done
+    cd polylogue-sinex-common
+    . "${CLOUD_PREFIX:-../.cloud}/env.sh"
+    rustc --version
+    cargo test --frozen -p canonical-json
+)
 ```
 
-Preparing all three takes about four and a half minutes, inside the
-platform's limit for caching the result; later sessions start from the
-cached filesystem. The environment's variables `CARGO_INCREMENTAL=0` and
-`CARGO_PROFILE_DEV_DEBUG=line-tables-only` keep `target/` within the
-session disk, and `BASH_MAX_TIMEOUT_MS=1800000` lets a foreground build run
-for up to 30 minutes. The trusted network list covers the Nix cache,
-GitHub, crates.io and npm.
+For Claude Code on the web, the shared product environment prepares the
+included Nix shells in parallel during the setup window. It defers Cargo
+downloads until the first time a shell sources `../.cloud/env.sh` in each
+checkout. That step also finishes a shell that missed the setup deadline.
+It takes a per-checkout lock so concurrent commands can share the result.
+Check `/root/cloud-setup.log` for prewarming and the first command's output
+for dependency failures. A successful setup exit alone does not establish
+that all three checkouts are ready.
+
+Include the common repository in scheduled tasks too. Their repository
+selection can differ from the environment's. Allow access to the Nix
+cache, GitHub, crates.io and npm. The product profile uses
+`CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only` to
+limit build output. `BASH_MAX_TIMEOUT_MS=1800000` allows a foreground build
+to run for up to 30 minutes.
+
+NixOS VM tests and operator-data benchmarks still need their host
+capabilities and data.
