@@ -47,6 +47,12 @@ if [[ "$1 $2" == 'job start' ]]; then
     echo '{"operation":"exec","terminal":true,"phase":"succeeded","exit_code":0,"task_id":43,"job_id":"prefix-job"}'
     exit
 fi
+if [[ "$1 $2" == 'job logs' && $CASE == no-* ]]; then
+    [[ $CASE == no-check || "$3 $4 $5" == '43 --job-id prefix-job' ]]
+    [[ $CASE == no-verdict || "$3 $4 $5" == '42 --job-id sample_project-gate_check-abc' ]]
+    echo '{"available":true,"text":"waiting\nnot started: a build has held the compile turn for 121 minutes\n\n"}'
+    exit
+fi
 if [[ "$1 $2" == 'job logs' ]]; then
     [[ "$3 $4 $5" == '42 --job-id sample_project-gate_check-abc' ]]
     echo '{"available":true,"offset":0,"text":"private diagnostic","next_offset":null}'
@@ -64,6 +70,10 @@ interrupt check
 if [[ $CASE == unavailable ]]; then
     echo '{"error":"host unavailable"}'
     exit 1
+fi
+if [[ $CASE == no-check ]]; then
+    printf '{"base":"%s","project":"sample_project","commit":"%s","tree":"%s","task_id":42,"job_id":"sample_project-gate_check-abc","verified":false,"outcome":"incomplete"}\n' "$base" "$commit" "$tree"
+    exit 4
 fi
 if [[ $CASE == stale ]]; then base=$NEW_HEAD; fi
 if [[ $CASE == failure ]] ||
@@ -571,9 +581,12 @@ fn exercise(case: &str) {
             assert_eq!(receipts(), 1);
             return;
         }
-        "no-verdict" => {
+        "no-check" | "no-verdict" => {
             assert!(!result.status.success());
             assert!(stderr.contains("interrupted twice"), "{stderr}");
+            // The host's own reason, so nobody has to look for the job.
+            let why = ": not started: a build has held the compile turn for 121 minutes";
+            assert!(stderr.contains(why), "{stderr}");
             assert!(writes.is_empty(), "{writes}");
             assert_eq!(tip, base);
             return;
@@ -1271,6 +1284,11 @@ fn a_rename_while_the_queue_is_idle_is_reported_and_followed() {
 #[test]
 fn a_change_that_cannot_be_built_is_set_aside_and_its_peer_lands() {
     exercise("unbuilt");
+}
+
+#[test]
+fn a_check_that_never_ran_blames_nobody_and_says_why() {
+    exercise("no-check");
 }
 
 #[test]

@@ -125,6 +125,21 @@ fn matches_case(
             .is_some_and(|names| names.iter().any(|n| name.contains(n)))
 }
 
+/// Why a job ended without a result, for the end of a message. The host writes
+/// it as the log's last line. Empty if that cannot be read: it only explains.
+pub(super) fn ending(job: &Job) -> String {
+    let read = || -> Option<String> {
+        let mut command = Command::new("agentctl");
+        command.args(["job", "logs", &job.task.to_string(), "--job-id", &job.id]);
+        command.args(["--json", "--offset", "-4096"]);
+        let page: serde_json::Value = serde_json::from_str(&output(&mut command).ok()?).ok()?;
+        let text = page["text"].as_str()?;
+        let last = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+        Some(format!(": {}", last.chars().take(300).collect::<String>()))
+    };
+    read().unwrap_or_default()
+}
+
 // A task number can be reused, and another attempt can start. Bind
 // continuations to the first page and carry partial lines across pages.
 fn failed_examples(

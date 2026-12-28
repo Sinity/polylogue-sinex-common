@@ -1,6 +1,6 @@
 //! AgentCTL owns signing and verifies signed results against its host key. Never
 //! accept a GitHub status, a caller-supplied result, or a tree alone.
-use super::{Job, cmd, git};
+use super::{Job, cmd, failure::ending, git};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
@@ -29,9 +29,10 @@ pub(super) fn check(repo: &str, commit: &str, base: &str) -> Result<Check, Strin
     match invoke(&project, commit, Some(base), false)? {
         Ok(check) => Ok(check),
         Err(job) => {
-            println!("job {job} was interrupted; checking {commit:.12} again");
+            let why = ending(&job);
+            println!("job {job} was interrupted{why}; checking {commit:.12} again");
             invoke(&project, commit, Some(base), false)?
-                .map_err(|job| format!("job {job} interrupted twice"))
+                .map_err(|job| format!("job {job} interrupted twice{}", ending(&job)))
         }
     }
 }
@@ -53,7 +54,7 @@ pub(super) fn reproduce(project: &str, reference: &Job) -> Result<(), String> {
     let commit = replay_commit(&project, reference, &job)?;
     let base = job["gate_base"].as_str();
     let check = invoke(&project, commit, base, true)?
-        .map_err(|job| format!("job {job} was interrupted"))?;
+        .map_err(|job| format!("job {job} was interrupted{}", ending(&job)))?;
     if check.digest.is_some() {
         println!("check passed on {commit}, job {}", check.job);
         Ok(())

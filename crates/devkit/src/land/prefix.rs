@@ -1,6 +1,6 @@
 //! Type-check all proper prefixes in one verification slot. The signed gate
 //! covers the combined tree. No status is posted until both have finished.
-use super::{Job, output};
+use super::{Job, failure::ending, output};
 use crate::{run::RESULT_ENV, select::Workspace};
 use serde_json::{Value, json};
 use std::{
@@ -118,9 +118,12 @@ pub(super) fn check(base: &str, staged: &[&str]) -> Result<(Verdict, Option<Job>
             return Ok((verdict, Some(job)));
         }
         if attempt == 1 {
-            return Err(format!("prefix check interrupted twice, last job {job}"));
+            let why = ending(&job);
+            return Err(format!(
+                "prefix check interrupted twice, last job {job}{why}"
+            ));
         }
-        eprintln!("prefix job {job} interrupted, retrying");
+        eprintln!("prefix job {job} interrupted{}, retrying", ending(&job));
     }
     unreachable!()
 }
