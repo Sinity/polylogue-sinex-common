@@ -66,6 +66,41 @@ fn deep_nesting_parses_and_walks_on_a_small_stack() {
     });
 }
 
+/// Groups of one kind inside each other are one group, whichever way they
+/// nest, and a group between them that is reduced to one condition joins
+/// them. A group of the other kind stays.
+#[test]
+fn nested_groups_of_one_kind_have_the_identity_of_one_group() {
+    let catalog = support::polylogue();
+    let form = |text: &str| normal_form(&parse(text, &catalog).unwrap(), &catalog).unwrap();
+    let all: Vec<_> = (0..300).map(|n| format!("words > {}", n % 250)).collect();
+    for op in [" AND ", " OR "] {
+        let flat = form(&all.join(op));
+        let (last, before) = all.split_last().unwrap();
+        let right = before
+            .iter()
+            .rfold(last.clone(), |inner, one| format!("({one}{op}{inner})"));
+        let left = all[1..]
+            .iter()
+            .fold(all[0].clone(), |inner, one| format!("({inner}{op}{one})"));
+        assert_eq!(form(&right), flat);
+        assert_eq!(form(&left), flat);
+    }
+    let twice = "(words > 1 AND words > 1)";
+    assert_eq!(
+        form(&format!("words > 2 OR ({twice} OR words > 3)")),
+        form("words > 1 OR words > 2 OR words > 3")
+    );
+    assert_eq!(
+        form("words > 3 OR ((words > 1 OR words > 2) AND (words > 1 OR words > 2))"),
+        form("words > 1 OR words > 2 OR words > 3")
+    );
+    assert_ne!(
+        form("words > 1 OR (words > 2 AND words > 3)"),
+        form("words > 1 OR words > 2 OR words > 3")
+    );
+}
+
 #[test]
 fn a_set_inside_a_set_adds_its_values() {
     let catalog = support::polylogue();

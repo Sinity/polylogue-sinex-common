@@ -102,6 +102,34 @@ fn pattern(node: &Value) -> bool {
     matches!(kind.and_then(Value::as_str), Some("exists" | "sequence"))
 }
 
+/// Moves `conditions` to `flat`, the conditions of each group of the same
+/// `kind` in its place, however deep such groups nest.
+fn flatten(conditions: Vec<Value>, kind: &str, flat: &mut Vec<Value>) {
+    crate::depth::deeper(|| {
+        for mut condition in conditions {
+            let nested = condition
+                .get_mut("kind")
+                .filter(|node| node.get("kind").and_then(Value::as_str) == Some(kind))
+                .and_then(|node| node.get_mut("conditions"))
+                .and_then(Value::as_array_mut)
+                .map(std::mem::take);
+            match nested {
+                Some(nested) => flatten(nested, kind, flat),
+                None => flat.push(condition),
+            }
+        }
+    });
+}
+
+/// Flattens the conditions of `fields`, a group of `kind`.
+fn flatten_group(fields: &mut serde_json::Map<String, Value>, kind: &str) {
+    if let Some(Value::Array(conditions)) = fields.get_mut("conditions") {
+        let mut flat = Vec::with_capacity(conditions.len());
+        flatten(std::mem::take(conditions), kind, &mut flat);
+        *conditions = flat;
+    }
+}
+
 fn normalize(value: &mut Value) {
     crate::depth::deeper(|| {
         match value {
@@ -124,41 +152,26 @@ fn normalize(value: &mut Value) {
                 if fields.get("kind").and_then(Value::as_str) == Some("scalar") {
                     fields.remove("quoted");
                 }
+                let unordered = fields
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .filter(|kind| matches!(*kind, "and" | "or" | "set"))
+                    .map(str::to_owned);
+                // Before its parts, so that groups inside each other are
+                // sorted once and not again at every level.
+                if let Some(kind) = &unordered {
+                    flatten_group(fields, kind);
+                }
                 for value in fields.values_mut() {
                     normalize(value);
                 }
                 // Set operands below sort by their text, which must not depend on
                 // serde_json's preserve_order feature.
                 fields.sort_keys();
-                let unordered = matches!(
-                    fields.get("kind").and_then(Value::as_str),
-                    Some("and" | "or" | "set")
-                );
-                if unordered {
-                    let kind = fields
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    if let Some(Value::Array(conditions)) = fields.get_mut("conditions") {
-                        let mut flat = Vec::new();
-                        for condition in std::mem::take(conditions) {
-                            let nested = condition
-                                .get("kind")
-                                .filter(|node| {
-                                    node.get("kind").and_then(Value::as_str) == Some(kind.as_str())
-                                })
-                                .and_then(|node| node.get("conditions"))
-                                .and_then(Value::as_array);
-                            if let Some(nested) = nested {
-                                flat.extend(nested.iter().map(crate::depth::json::clone));
-                                crate::depth::json::drop(condition);
-                            } else {
-                                flat.push(condition);
-                            }
-                        }
-                        *conditions = flat;
-                    }
+                if let Some(kind) = unordered {
+                    // A part that was reduced to one condition can be a group
+                    // of this kind only now.
+                    flatten_group(fields, &kind);
                     for key in ["conditions", "values"] {
                         if let Some(Value::Array(values)) = fields.get_mut(key) {
                             // Child serialization is infallible for a JSON value.
