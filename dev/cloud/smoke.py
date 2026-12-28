@@ -75,19 +75,39 @@ def main():
             try:
                 postgres = subprocess.Popen(
                     ["postgres", "-D", str(data), "-k", str(sock),
-                     "-c", "listen_addresses=", "-c", "shared_preload_libraries=timescaledb",
+                     "-c", "listen_addresses=", "-c", "shared_preload_libraries=timescaledb,pg_stat_statements",
                      "-c", "timescaledb.telemetry_level=off"],
                     stdout=pg_log, stderr=subprocess.STDOUT,
                 )
                 postgres_ready(postgres, sock)
-                answer = run(["psql", "-X", "-h", sock, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc", "CREATE EXTENSION timescaledb; CREATE EXTENSION pg_trgm; CREATE TABLE synthetic(ts timestamptz NOT NULL, value int); SELECT create_hypertable('synthetic','ts'); INSERT INTO synthetic VALUES ('2020-01-01T00:00:00Z',7); SELECT sum(value) FROM synthetic;"])
+                psql = ["psql", "-X", "-h", sock, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc"]
+                run(psql + ["CREATE EXTENSION timescaledb; CREATE EXTENSION pg_trgm; CREATE EXTENSION pg_stat_statements;"])
+                similarity = run(psql + ["SELECT similarity('synthetic', 'synthetic');"])
+                if similarity != "1":
+                    raise RuntimeError("synthetic pg_trgm similarity returned " + similarity)
+                recorded = run(psql + [
+                    "SELECT EXISTS (SELECT FROM pg_stat_statements "
+                    "WHERE query LIKE 'SELECT similarity(%' AND calls > 0);"
+                ])
+                if recorded != "t":
+                    raise RuntimeError("pg_stat_statements did not record the pg_trgm query")
+                reservations = run(psql + [
+                    "CREATE EXTENSION btree_gist; "
+                    "CREATE TABLE reservations(room int, slot int4range, "
+                    "EXCLUDE USING gist (room WITH =, slot WITH &&)); "
+                    "INSERT INTO reservations VALUES (1,'[1,3)'); "
+                    "INSERT INTO reservations VALUES (1,'[2,4)'), (2,'[2,4)') ON CONFLICT DO NOTHING; "
+                    "SELECT array_agg(room ORDER BY room) FROM reservations;"
+                ])
+                if reservations.splitlines()[-1] != "{1,2}":
+                    raise RuntimeError("synthetic btree_gist exclusion returned " + reservations)
+                answer = run(psql + ["CREATE TABLE synthetic(ts timestamptz NOT NULL, value int); SELECT create_hypertable('synthetic','ts'); INSERT INTO synthetic VALUES ('2020-01-01T00:00:00Z',7); SELECT sum(value) FROM synthetic;"])
                 if answer.splitlines()[-1] != "7":
                     raise RuntimeError("synthetic TimescaleDB query returned " + answer)
-                vector_connection = ["psql", "-X", "-h", sock, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc"]
-                vector_answer = run(vector_connection + ["CREATE EXTENSION vector; CREATE TABLE synthetic_vectors(id int PRIMARY KEY, embedding vector(3)); INSERT INTO synthetic_vectors VALUES (1,'[1,0,0]'),(2,'[0,1,0]'),(3,'[-1,0,0]'); CREATE INDEX synthetic_vectors_hnsw ON synthetic_vectors USING hnsw(embedding vector_cosine_ops); SET enable_seqscan=off; SELECT vector_dims('[1,0,0]'::vector); SELECT abs(1-('[1,0,0]'::vector <=> '[0,1,0]'::vector))<1e-12; SELECT string_agg(id::text,',' ORDER BY distance,id) FROM (SELECT id,embedding <=> '[1,0,0]'::vector AS distance FROM synthetic_vectors ORDER BY embedding <=> '[1,0,0]'::vector LIMIT 3) ranked;"])
+                vector_answer = run(psql + ["CREATE EXTENSION vector; CREATE TABLE synthetic_vectors(id int PRIMARY KEY, embedding vector(3)); INSERT INTO synthetic_vectors VALUES (1,'[1,0,0]'),(2,'[0,1,0]'),(3,'[-1,0,0]'); CREATE INDEX synthetic_vectors_hnsw ON synthetic_vectors USING hnsw(embedding vector_cosine_ops); SET enable_seqscan=off; SELECT vector_dims('[1,0,0]'::vector); SELECT abs(1-('[1,0,0]'::vector <=> '[0,1,0]'::vector))<1e-12; SELECT string_agg(id::text,',' ORDER BY distance,id) FROM (SELECT id,embedding <=> '[1,0,0]'::vector AS distance FROM synthetic_vectors ORDER BY embedding <=> '[1,0,0]'::vector LIMIT 3) ranked;"])
                 if vector_answer.splitlines()[-3:] != ["3", "t", "1,2,3"]:
                     raise RuntimeError("synthetic pgvector distance/order query returned " + vector_answer)
-                plan = run(vector_connection + ["SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT id FROM synthetic_vectors ORDER BY embedding <=> '[1,0,0]'::vector LIMIT 3;"])
+                plan = run(psql + ["SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT id FROM synthetic_vectors ORDER BY embedding <=> '[1,0,0]'::vector LIMIT 3;"])
                 if "Index Scan using synthetic_vectors_hnsw" not in plan:
                     raise RuntimeError("synthetic pgvector HNSW index was not selected: " + plan)
                 monitoring = port()
@@ -107,7 +127,14 @@ def main():
                         if time.monotonic() >= deadline:
                             raise
                         time.sleep(0.1)
-                print(json.dumps({"postgres": run(["postgres", "--version"]), "timescaledb": "synthetic hypertable insert/query passed", "pgvector": "synthetic dimensions, cosine distance and HNSW ordering passed", "nats": "JetStream healthz passed"}))
+                print(json.dumps({
+                    "postgres": run(["postgres", "--version"]),
+                    "pg_stat_statements": "recorded pg_trgm similarity query",
+                    "btree_gist": "synthetic room exclusion passed",
+                    "timescaledb": "synthetic hypertable insert/query passed",
+                    "pgvector": "synthetic dimensions, cosine distance and HNSW ordering passed",
+                    "nats": "JetStream healthz passed",
+                }))
             except BaseException:
                 for log in (root / "pg.log", root / "nats.log"):
                     if log.exists():

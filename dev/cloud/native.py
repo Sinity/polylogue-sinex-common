@@ -67,6 +67,11 @@ def install_debian_bootstrap(pins, cache, bootstrap, env):
         run(["dpkg-deb", "--extract", package, bootstrap], env=env)
 
 
+def postgres_sources(bootstrap_kind, pin, cache, build):
+    name = "postgres-" + bootstrap_kind
+    return unpack(artifact(name + ".tar", pin, cache), build / name, single_root=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", required=True, type=Path)
@@ -133,6 +138,7 @@ def main():
     postgres_pin = pins["postgres_github"] if bootstrap_kind == "debian13" else pins["postgres"]
     saved = json.loads(stamp.read_text()) if stamp.exists() else {}
     installed = saved.get("pins_sha256") == identity and saved.get("bootstrap") == bootstrap_kind
+    pg_sources = None
     if not installed:
         install_frontend(pins, cache, prefix)
         installer = artifact("rustup-init", pins["rustup"], cache)
@@ -160,13 +166,12 @@ def main():
                 run([sources / "configure", "--prefix=" + str(bootstrap), "--disable-nls"], cwd=sources, env=bootstrap_env)
                 run(["make", "-j" + jobs], cwd=sources, env=bootstrap_env)
                 run(["make", "install"], cwd=sources, env=bootstrap_env)
-        pg_sources = unpack(artifact("postgres-" + bootstrap_kind + ".tar", postgres_pin, cache), build / ("postgres-" + bootstrap_kind), single_root=True)
+        pg_sources = postgres_sources(bootstrap_kind, postgres_pin, cache, build)
         # The test clusters use Unix sockets. These optional client features
         # would otherwise require system development packages in a rootless VM.
         run([pg_sources / "configure", "--prefix=" + str(pg), "--without-readline", "--without-icu", "--without-zlib"], cwd=pg_sources, env=env)
         run(["make", "-j" + jobs], cwd=pg_sources, env=env)
         run(["make", "install"], cwd=pg_sources, env=env)
-        run(["make", "-C", "contrib/pg_trgm", "install"], cwd=pg_sources, env=env)
         ts_sources = unpack(artifact("timescale.tar.gz", pins["timescale"], cache), build / "timescale", single_root=True)
         ts_build = build / "timescale-build"
         run(["cmake", "-S", ts_sources, "-B", ts_build, "-DPG_CONFIG=" + str(pg / "bin/pg_config"), "-DREGRESS_CHECKS=OFF", "-DWARNINGS_AS_ERRORS=OFF", "-DUSE_OPENSSL=OFF"], env=env)
@@ -186,6 +191,17 @@ def main():
     if not (pkglib / "timescaledb.so").is_file():
         raise RuntimeError("TimescaleDB loader is missing from the prepared PostgreSQL")
     sharedir = Path(subprocess.check_output([str(pg / "bin/pg_config"), "--sharedir"], text=True, env=env).strip())
+    # PGXS only needs the installed server headers and contrib sources.
+    # Older prefixes may have discarded the entire PostgreSQL build tree.
+    for extension in ("pg_trgm", "pg_stat_statements", "btree_gist"):
+        library = pkglib / f"{extension}.so"
+        control = sharedir / f"extension/{extension}.control"
+        if installed and library.is_file() and control.is_file():
+            continue
+        if pg_sources is None:
+            pg_sources = postgres_sources(bootstrap_kind, postgres_pin, cache, build)
+        run(["make", "USE_PGXS=1", "PG_CONFIG=" + str(pg / "bin/pg_config"), "install"],
+            cwd=pg_sources / "contrib" / extension, env=env)
     if not (pkglib / "vector.so").is_file() or not (sharedir / "extension/vector.control").is_file():
         raise RuntimeError("pgvector library or extension control file is missing")
     run([sys.executable, Path(__file__).with_name("smoke.py"), "--scratch", prefix], env=env)
