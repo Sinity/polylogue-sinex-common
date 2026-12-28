@@ -277,3 +277,28 @@ fn a_macro_in_another_module_can_embed_a_document() {
     let wrong = lab.commit("docs/guide.md", "ab");
     assert_eq!(lab.verdict(&base, &[&wrong]), (vec![], Some((0, true))));
 }
+
+#[test]
+fn a_filename_in_a_fixture_is_not_an_embedded_readme() {
+    let (lab, base) = Lab::new(&format!(
+        r#"{BROKEN}
+        #[test] fn names() {{
+            let actual = vec!["README.md".to_owned()];
+            assert_eq!(actual, ["README.md"]);
+        }}"#
+    ));
+    let readme = lab.commit("README.md", "notes");
+    assert_eq!(lab.verdict(&base, &[&readme]), (vec![], None));
+}
+
+#[test]
+fn an_include_inside_an_assertion_still_depends_on_the_file() {
+    let (lab, _) = Lab::new(
+        r#"#[test] fn read() {
+            assert_eq!(include_bytes!("../../README.md") as &[u8; 1], b"a");
+        }"#,
+    );
+    let base = lab.commit("README.md", "a");
+    let wrong = lab.commit("README.md", "ab");
+    assert_eq!(lab.verdict(&base, &[&wrong]), (vec![], Some((0, true))));
+}

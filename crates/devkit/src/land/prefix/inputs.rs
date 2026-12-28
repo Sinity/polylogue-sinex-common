@@ -88,6 +88,7 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
 
 fn macro_input(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
     use proc_macro2::TokenTree;
+    let mut may_embed = false;
     let mut invocation = false;
     for token in tokens {
         if let TokenTree::Group(group) = &token {
@@ -100,7 +101,15 @@ fn macro_input(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
                 return true;
             }
         }
-        invocation = matches!(token, TokenTree::Punct(mark) if mark.as_char() == '!');
+        // In `name ! (args)` the name decides whether the macro can embed
+        // a file. Standard assertions and vectors evaluate expressions, so
+        // check nested calls instead of treating expected values as paths.
+        invocation = may_embed && matches!(&token, TokenTree::Punct(mark) if mark.as_char() == '!');
+        may_embed = matches!(token, TokenTree::Ident(name) if !matches!(
+            name.to_string().as_str(),
+            "assert" | "assert_eq" | "assert_ne" | "debug_assert"
+                | "debug_assert_eq" | "debug_assert_ne" | "vec"
+        ));
     }
     false
 }
