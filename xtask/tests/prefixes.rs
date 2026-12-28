@@ -171,7 +171,7 @@ fn runtime_docs_skip_cargo_and_keep_the_position_of_the_next_error() {
     // Even on a broken base a test that opens this file cannot make the
     // compiler see a change. Checking it would produce an unchecked verdict.
     let (lab, base) = Lab::new(&format!(
-        "{BROKEN}#[test] fn reads() {{assert!(std::fs::read_to_string(\"../docs/guide.md\").is_ok());}}\n"
+        "{BROKEN}#[test] fn reads() {{let text = std::fs::read_to_string(\"../docs/guide.md\"); assert!(text.is_ok());}}\n"
     ));
     fs::create_dir(lab.repo().join("docs")).unwrap();
     let docs = lab.commit("docs/guide.md", "updated");
@@ -235,10 +235,11 @@ fn only_the_new_packages_of_each_step_need_checking() {
         "[workspace]\nmembers=['a','b']\nresolver='2'\n",
     );
     let still_broken = lab.commit("a/src/lib.rs", &format!("{BROKEN}\n"));
+    let independent = lab.commit("b/src/lib.rs", "pub const M: usize = 2;\n");
     let bad = lab.commit("b/src/lib.rs", BROKEN);
     assert_eq!(
-        lab.verdict(&base, &[&still_broken, &bad]),
-        (vec![0], Some((1, true)))
+        lab.verdict(&base, &[&still_broken, &independent, &bad]),
+        (vec![0, 1], Some((2, true)))
     );
 }
 
@@ -260,4 +261,19 @@ fn a_workflow_only_gate_runs_without_building_any_package() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(!lab.dir.path().join("target/debug").exists());
+}
+
+#[test]
+fn a_macro_in_another_module_can_embed_a_document() {
+    let (lab, _) =
+        Lab::new("#[macro_use] mod macros;\nconst _: &[u8; 1] = page!(\"../../docs/guide.md\");\n");
+    fs::write(
+        lab.repo().join("a/src/macros.rs"),
+        "macro_rules! page { ($path:literal) => { include_bytes!($path) } }\n",
+    )
+    .unwrap();
+    fs::create_dir(lab.repo().join("docs")).unwrap();
+    let base = lab.commit("docs/guide.md", "a");
+    let wrong = lab.commit("docs/guide.md", "ab");
+    assert_eq!(lab.verdict(&base, &[&wrong]), (vec![], Some((0, true))));
 }

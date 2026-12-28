@@ -310,7 +310,7 @@ staged commit, base or combined commit providing that coverage (`prefix_basis`).
 
 Root Markdown, Markdown in `docs/` and workflow YAML are runtime inputs
 unless embedded. The queue checks the staged Git objects for literal
-filenames in Rust sources with includes, directory embeds and build scripts
+filenames passed to Rust macros, directory embeds and build scripts
 that name those inputs. Put generated compiler inputs outside these paths.
 For other changes one job in a private clone runs `xtask compile --tests`
 on each step's affected packages and dependents, relative to its immediate
@@ -321,7 +321,7 @@ again. Only if the first passes and the second fails again does the queue stop
 the batch before publication, name the addition on its PR and restage the
 other requests for a new combined check. If the tree before it fails too,
 nobody is blamed: that prefix stays unchecked, which its record in `landings`
-says (`prefix_checked`), and the job goes on with the later ones, so a fix for
+says (`prefix_checked`), until a later check covers the unresolved packages. A fix for
 a broken default branch can land. A failure the machine caused (a killed
 process, a full disk, exhausted memory or handles) is an interruption. An
 interrupted prefix job gets one retry. A second interruption stops the

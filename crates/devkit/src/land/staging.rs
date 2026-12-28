@@ -170,7 +170,7 @@ impl CheckedBatch {
         }
         for &index in &prefixes.unchecked {
             eprintln!(
-                "land: the tree up to #{} was not checked on its own: it does not build, \
+                "land: the tree up to #{} has an unresolved failure: a prefix does not build, \
                  nor does the tree before it (job {}, base {})",
                 members[self.batch.indices[index]].number,
                 prefix_job.as_deref().unwrap_or_default(),

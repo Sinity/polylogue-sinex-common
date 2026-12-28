@@ -71,17 +71,38 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
     }
     let mut args = vec!["-F"];
     args.extend(names.iter().flat_map(|name| ["-e", name.as_str()]));
-    let references = grep(&args, &["*.rs"])?;
-    if !references.is_empty() {
-        let embeds = grep(&["-F", "include"], &["*.rs"])?;
-        if references
-            .split(|&b| b == 0)
-            .any(|file| !file.is_empty() && embeds.split(|&b| b == 0).any(|source| source == file))
-        {
+    let references = String::from_utf8(grep(&args, &["*.rs"])?).map_err(|e| e.to_string())?;
+    for object in references.split_terminator('\0') {
+        let source = output(Command::new("git").current_dir(root).args(["show", object]))?;
+        // A macro can forward a path to include_str! in another module.
+        // Look at the call site. A plain function reading a file is runtime.
+        let Ok(tokens) = source.parse() else {
+            return Ok(Change::Embedded);
+        };
+        if macro_input(tokens, &names) {
             return Ok(Change::Embedded);
         }
     }
     Ok(Change::Reuse)
+}
+
+fn macro_input(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
+    use proc_macro2::TokenTree;
+    let mut invocation = false;
+    for token in tokens {
+        if let TokenTree::Group(group) = &token {
+            if invocation {
+                let arguments = group.stream().to_string();
+                if names.iter().any(|name| arguments.contains(name)) {
+                    return true;
+                }
+            } else if macro_input(group.stream(), names) {
+                return true;
+            }
+        }
+        invocation = matches!(token, TokenTree::Punct(mark) if mark.as_char() == '!');
+    }
+    false
 }
 
 /// For each squash, the tree whose compiler result applies. The base covers

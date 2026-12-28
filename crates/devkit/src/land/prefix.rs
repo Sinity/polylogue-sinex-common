@@ -1,7 +1,5 @@
 //! Type-check distinct intermediate builds in one verification slot. The signed gate
 //! covers the combined tree. No status is posted until both have finished.
-mod inputs;
-
 use super::{Job, output};
 use crate::{run::RESULT_ENV, select::Workspace};
 use serde_json::{Value, json};
@@ -12,6 +10,8 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
+
+mod inputs;
 
 /// What the job found, by position in the batch. It writes this for the
 /// controller when it has decided. A job that ends without it was interrupted.
@@ -260,6 +260,9 @@ fn check_in_clone(
         }
     };
     let mut verdict = Verdict::default();
+    // A passing, unrelated package cannot clear a previous inconclusive
+    // build. Track it separately so it cannot hide a new failure, either.
+    let mut unresolved = BTreeSet::new();
     let mut parent = base;
     for (index, sha) in prefixes.iter().enumerate() {
         let start = Instant::now();
@@ -282,18 +285,35 @@ fn check_in_clone(
         };
         // Blame a change only if the tree without it builds and the tree with
         // it fails again.
-        let mut found = "checked";
+        let mut passed = true;
         if let Built::No { .. } = build(sha, &workspace, &packages)? {
             if let Built::No { .. } = build(parent, &checkout(parent)?, &packages)? {
                 eprintln!("neither {sha} nor {parent} before it builds");
-                verdict.unchecked.push(index);
-                found = "could not judge";
+                passed = false;
             } else if let Built::No { compiler } = build(sha, &checkout(sha)?, &packages)? {
                 eprintln!("prefix {sha} does not build, {parent} before it does");
                 verdict.rejected = Some(Rejected { index, compiler });
                 return Ok(verdict);
             }
         }
+        for (name, _) in workspace.members() {
+            if packages
+                .as_ref()
+                .is_none_or(|selected| selected.contains(name))
+            {
+                if passed {
+                    unresolved.remove(name);
+                } else {
+                    unresolved.insert(name.to_owned());
+                }
+            }
+        }
+        let found = if unresolved.is_empty() {
+            "checked"
+        } else {
+            verdict.unchecked.push(index);
+            "could not judge"
+        };
         eprintln!(
             "{found} prefix {sha} in {:.2}s",
             start.elapsed().as_secs_f64()
