@@ -8,7 +8,7 @@ crate holds the mechanics both products share: the `Operation` trait, the
 answer contract every surface of both products uses, the `Failure` type with
 its exit and HTTP table, who the caller is and who authored a write,
 latency classes and deadlines, server-sent-event framing, and the
-status format of measurements and a verdict.
+health verdict of a status answer.
 
 ## Selection and step words
 
@@ -567,11 +567,11 @@ transactions and typed replies own this storage and presentation.
 
 ## Using the crate
 
-The default `runtime` feature holds the operation table, its transports,
-argument parsing and status measurement, and brings in Tokio. Without it
+The default `runtime` feature holds the operation table, its transports
+and argument parsing, and brings in Tokio. Without it
 (`default-features = false`) the crate is the wire vocabulary alone:
 envelopes, failures and their exit and HTTP table, values, authorship and
-seen marks. A product's protocol crate that must stay free of an async
+stream positions. A product's protocol crate that must stay free of an async
 runtime depends on it that way.
 
 Declare typed values implementing serde and `JsonSchema` in a

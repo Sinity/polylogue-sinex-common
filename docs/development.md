@@ -40,7 +40,9 @@ Rust toolchain.
 A host may queue these commands through its own job runner.
 
 The landing queue checks the proposed tree once and requires a host-signed
-result for what it publishes. Submit complete changes as soon as the focused
+result, `local-check`, for what it publishes. It splits only a failing batch.
+The full suites run on master several times a day and their failures are fixed
+forward. Submit complete changes as soon as the focused
 checks justify them. Capacity belongs to the job runner. Leave corrected PRs
 ready so a push requeues the new head without a draft cycle. See [landing](../crates/devkit/README.md)
 for verification and reproduction. The scheduled `products` workflow resolves

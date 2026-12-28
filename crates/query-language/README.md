@@ -5,8 +5,9 @@ the same text with the same meaning; only the units differ. The crate holds
 the grammar, the syntax tree and its meaning, the parser and formatter, the
 binder and typing, the normal form and its hash, time expressions, the
 logical day, the cursor type, the fusion of ranked lists, the completer, and an optional reference evaluator with
-compiler cases. It is pure: no I/O, no clock and no configuration of its own; the
-caller passes the time, the day setting and the catalog.
+compiler cases. The caller passes the time, the day setting and the catalog; the
+crate reads no clock and no configuration. Its one reading of the host is
+`DaySetting::system`, which looks up the host's zone when a caller asks for it.
 
 Each product keeps its own **catalog** (its units, their fields, closed-set
 values, defaults, order scopes, search fields and extensions) and its own
@@ -24,9 +25,8 @@ Both products enable it in their tests and run the compiler cases through their
 own query path: `cases`, `prefix_cases`, `path_prefix_cases` and `literal_cases`
 have answers, `refusals` must be refused. Production execution does not depend on the fixture
 representation.
-Run `cargo xtask test -p query-language` for the full language suite. The
-common test command enables every selected package feature unless the caller
-passes explicit feature options. `cargo xtask check` enables every feature and
+Run `cargo xtask test -p query-language` for the full language suite; it
+[enables every feature](../../docs/development.md). `cargo xtask check` enables every feature and
 also compiles the runtime surface separately. The truth-table tests run
 without conformance.
 

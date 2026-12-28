@@ -402,8 +402,8 @@ failure and prints the remedy for each. Items marked optional do not fail it.
 
 `cargo xtask status` shows the failing tests and compiler errors of this
 checkout's last run. `cargo xtask history` queries the store; output is
-formatted JSON, or one line per record with `--json`. Queries read the
-current checkout by default; repeat `--checkout /absolute/path` to read
+formatted JSON, or the same document on one line with `--json`. Queries read the
+current checkout by default, except that `unrun` reads every checkout; repeat `--checkout /absolute/path` to read
 several worktrees of the same product, including ones that no longer exist,
 or pass `--all-checkouts`.
 Other products' runs are never included, except that `explain

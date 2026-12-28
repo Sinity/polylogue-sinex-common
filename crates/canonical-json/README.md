@@ -58,6 +58,7 @@ both. The `canonical-json-plain` package tests the encoding as Sinex links
 it; `cargo xtask check` builds it alone, since a workspace build unifies this
 crate's test features into it.
 
-`canonical_json(&value)` is the same JSON without a tag. It exists for the
-question identity in `query-language`, whose bytes stored records already
-cite; a new identity always takes a tag.
+`canonical_json(&value)` is the same JSON without a tag. It exists for
+identities whose bytes stored records already cite: the question identity in
+`query-language` and the request identity in `authored`. A new identity always
+takes a tag.

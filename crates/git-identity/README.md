@@ -19,7 +19,8 @@ The current `Identity`:
   and without repeats, leaving out the boundary commits of a shallow clone;
 - `head`: the commit `HEAD` names;
 - `branch`: the checked-out branch, none when `HEAD` is detached;
-- `remote`: the `origin` URL with any user and password removed.
+- `remote`: the `origin` URL with any user and password removed from a
+  `scheme://` URL. An scp-like `git@host:path` names no secret and is kept.
 
 Two directories belong to the same repository when their root sets share a
 commit. A set is used rather than one commit because it stays the same when

@@ -3,8 +3,8 @@
 An MCP server on standard input and output, started by an agent session,
 keeps the binary it was started with. After an activation, its daemon then
 speaks a newer protocol and refuses the server's requests. This crate lets
-such a server replace itself with the installed program inside the client's
-session. Every request is answered once, and the client is told that the
+such a server replace itself, inside the client's session, with the installed
+program: the product's program on its `PATH`, or `<PREFIX>_MCP_COMMAND`. Every request is answered once, and the client is told that the
 tool list may have changed. Both products serve their MCP tools through it.
 
 A product:
@@ -32,4 +32,11 @@ relaunch fails, it writes the refusal. The handover is an anonymous file
 to the new image by descriptor. It holds the client's `initialize`, then the
 unanswered requests in arrival order, then the bytes of an unfinished line.
 No reply is admitted to the output between the last write and the exec, so a
-request is either answered by the old process or handed over, never both.
+request is either answered by the old process or handed over, never both. A
+request counts as answered once its reply is written. The reader takes at most
+one line per read and only while it holds the session, which the relaunch takes
+first, so no input byte is lost.
+
+The new process replays the client's handshake and replaces the second reply to
+it with a tool-list notification. If it cannot read what was handed over it
+fails to start, so the client reports a stopped server rather than waiting.

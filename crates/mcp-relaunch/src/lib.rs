@@ -1,35 +1,13 @@
-//! An MCP server on standard input and output that the product's daemon
-//! finds older than itself replaces itself with the installed program,
-//! inside the session its client already holds. A process keeps the binary
-//! it was started with, so an agent session's MCP server outlives an
-//! activation, and the daemon refuses its requests by their protocol.
-//! Instead of writing that refusal, the server stops admitting replies to
-//! its output once every reply already admitted is written (a later one is
-//! not written, and its request is handed over), then executes the program
-//! its environment names now (the product's program on its `PATH`, or
-//! `<PREFIX>_MCP_COMMAND`), keeping its standard input and output, and hands
-//! the new process what continues the session through an inherited
-//! anonymous file. Unanswered requests keep their original bytes, including
-//! inline protocol metadata. If the client initialized the session, its
-//! handshake is replayed first and the duplicate reply replaced with a
-//! tool-list notification. A relaunched server relaunches again only once
-//! the program its environment names is another file: a server that cannot
-//! relaunch writes the refusal, and one relaunched as the program that is
+//! Lets an MCP server on standard input and output replace itself with the
+//! installed program inside its client's session, once the product's daemon
+//! refuses it as older. The crate's README states what is handed over.
+//!
+//! A product calls [`open`] before serving, serves through [`Transport`], and
+//! marks a refused reply with [`mark_refused`] (a tool result, in any reply
+//! format) or [`mark_refused_error`] (an error reply). The transport relaunches
+//! when it writes a marked reply. A server that was relaunched as the program
 //! still installed says so in its own words
-//! ([`Relaunching::is_installed_program`]). A custom launcher that stays the
-//! same file while what it starts changes counts as the same program. A relaunched process that cannot read what
-//! was handed over fails to start ([`open`]), so the client reports a
-//! stopped server rather than waiting on its requests.
-//!
-//! The product's handler marks a refused reply with [`mark_refused`] (a
-//! tool result, in any reply format) or [`mark_refused_error`] (an error
-//! reply), and serves through [`Transport`], which relaunches when
-//! it writes a marked reply.
-//!
-//! So that no input byte is lost, the reader hands rmcp at most one line
-//! per read, reads the descriptor only while holding the session, and the
-//! relaunch takes the session before it executes. A request counts as
-//! answered once its reply is written, not when it is handed over.
+//! ([`Relaunching::is_installed_program`]).
 use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;

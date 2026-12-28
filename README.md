@@ -10,7 +10,7 @@ Rust crates and development tooling shared by
 | [`canonical-json`](crates/canonical-json/README.md) | the one JSON encoding every identity hash reads: a domain tag, sorted object keys, numbers as spelled |
 | [`git-identity`](crates/git-identity/README.md) | which Git repository a directory belongs to: root commits without shallow boundaries, the `origin` remote without credentials |
 | [`query-language`](crates/query-language/README.md) | the one grammar and spelling, the syntax tree's meaning, order relations, the fusion of ranked lists, query objects and their hash, time expressions, the logical day, cursors, the completer and the shared conformance cases |
-| [`command-surface`](crates/command-surface/README.md) | the `Operation` trait, the answer contract, failures with their exit and HTTP table, callers and computed authors, the MCP tool grouping, the seen mark, latency classes and deadlines, server-sent-event framing, the status format |
+| [`command-surface`](crates/command-surface/README.md) | the `Operation` trait, the answer contract, failures with their exit and HTTP table, callers and computed authors, the MCP tool grouping, stream positions, latency classes and deadlines, server-sent-event framing, the health verdict |
 | [`web-shell`](crates/web-shell/README.md) | the rendering model, visual tokens, the shared key table, palette, copy, page frame and value states |
 | [`authored`](crates/authored/README.md) | the authored-record header, which revisions are current (the descendant rule), stale-base checks, atomic requests, uniqueness slots, order keys |
 | [`authored-generator`](crates/authored-generator/README.md) | generated revision and withdrawal histories for both products' conformance tests |
@@ -20,7 +20,8 @@ Rust crates and development tooling shared by
 | [`signal-delivery`](crates/signal-delivery/README.md) | the one task that shows notices on the desktop or sends them to the away command |
 | [`devkit`](crates/devkit/README.md), [`devkit-macros`](crates/devkit-macros) | the core of each product's `xtask`: runs and their history, changed-package selection, test databases and NATS, fixtures, bench, coverage, fuzz and VM runners |
 
-Each crate's `README.md` is its documentation. A crate that is not yet in the
+Each crate's `README.md` is its documentation, except that `devkit-macros` is
+described in its source and `canonical-json-plain` only holds tests. A crate that is not yet in the
 workspace is described by its page under `docs/`, which becomes its README
 when the crate is created. [`docs/vocabulary.md`](docs/vocabulary.md) names
 the shared mechanics.
@@ -63,11 +64,8 @@ Both products follow this repository's `master` branch; each workspace's
 hashed-blobs = { git = "https://github.com/Sinity/polylogue-sinex-common", branch = "master" }
 ```
 
-The [landing queue](crates/devkit/README.md) runs one host merge check
-on the combined proposal and posts `local-check` on the checked commit.
-Only failing batches are split. Scheduled workflows run the full suites
-on master several times a day; their failures are fixed forward. The scheduled `products` workflow links both product tips to
-common master for cross-repository verification.
+[Development](docs/development.md) says how a change lands and which scheduled
+workflows test it afterwards, alone and with both products.
 
 The `Update product locks` workflow runs on pushes to `master` that change
 a library the products ship. A moved pin rebuilds every shared crate in a

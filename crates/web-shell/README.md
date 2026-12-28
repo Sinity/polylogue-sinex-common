@@ -222,7 +222,7 @@ self-hosted fonts from loading. IBM Plex Sans (Regular, Medium, SemiBold) and
 Mono (Regular, SemiBold) are bundled with their SIL Open Font License and
 pinned source revision.
 
-`Theme::load(path, enabled)` reads the configured pywal-format palette, or
+`Theme::load(product, path, enabled)` reads the configured pywal-format palette, or
 `$XDG_CACHE_HOME/wal/colors.json` (`$HOME/.cache/wal/colors.json` by default).
 A missing default file uses the designed palette. Parse/read failures and
 insufficient contrast return `fallback_reason` for the product's theme view.
