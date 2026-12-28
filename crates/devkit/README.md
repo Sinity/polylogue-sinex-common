@@ -316,6 +316,9 @@ Root Markdown, Markdown in `docs/` and workflow YAML are runtime inputs
 unless embedded. The queue checks the staged Git objects for literal
 filenames passed to Rust macros, directory embeds and build scripts
 that name those inputs. Put generated compiler inputs outside these paths.
+When code and documentation land together, exclude runtime-only documents
+before choosing which packages to type-check. If a document may be embedded,
+retain the full selection for that step. This does not change test selection.
 For other changes one job in a private clone runs `xtask compile --tests`
 on each step's affected packages and dependents, relative to its immediate
 parent. An unknown scope checks the workspace. An empty scope runs no

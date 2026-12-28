@@ -219,9 +219,8 @@ fn the_parent_of_a_new_package_has_no_targets_for_it() {
     assert_eq!(lab.verdict(&base, &[&added]), (vec![], Some((0, false))));
 }
 
-#[test]
-fn only_the_new_packages_of_each_step_need_checking() {
-    let (lab, _) = Lab::new(BROKEN);
+fn two_packages(first: &str) -> (Lab, String) {
+    let (lab, _) = Lab::new(first);
     fs::create_dir_all(lab.repo().join("b/src")).unwrap();
     fs::write(
         lab.repo().join("b/Cargo.toml"),
@@ -234,6 +233,33 @@ fn only_the_new_packages_of_each_step_need_checking() {
         "Cargo.toml",
         "[workspace]\nmembers=['a','b']\nresolver='2'\n",
     );
+    (lab, base)
+}
+
+#[test]
+fn runtime_readers_cannot_mask_an_error_in_the_code_landing_with_a_guide() {
+    let (lab, base) = two_packages(&format!(
+        r#"{BROKEN}#[test] fn reads() {{ std::fs::read_dir("../docs").unwrap(); }}"#
+    ));
+    fs::create_dir(lab.repo().join("docs")).unwrap();
+    fs::write(lab.repo().join("docs/guide.md"), "guide").unwrap();
+    let bad = lab.commit("b/src/lib.rs", BROKEN);
+    assert_eq!(lab.verdict(&base, &[&bad]), (vec![], Some((0, true))));
+}
+
+#[test]
+fn a_mixed_change_still_checks_the_package_embedding_the_guide() {
+    let (lab, _) = two_packages(r#"const _: &[u8; 1] = include_bytes!("../../docs/guide.md");"#);
+    fs::create_dir(lab.repo().join("docs")).unwrap();
+    let base = lab.commit("docs/guide.md", "a");
+    fs::write(lab.repo().join("docs/guide.md"), "ab").unwrap();
+    let bad = lab.commit("b/src/lib.rs", "pub const M: usize = 2;\n");
+    assert_eq!(lab.verdict(&base, &[&bad]), (vec![], Some((0, true))));
+}
+
+#[test]
+fn only_the_new_packages_of_each_step_need_checking() {
+    let (lab, base) = two_packages(BROKEN);
     let still_broken = lab.commit("a/src/lib.rs", &format!("{BROKEN}\n"));
     let independent = lab.commit("b/src/lib.rs", "pub const M: usize = 2;\n");
     let bad = lab.commit("b/src/lib.rs", BROKEN);

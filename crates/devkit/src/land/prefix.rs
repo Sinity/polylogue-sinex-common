@@ -282,7 +282,11 @@ fn check_in_clone(
             continue;
         }
         let workspace = checkout(sha)?;
-        let selection = workspace.changed(parent)?;
+        // Filter before computing package reach. Otherwise an ordinary guide
+        // in a tooling PR can pull the entire application into this build.
+        let selection = workspace.changed_where(parent, |file| {
+            change == inputs::Change::Embedded || !inputs::document(file)
+        })?;
         // A build script or macro can name inputs unknown to the test selector.
         let packages = if change == inputs::Change::Embedded && selection.is_empty() {
             None

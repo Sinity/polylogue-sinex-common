@@ -237,11 +237,19 @@ impl Workspace {
     /// The tests affected by changes since the merge base with `base`:
     /// committed, staged, unstaged and untracked files.
     pub fn changed(&self, base: &str) -> Result<Selection, String> {
-        self.affected(&Changes::capture(
-            &self.root,
-            base,
-            &Tree::observe(&self.root),
-        )?)
+        self.changed_where(base, |_| true)
+    }
+
+    /// Keep a subset of the observed paths before computing package ownership,
+    /// readers or dependents. Linked workspaces still participate.
+    pub(crate) fn changed_where(
+        &self,
+        base: &str,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<Selection, String> {
+        let mut changes = Changes::capture(&self.root, base, &Tree::observe(&self.root))?;
+        changes.files.retain(|file| keep(file));
+        self.affected(&changes)
     }
 
     /// Select the tests from the captured paths and comparison revision.

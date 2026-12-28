@@ -9,6 +9,12 @@ pub(super) enum Change {
     Embedded,
 }
 
+pub(super) fn document(file: &str) -> bool {
+    file.ends_with(".md") && (!file.contains('/') || file.starts_with("docs/"))
+        || file.starts_with(".github/workflows/")
+            && (file.ends_with(".yml") || file.ends_with(".yaml"))
+}
+
 /// Only repository prose and hosted workflows have a non-build contract.
 /// Keep includes (including test-only and multiline ones) and build scripts
 /// conservative. A test opening a directory at runtime still runs in the gate.
@@ -22,21 +28,19 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
         sha,
         "--",
     ]))?;
+    let mut change = Change::Reuse;
     let mut names = Vec::new();
     for file in files.split_terminator('\0') {
-        if !(file.ends_with(".md") && !file.contains('/')
-            || file.starts_with("docs/") && file.ends_with(".md")
-            || file.starts_with(".github/workflows/")
-                && (file.ends_with(".yml") || file.ends_with(".yaml")))
-        {
-            return Ok(Change::Select);
+        if !document(file) {
+            change = Change::Select;
+            continue;
         }
         // The closing quote distinguishes a literal from e.g. a doc link.
         let name = file.rsplit('/').next().unwrap_or(file);
         names.push(format!("{name}\""));
     }
     if names.is_empty() {
-        return Ok(Change::Reuse);
+        return Ok(change);
     }
     // A reference in a source that can embed a file is enough. Never infer
     // absence from a failed search. Dynamic readers must declare the directory
@@ -83,7 +87,7 @@ pub(super) fn changed(root: &Path, parent: &str, sha: &str) -> Result<Change, St
             return Ok(Change::Embedded);
         }
     }
-    Ok(Change::Reuse)
+    Ok(change)
 }
 
 fn macro_input(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
