@@ -30,7 +30,7 @@ pub struct Names {
     /// The variable naming the inherited file descriptor.
     pub handover: &'static str,
     /// `<PREFIX>_MCP_RELAUNCHED`: what the previous process continued
-    /// ([`Relaunching::continuation`]).
+    /// (`Relaunching::continuation`).
     pub relaunched: &'static str,
 }
 
