@@ -2,7 +2,7 @@
 //! corrected query. The type rules are the checker's (`crate::check`); the
 //! parser applies them to each node as it builds it.
 use crate::ast::*;
-use crate::catalog::{Catalog, ExtensionPosition, ExtensionSlot, FieldKind};
+use crate::catalog::{Catalog, ExtensionPosition, ExtensionSlot, FieldKind, NaturalMatch, Pattern};
 use crate::check::{Checker, Place, Scope};
 use crate::{Error, ErrorKind};
 use std::collections::BTreeSet;
@@ -283,24 +283,7 @@ pub(crate) fn starts_with_source(text: &str, catalog: &Catalog) -> bool {
 }
 /// Parse a complete query using one immutable vocabulary snapshot.
 pub fn parse(text: &str, catalog: &Catalog) -> Result<Query, Error> {
-    parse_with_patterns(text, catalog, |_, _| Pattern::Scalar)
-}
-
-/// Where an explicit pattern comparison on a product field can run.
-pub enum Pattern {
-    Scalar,
-    Exists(&'static str),
-    LiteralOnly,
-}
-
-/// Some natural matches stand for a relation or have no scalar value.
-/// Use the product's declaration when suggesting a pattern for them.
-pub fn parse_with_patterns(
-    text: &str,
-    catalog: &Catalog,
-    pattern: fn(&str, &str) -> Pattern,
-) -> Result<Query, Error> {
-    let parse_once = |text: &str| parse_internal(text, catalog, false, pattern).map(|p| p.query);
+    let parse_once = |text: &str| parse_internal(text, catalog, false).map(|p| p.query);
     match parse_once(text) {
         Ok(query) => Ok(query),
         Err(mut error) => {
@@ -327,25 +310,19 @@ pub fn parse_with_patterns(
     }
 }
 pub(crate) fn parse_typed(text: &str, catalog: &Catalog) -> Result<Parsed, Error> {
-    parse_internal(text, catalog, true, |_, _| Pattern::Scalar)
+    parse_internal(text, catalog, true)
 }
 pub(crate) struct Parsed {
     pub query: Query,
     pub typing: crate::scope::Typing,
 }
-fn parse_internal(
-    text: &str,
-    catalog: &Catalog,
-    capture_types: bool,
-    pattern: fn(&str, &str) -> Pattern,
-) -> Result<Parsed, Error> {
+fn parse_internal(text: &str, catalog: &Catalog, capture_types: bool) -> Result<Parsed, Error> {
     let mut p = Parser {
         tokens: tokens(text, catalog)?,
         at: 0,
         text,
         catalog,
         check: Checker::for_text(catalog, text, capture_types),
-        pattern,
     };
     let (query, _) = p.relation(None)?;
     if p.peek().is_some() {
@@ -366,7 +343,6 @@ struct Parser<'a> {
     catalog: &'a Catalog,
     /// The type rules, applied to each node as it is built.
     check: Checker<'a>,
-    pattern: fn(&str, &str) -> Pattern,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<&Token> {
@@ -1188,7 +1164,14 @@ impl Parser<'_> {
             && spec.values.is_empty()
             && matches!(
                 spec.kind,
-                FieldKind::Text | FieldKind::Exact | FieldKind::Substring | FieldKind::Subtree
+                FieldKind::Text
+                    | FieldKind::Exact
+                    | FieldKind::Substring
+                    | FieldKind::Subtree
+                    | FieldKind::Json
+                    | FieldKind::Reference
+                    | FieldKind::Words
+                    | FieldKind::List(_)
             )
         {
             use crate::format::quote;
@@ -1200,28 +1183,38 @@ impl Parser<'_> {
             )
             .length(span.end.saturating_sub(start))
             .hint(format!("For a literal star write {literal}"));
-            let target = if self.check.native_field(scope, field) {
-                (self.pattern)(&scope.unit, field)
-            } else {
-                Pattern::Scalar
-            };
-            if matches!(target, Pattern::LiteralOnly) {
-                return Err(error.hint(format!(
-                    "This field does not support patterns. For a literal star write {literal}"
-                )));
+            // A relation stands only for the unit's own field, not for a
+            // column that carries its value elsewhere.
+            if spec.pattern == Pattern::LiteralOnly
+                || matches!(spec.kind, FieldKind::List(_))
+                || matches!(spec.pattern, Pattern::Exists(_)) && spec.name != field
+            {
+                return Err(error);
             }
-            let term = |value: &Value| {
+            let mut positional = false;
+            let mut term = |value: &Value| {
                 let Some(text) = star_pattern(value) else {
                     return format!("{field}:{}", value_surface(value));
                 };
-                // On a path ^ means a whole component, not a string prefix.
-                let predicate = match text.strip_suffix('*') {
-                    Some(prefix) if !prefix.contains('*') && spec.kind != FieldKind::Subtree => {
-                        format!("{field} ^ {}", quote(prefix))
+                let inner = text.trim_matches('*');
+                let predicate = if matches!(
+                    spec.natural_match(),
+                    NaturalMatch::Contains | NaturalMatch::Words
+                ) && !inner.is_empty()
+                    && !inner.contains('*')
+                {
+                    format!("{field} ~ {}", quote(inner))
+                } else {
+                    positional = true;
+                    // On a path ^ means a whole component, not a string prefix.
+                    match text.strip_suffix('*') {
+                        Some(prefix) if !prefix.contains('*') && spec.kind == FieldKind::Exact => {
+                            format!("{field} ^ {}", quote(prefix))
+                        }
+                        _ => format!("glob({field}, {}) = true", quote(text)),
                     }
-                    _ => format!("glob({field}, {}) = true", quote(text)),
                 };
-                match target {
+                match &spec.pattern {
                     Pattern::Exists(unit) => format!("exists {unit}({predicate})"),
                     _ => predicate,
                 }
@@ -1232,6 +1225,13 @@ impl Parser<'_> {
                     "({})",
                     values.iter().map(term).collect::<Vec<_>>().join(" OR ")
                 ),
+            };
+            let error = if positional {
+                error.hint(format!(
+                    "The pattern matches case and position. For a literal star write {literal}"
+                ))
+            } else {
+                error
             };
             return Err(error.suggestion(self.replace(span, &predicate)));
         }

@@ -317,9 +317,6 @@ impl<'a> Checker<'a> {
             Lookup::Missing
         }
     }
-    pub(crate) fn native_field(&self, scope: &Scope, name: &str) -> bool {
-        matches!(self.lookup(scope, name), Lookup::Native(_))
-    }
     pub(crate) fn scope_field<'s>(&'s self, scope: &'s Scope, name: &str) -> Option<&'s Field> {
         match self.lookup(scope, name) {
             Lookup::Native(field) => Some(field),

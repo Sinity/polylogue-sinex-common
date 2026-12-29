@@ -148,11 +148,25 @@ pub struct Unit {
 pub struct Field {
     pub name: String,
     pub kind: FieldKind,
+    #[serde(default)]
+    pub pattern: Pattern,
     pub values: Vec<String>,
     pub unknown: UnknownRule,
     pub help: String,
     pub read_as: String,
     pub unit: Option<String>,
+}
+/// Where a pattern comparison can stand in for this field's natural match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Pattern {
+    /// On the field itself: `glob(F, "a*b") = true`.
+    #[default]
+    Scalar,
+    /// On the same field of related rows: `exists UNIT(glob(F, …) = true)`.
+    Exists(String),
+    /// Nowhere. The field is a condition without a text value of its own.
+    LiteralOnly,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
