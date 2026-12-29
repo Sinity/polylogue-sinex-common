@@ -15,16 +15,34 @@ pub(crate) fn binary_id(reported: &str) -> &str {
 /// A failed test: its nextest binary ID and name.
 pub(crate) type FailedTest = (String, String);
 
+/// A package need not contain any tests to affect feature unification.
+/// Carry the scope in the report itself. Other JUnit readers ignore XML
+/// processing instructions. Cargo package names contain no whitespace.
+pub(crate) fn record_packages<'a>(xml: &mut String, packages: impl Iterator<Item = &'a str>) {
+    xml.push_str("\n<?devkit-packages");
+    for package in packages {
+        xml.push(' ');
+        xml.push_str(package);
+    }
+    xml.push_str("?>\n");
+}
+
+#[derive(Default)]
+pub(crate) struct Failures {
+    pub tests: BTreeSet<FailedTest>,
+    pub packages: BTreeSet<String>,
+}
+
 /// The tests that failed in the JUnit reports at `path`, a report or a
 /// directory searched for them. A test that passed on a retry is flaky, not
 /// failed.
-pub(crate) fn failed(path: &Path) -> Result<BTreeSet<FailedTest>, String> {
-    let mut tests = BTreeSet::new();
-    read_failed(path, &mut tests)?;
-    Ok(tests)
+pub(crate) fn failed(path: &Path) -> Result<Failures, String> {
+    let mut failures = Failures::default();
+    read_failed(path, &mut failures)?;
+    Ok(failures)
 }
 
-fn read_failed(path: &Path, tests: &mut BTreeSet<FailedTest>) -> Result<(), String> {
+fn read_failed(path: &Path, failures: &mut Failures) -> Result<(), String> {
     let kind = fs::symlink_metadata(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .file_type();
@@ -35,15 +53,25 @@ fn read_failed(path: &Path, tests: &mut BTreeSet<FailedTest>) -> Result<(), Stri
             if entry.file_type().map_err(|e| e.to_string())?.is_dir()
                 || path.extension().is_some_and(|ext| ext == "xml")
             {
-                read_failed(&path, tests)?;
+                read_failed(&path, failures)?;
             }
         }
     } else if kind.is_file() {
         let xml = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        for test in outcomes(&xml)? {
-            if test.status == TestStatus::Failed {
-                tests.insert((binary_id(&test.binary).to_owned(), test.name));
+        let mut packages = BTreeSet::new();
+        let outcomes = parse(&xml, &mut packages)?;
+        let mut failed = outcomes
+            .into_iter()
+            .filter(|t| t.status == TestStatus::Failed)
+            .peekable();
+        if failed.peek().is_some() {
+            if !failures.tests.is_empty() && failures.packages != packages {
+                return Err("failed tests belong to different package selections".into());
             }
+            failures.packages = packages;
+            failures
+                .tests
+                .extend(failed.map(|test| (binary_id(&test.binary).to_owned(), test.name)));
         }
     } else {
         return Err("expected a JUnit file or directory".into());
@@ -52,6 +80,10 @@ fn read_failed(path: &Path, tests: &mut BTreeSet<FailedTest>) -> Result<(), Stri
 }
 
 pub(crate) fn outcomes(xml: &str) -> Result<Vec<TestOutcome>, String> {
+    parse(xml, &mut BTreeSet::new())
+}
+
+fn parse(xml: &str, packages: &mut BTreeSet<String>) -> Result<Vec<TestOutcome>, String> {
     let mut reader = Reader::from_str(xml);
     let mut out = Vec::new();
     let mut suite = String::new();
@@ -142,6 +174,10 @@ pub(crate) fn outcomes(xml: &str) -> Result<Vec<TestOutcome>, String> {
                     out.push(case.finish(&suite));
                 }
                 capture = false;
+            }
+            Event::PI(pi) if complete && pi.target() == b"devkit-packages" => {
+                let names = std::str::from_utf8(pi.content()).map_err(|e| e.to_string())?;
+                packages.extend(names.split_whitespace().map(str::to_owned));
             }
             Event::Eof => {
                 if !complete || case.is_some() || expected != Some(out.len()) {

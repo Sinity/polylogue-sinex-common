@@ -18,7 +18,7 @@ pub(super) fn diagnose(
     let mut suspects = Vec::new();
     if let Some(path) = junit_path {
         match junit::failed(path) {
-            Ok(tests) if !tests.is_empty() => {
+            Ok(junit::Failures { tests, .. }) if !tests.is_empty() => {
                 for (suite, name) in &tests {
                     eprintln!("land: failed test: {suite} {name}");
                 }

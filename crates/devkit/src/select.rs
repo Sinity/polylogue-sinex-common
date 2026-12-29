@@ -790,6 +790,16 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    /// Resolve a workspace selection against the candidate, before the
+    /// base can add or remove members.
+    pub(crate) fn build_packages(&self) -> impl Iterator<Item = &str> {
+        let build = &self.plan.build;
+        self.workspace
+            .members()
+            .map(|(name, _)| name)
+            .filter(move |name| build.as_ref().is_none_or(|scope| scope.contains(*name)))
+    }
+
     pub(crate) fn capture(root: &Path, base: &str, source: &Tree) -> Result<Self, String> {
         let changes = Changes::capture(root, base, source)?;
         let workspace = Workspace::read(root)?;
@@ -854,10 +864,21 @@ pub(crate) fn nextest_args(
         && let Some(reports) = &narrowing.rerun
     {
         let failed = crate::junit::failed(reports)?;
-        if failed.is_empty() {
+        if failed.tests.is_empty() {
             narrowed.unchanged = true;
         } else {
-            narrowed.args = only_failed(narrowed.args, &failed)?;
+            if !failed.packages.is_empty() && !names_packages(&narrowed.args) {
+                let base = Workspace::read(root)?;
+                let common = base
+                    .members()
+                    .map(|(name, _)| name)
+                    .filter(|name| failed.packages.contains(*name));
+                add_packages(&mut narrowed.args, common);
+                if !names_packages(&narrowed.args) {
+                    return Err("none of the candidate packages exist at the base".into());
+                }
+            }
+            narrowed.args = only_failed(narrowed.args, &failed.tests)?;
         }
     }
     if let Some(failed) = &narrowing.failed {

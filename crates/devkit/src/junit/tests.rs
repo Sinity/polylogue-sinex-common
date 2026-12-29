@@ -85,7 +85,7 @@ fn failures_from_shards_keep_binary_and_test_and_exclude_flakes() {
         </testsuite></testsuites>"#,
     )
     .unwrap();
-    let tests = failed(dir.path()).unwrap();
+    let tests = failed(dir.path()).unwrap().tests;
     assert_eq!(
         tests,
         BTreeSet::from([
@@ -93,7 +93,7 @@ fn failures_from_shards_keep_binary_and_test_and_exclude_flakes() {
             ("reader::archive".into(), "io".into()),
         ])
     );
-    assert_eq!(failed(&shard.join("junit.xml")).unwrap(), tests);
+    assert_eq!(failed(&shard.join("junit.xml")).unwrap().tests, tests);
     fs::write(dir.path().join("broken.xml"), "<testsuites>").unwrap();
     assert!(failed(dir.path()).is_err());
 }
@@ -114,4 +114,23 @@ fn failure_output_keeps_escaped_characters() {
         "{:?}",
         tests[0].output
     );
+}
+
+#[test]
+fn one_retry_cannot_combine_different_feature_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = |name: &str, packages: &[&str]| {
+        let mut xml = format!(
+            "<testsuites tests='1'><testsuite name='consumer'><testcase name='{name}'><failure/></testcase></testsuite></testsuites>"
+        );
+        record_packages(&mut xml, packages.iter().copied());
+        fs::write(dir.path().join(format!("{name}.xml")), xml).unwrap();
+    };
+    report("a", &["consumer", "producer"]);
+    report("b", &["producer", "consumer"]);
+    let both = failed(dir.path()).unwrap();
+    assert_eq!(both.tests.len(), 2);
+    assert!(both.packages.contains("producer"));
+    report("c", &["consumer"]);
+    assert!(failed(dir.path()).is_err());
 }

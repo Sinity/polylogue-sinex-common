@@ -43,7 +43,7 @@ Use `Run::validate` around independent checks. During `check`, a formatting
 error, a denied lint or a stale generated file leaves a failed stage and
 the remaining checks and tests still run. Keep dependent steps together
 inside one validation, such as installing an extension and then checking it.
-Compilation errors stop the build. Selection, setup and execution are
+A termination signal or compiler error stops the build. Selection, setup and execution are
 prerequisites and propagate errors directly. Standalone `lint` still stops
 at its first failure. The summary and run history retain all failed stages.
 
@@ -181,7 +181,10 @@ so a product's whole `check` follows them without arguments of its own.
 chose its own comparison. `DEVKIT_TEST_RERUN=PATH` (a JUnit report or a
 directory of them) runs only the tests that failed there. With a comparison,
 Cargo still builds the selected packages together so the same dependency
-features are enabled. Without a comparison or an explicit package scope,
+features are enabled. A comparison report carries the candidate package
+names in an XML processing instruction that other JUnit readers ignore.
+At the base, devkit builds the named packages still present there. An
+explicit package scope takes precedence. Without any of these scopes,
 only the failed tests' packages are built. For a plain `--tests` rerun
 with only library failures, Cargo builds just the library test targets.
 Either narrowing lets a step run no tests, since a computed selection can

@@ -475,6 +475,10 @@ impl Run {
     pub fn validate(&mut self, validation: impl FnOnce(&mut Self) -> Result) -> Result {
         let start = self.diagnostics.len();
         let result = validation(self);
+        #[cfg(feature = "history")]
+        if crate::process::ending_signal().is_some() {
+            return result.and(Err("check interrupted".into()));
+        }
         if self.command != "check"
             || self.diagnostics[start..].iter().any(|d| {
                 d.level == "error" && d.code.as_deref().is_none_or(|code| code.starts_with('E'))
@@ -771,9 +775,15 @@ impl Run {
             Ok(BuildOutcome::Passed)
         };
         let report = self.step(&format!("{name} report"), |run| {
-            let xml = fs::read_to_string(&junit)
+            let mut xml = fs::read_to_string(&junit)
                 .map_err(|error| format!("no test report at {}: {error}", junit.display()))?;
-            if let Some(directory) = env::var_os(JUNIT_DIR) {
+            let directory = env::var_os(JUNIT_DIR);
+            if (directory.is_some() || options.junit.is_some())
+                && let Some(diff) = selected.comparison()
+            {
+                junit::record_packages(&mut xml, diff.build_packages());
+            }
+            if let Some(directory) = directory {
                 save_report(Path::new(&directory), &xml)?;
             }
             if let Some(copy) = &options.junit {
