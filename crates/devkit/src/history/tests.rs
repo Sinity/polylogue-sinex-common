@@ -321,19 +321,24 @@ fn a_report_reads_one_snapshot_while_a_run_finishes() {
 #[test]
 #[ignore = "started by a_signal_that_ends_a_run_is_recorded_with_its_stage"]
 fn run_until_signalled() {
-    let mut run = Run::start("demo", "test", &[]);
+    let mut run = Run::start("demo", "check", &[]);
     let ready = std::env::var_os("SIGNAL_READY").unwrap();
     let nested = std::env::var_os("SIGNAL_DURING_CHILD").is_some();
-    let result = run.step("test build", |run| {
-        if nested {
-            let script = "touch \"$SIGNAL_READY\"; sleep 60 & wait; exit 3";
-            run.cargo_like(Command::new("sh").args(["-c", script]))
-        } else {
-            std::fs::write(&ready, "").map_err(|e| e.to_string())?;
-            std::thread::sleep(Duration::from_secs(60));
-            Ok(())
-        }
+    let result = run.validate(|run| {
+        run.step("clippy", |run| {
+            if nested {
+                let script = "touch \"$SIGNAL_READY\"; sleep 60 & wait; exit 3";
+                run.cargo_like(Command::new("sh").args(["-c", script]))
+            } else {
+                std::fs::write(&ready, "").map_err(|e| e.to_string())?;
+                std::thread::sleep(Duration::from_secs(60));
+                Ok(())
+            }
+        })
     });
+    if result.is_ok() {
+        std::fs::write("unexpected-build", "started").unwrap();
+    }
     run.fail_with(&result);
     run.finish();
 }
@@ -353,6 +358,7 @@ fn a_signal_that_ends_a_run_is_recorded_with_its_stage() {
             ])
             .env("XDG_STATE_HOME", dir.path())
             .env("SIGNAL_READY", &ready)
+            .current_dir(dir.path())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         if during_child {
@@ -367,6 +373,7 @@ fn a_signal_that_ends_a_run_is_recorded_with_its_stage() {
         // SAFETY: the child is ours and not yet reaped.
         assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
         let status = child.wait().unwrap();
+        assert!(!dir.path().join("unexpected-build").exists());
         if !during_child {
             use std::os::unix::process::ExitStatusExt;
             assert_eq!(status.signal(), Some(libc::SIGTERM));
@@ -376,7 +383,7 @@ fn a_signal_that_ends_a_run_is_recorded_with_its_stage() {
         assert_eq!(row.status, "interrupted", "{:?}", row.failure);
         assert_eq!(
             row.failure.as_deref(),
-            Some("ended by SIGTERM during test build")
+            Some("ended by SIGTERM during clippy")
         );
     }
 }

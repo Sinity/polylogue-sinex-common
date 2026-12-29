@@ -1008,9 +1008,18 @@ fn isolated_failures_keep_the_workspace_builds_unified_features() {
             "base",
         ],
     );
+    // Only the candidate contains this package. The base must still build
+    // producer, even though no test in producer failed.
+    fs::create_dir_all(root.join("added/src")).unwrap();
+    fs::write(
+        root.join("added/Cargo.toml"),
+        "[package]\nname='added'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(root.join("added/src/lib.rs"), "").unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        format!("{manifest}# workspace change\n"),
+        manifest.replace("'consumer'", "'consumer','added'"),
     )
     .unwrap();
 
@@ -1045,17 +1054,39 @@ fn isolated_failures_keep_the_workspace_builds_unified_features() {
     );
     assert_eq!(
         execute(
-            files(&["--offline", "--tests", "--workspace"]),
+            files(&["--offline", "--tests", "--base=HEAD"]),
             Some(report.clone())
         ),
         TestStatus::Failed
     );
     let retry = Narrowing {
         base: Some("HEAD".into()),
-        rerun: Some(report),
+        rerun: Some(report.clone()),
         failed: None,
     };
     let (alone, empty) = narrowed(&root, &args, &retry).unwrap();
     assert!(!empty);
     assert_eq!(execute(alone, None), TestStatus::Failed);
+
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let at_base = Narrowing {
+        base: None,
+        rerun: Some(report),
+        failed: None,
+    };
+    let (base, empty) = narrowed(&root, &args, &at_base).unwrap();
+    assert!(!empty);
+    // Without producer's feature the first case would wrongly block an
+    // existing failure, and the second would forgive a regression.
+    let old_failure = execute(base.clone(), None);
+    fs::write(
+        root.join("consumer/src/lib.rs"),
+        "#[test] fn sensitive() { assert!(shared::STRICT); }",
+    )
+    .unwrap();
+    let regression = execute(base, None);
+    assert_eq!(
+        (old_failure, regression),
+        (TestStatus::Failed, TestStatus::Passed)
+    );
 }
