@@ -39,6 +39,14 @@ SQLite store at `$XDG_STATE_HOME/devkit/runs.db` (`XDG_STATE_HOME` defaults
 to `~/.local/state`, and setting it moves the store). History is data, never
 a gate: a store that cannot be opened is reported and the run continues.
 
+Use `Run::validate` around independent checks. During `check`, a formatting
+error, a denied lint or a stale generated file leaves a failed stage and
+the remaining checks and tests still run. Keep dependent steps together
+inside one validation, such as installing an extension and then checking it.
+Compilation errors stop the build. Selection, setup and execution are
+prerequisites and propagate errors directly. Standalone `lint` still stops
+at its first failure. The summary and run history retain all failed stages.
+
 The store stays small without deleting anything: a run's passed, ignored and
 filtered tests are one compressed set of interned test IDs with their
 durations, only failed, flaky and skipped tests are rows with their output,
@@ -171,13 +179,13 @@ Two environment variables apply to every `Run::nextest` step of a command,
 so a product's whole `check` follows them without arguments of its own.
 `DEVKIT_TEST_BASE=COMMIT` selects as `--base COMMIT` does, unless the step
 chose its own comparison. `DEVKIT_TEST_RERUN=PATH` (a JUnit report or a
-directory of them) runs only the tests that failed there and, unless the
-step names its packages, builds only theirs. For a plain `--tests` rerun
+directory of them) runs only the tests that failed there. With a comparison,
+Cargo still builds the selected packages together so the same dependency
+features are enabled. Without a comparison or an explicit package scope,
+only the failed tests' packages are built. For a plain `--tests` rerun
 with only library failures, Cargo builds just the library test targets.
-Either narrowing lets a step
-run no tests, since a computed selection can name only ignored ones. The
-host's merge check sets the base for the check and the report for its
-rerun at the merge base.
+Either narrowing lets a step run no tests, since a computed selection can
+name only ignored ones.
 
 During a check or host retry, a successful build followed by nextest exit
 100 and a report with failed cases lets the caller finish its validations.
@@ -267,10 +275,12 @@ fresh committed snapshot with its locked Nix environment: the product's
 `cargo xtask check` with `DEVKIT_TEST_BASE` set to the merge base, so every
 test step runs only the tests the change can affect (see
 [Changed-package selection](#changed-package-selection)), after formatting, lint and the build. Nextest
-retries a failed test once. Tests that still fail run again, alone, at the
-merge base (`DEVKIT_TEST_RERUN` names the failed run's JUnit reports); a test
-that fails there too does not count against the change, so a broken default
-branch still admits its fix. Full suites, fuzzing, properties and packaging
+retries a failed test once. If only tests failed, AgentCTL runs those
+cases alone on the candidate with the same comparison and
+`DEVKIT_TEST_RERUN` pointing to the check's reports. Cases still failing
+run at the merge base without `DEVKIT_TEST_BASE`. A failure there too
+does not count against the change. Gate builds set `CARGO_INCREMENTAL=0`.
+Full suites, fuzzing, properties and packaging
 run on the default branch on a schedule and are fixed forward.
 
 AgentCTL signs successful results on the host and verifies the signature

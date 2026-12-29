@@ -944,12 +944,14 @@ fn changed_args(
         if let Some(filter) = &plan.filter {
             remaining = intersect_filter(&remaining, filter)?;
         }
-        // Build only the packages whose tests can run, unless the caller chose
-        // the packages itself.
-        if let Some(packages) = &plan.build
-            && !names_packages(&remaining)
-        {
-            add_packages(&mut remaining, packages.iter().map(String::as_str));
+        // A report may narrow which tests run, never the set of packages
+        // whose dependency features Cargo unifies for this comparison.
+        if !names_packages(&remaining) {
+            if let Some(packages) = &plan.build {
+                add_packages(&mut remaining, packages.iter().map(String::as_str));
+            } else {
+                remaining.insert(0, "--workspace".into());
+            }
         }
     }
     Ok(Narrowed {

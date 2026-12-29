@@ -61,7 +61,7 @@ impl Kind {
 pub(super) struct Evidence<'a> {
     pub status: &'a str,
     pub failure: &'a str,
-    /// The first stage that failed, or the one a run without stages began.
+    /// The stage that decided the outcome, or the last one announced.
     pub stage: Option<&'a str>,
     pub failed_tests: usize,
     pub errors: &'a [DiagnosticRow],
@@ -131,7 +131,14 @@ pub(super) fn classify(evidence: &Evidence<'_>) -> (Kind, String) {
             format!("The machine stopped the run{at}: {meaning}."),
         );
     }
-    if *failed_tests > 0 {
+    let nextest = failure.contains("nextest run`");
+    // A check can finish its tests and also fail a separate validation.
+    // Older runs recorded nextest's exit instead of the count.
+    if *failed_tests > 0
+        && (failure.is_empty()
+            || failure.ends_with(" reported tests failed")
+            || (nextest && exit_status(failure) == Some(100)))
+    {
         return (Kind::Test, format!("{failed_tests} tests failed."));
     }
     let stage = stage.unwrap_or_default();
@@ -141,7 +148,12 @@ pub(super) fn classify(evidence: &Evidence<'_>) -> (Kind, String) {
         } else {
             Kind::Build
         };
-        return (kind, format!("{} compiler errors{at}.", errors.len()));
+        let cause = if failure.contains('\n') {
+            format!("{} compiler errors.\n{failure}", errors.len())
+        } else {
+            format!("{} compiler errors{at}.", errors.len())
+        };
+        return (kind, cause);
     }
     // An older run records this without a failed stage.
     if failure.starts_with("checkout changed") || failure.starts_with("the checkout changed") {
@@ -150,7 +162,6 @@ pub(super) fn classify(evidence: &Evidence<'_>) -> (Kind, String) {
             "The checkout changed while it was being checked, so the result describes neither version.".into(),
         );
     }
-    let nextest = failure.contains("nextest run`");
     match exit_status(failure) {
         Some(4) if nextest => {
             return (
@@ -521,10 +532,19 @@ pub(super) fn why(
     let read = |e: rusqlite::Error| e.to_string();
     let stages = store.stages(run.id).map_err(read)?;
     let announced = store.last_stage(run.id).map_err(read)?;
-    let stage = stages
+    let failure = run.failure.as_deref().unwrap_or_default();
+    let mut failed_stages = stages
         .iter()
-        .find(|(_, _, ok)| !ok)
-        .map(|(name, ..)| name.as_str())
+        .filter(|(_, _, ok)| !ok)
+        .map(|(name, ..)| name.as_str());
+    let stage = failed_stages
+        .clone()
+        .find(|name| {
+            failure
+                .strip_prefix(*name)
+                .is_some_and(|rest| rest.starts_with(": "))
+        })
+        .or_else(|| failed_stages.next())
         .or_else(|| {
             matches!(run.status.as_str(), "running" | "interrupted")
                 .then_some(announced.as_ref().map(|(name, _)| name.as_str()))
@@ -538,7 +558,7 @@ pub(super) fn why(
     let job = store.job_of(run.id).map_err(read)?;
     let (kind, cause) = classify(&Evidence {
         status: &run.status,
-        failure: run.failure.as_deref().unwrap_or_default(),
+        failure,
         stage,
         failed_tests: failed.len(),
         errors: &errors,

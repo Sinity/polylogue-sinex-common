@@ -88,10 +88,12 @@ fn main() -> ExitCode {
 }
 
 fn lint(run: &mut Run, packages: Option<&BTreeSet<String>>) -> devkit::Result {
-    run.command(
-        "fmt",
-        devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
-    )?;
+    run.validate(|run| {
+        run.command(
+            "fmt",
+            devkit::cargo_command().args(["fmt", "--all", "--", "--check"]),
+        )
+    })?;
     let mut args = vec!["--all-features"];
     if let Some(packages) = packages {
         if packages.is_empty() {
@@ -111,7 +113,7 @@ fn generate(check: bool) -> Result<(), String> {
 }
 
 fn check(run: &mut Run) -> devkit::Result {
-    run.step("generated files", |_| Ok(generate(true)?))?;
+    run.validate(|run| run.step("generated files", |_| Ok(generate(true)?)))?;
     // A signed diff check uses the same reverse-dependency closure as the
     // tests. Local and scheduled checks, and unknown changes, stay complete.
     let mut selected = run.select_tests(
@@ -163,12 +165,14 @@ fn check(run: &mut Run) -> devkit::Result {
     if affected("canonical-json-plain") {
         // Sinex's serde_json has no arbitrary_precision; built alone, this
         // package checks canonical-json the way Sinex links it.
-        run.command(
-            "plain-canonical-json",
-            devkit::cargo_command()
-                .args(["test", "--locked", "-p", "canonical-json-plain"])
-                .env("CANONICAL_JSON_PLAIN", "1"),
-        )?;
+        run.validate(|run| {
+            run.command(
+                "plain-canonical-json",
+                devkit::cargo_command()
+                    .args(["test", "--locked", "-p", "canonical-json-plain"])
+                    .env("CANONICAL_JSON_PLAIN", "1"),
+            )
+        })?;
     }
     if affected("devkit") {
         run.cargo(
@@ -199,12 +203,14 @@ fn check(run: &mut Run) -> devkit::Result {
         )?;
     }
     if affected("web-shell") {
-        run.command(
-            "web-shell",
-            std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
-        )?;
+        run.validate(|run| {
+            run.command(
+                "web-shell",
+                std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
+            )
+        })?;
     }
-    if packages.is_none() {
+    if selected.comparison().is_none() {
         selected.options.args.push("--workspace".into());
     }
     run.run_selected(&selected, |_| Ok(Vec::new()))

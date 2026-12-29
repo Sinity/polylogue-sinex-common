@@ -468,8 +468,25 @@ impl Run {
         }
     }
 
-    /// Runs one timed step. The first failing step's message becomes the
-    /// run's failure.
+    /// One independent validation, possibly with dependent steps of its own.
+    /// A check records its failure and continues. Rust compiler errors stop
+    /// the build, but denied lints (named diagnostics) do not. Standalone
+    /// commands like `lint` still return the first error to their caller.
+    pub fn validate(&mut self, validation: impl FnOnce(&mut Self) -> Result) -> Result {
+        let start = self.diagnostics.len();
+        let result = validation(self);
+        if self.command != "check"
+            || self.diagnostics[start..].iter().any(|d| {
+                d.level == "error" && d.code.as_deref().is_none_or(|code| code.starts_with('E'))
+            })
+        {
+            return result;
+        }
+        self.fail_with(&result);
+        Ok(())
+    }
+
+    /// Runs one timed step and records any failure.
     pub fn step<T>(&mut self, name: &str, step: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.announce(name);
         let began = Instant::now();
@@ -494,8 +511,13 @@ impl Run {
             ok: result.is_ok(),
         });
         if let Err(failed) = &result {
-            self.failure
-                .get_or_insert_with(|| format!("{name}: {failed}"));
+            let message = format!("{name}: {failed}");
+            if let Some(previous) = &mut self.failure {
+                previous.push('\n');
+                previous.push_str(&message);
+            } else {
+                self.failure = Some(message);
+            }
         }
         result
     }
@@ -522,7 +544,7 @@ impl Run {
 
     /// Scan Rust sources for ignored errors even when Clippy is deferred.
     pub fn ignored_errors(&mut self) -> Result {
-        self.step("ignored errors", |run| bindings::check(&run.root))
+        self.validate(|run| run.step("ignored errors", |run| bindings::check(&run.root)))
     }
 
     /// The same strict lint gate for all workspaces, including database-backed builds.
@@ -534,7 +556,7 @@ impl Run {
         }
         args.extend_from_slice(extra);
         args.extend_from_slice(LINTS);
-        self.cargo_with("clippy", &args, env)
+        self.validate(|run| run.cargo_with("clippy", &args, env))
     }
 
     pub fn cargo_with(&mut self, name: &str, args: &[&str], env: &[(String, String)]) -> Result {
@@ -1104,10 +1126,18 @@ impl Run {
         // A failure this change may have caused, before one the base has too.
         let is_new = |t: &&TestOutcome| !known.contains_key(&(t.binary.clone(), t.name.clone()));
         let failed = || self.tests.iter().filter(|t| t.status == TestStatus::Failed);
-        let first = failed()
-            .find(is_new)
-            .or_else(|| failed().next())
-            .map(|t| format!("{} {}", t.binary, t.name))
+        let blocked = self
+            .failure
+            .as_ref()
+            .filter(|_| self.command == "check" && failed_tests > 0 && !tests_only)
+            .map(|reason| format!("isolated retry skipped because {reason}"));
+        let first = blocked
+            .or_else(|| {
+                failed()
+                    .find(is_new)
+                    .or_else(|| failed().next())
+                    .map(|t| format!("{} {}", t.binary, t.name))
+            })
             .or_else(|| {
                 self.diagnostics
                     .iter()

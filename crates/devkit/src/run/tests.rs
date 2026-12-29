@@ -309,3 +309,77 @@ fn the_first_compiler_error_of_a_build_is_timed() {
     let summary = run.summary(Duration::ZERO, None, &BaseFailures::new());
     assert!(summary.contains(", first error after 0."), "{summary}");
 }
+
+#[test]
+fn lint_and_drift_do_not_hide_test_results_or_allow_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join(".gitignore"), "/target/\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"probe\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let source = root.join("src/lib.rs");
+    fs::write(
+        &source,
+        "pub fn value() -> u8 { return 1; }\n#[test] fn reads() { assert_eq!(value(), 2); }",
+    )
+    .unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let env = vec![(
+        "CARGO_TARGET_DIR".into(),
+        root.join("target").display().to_string(),
+    )];
+    let start = |command| {
+        let mut run = Run::unrecorded("probe", command, &[]);
+        run.root = root.to_owned();
+        run.tree = Tree::observe(root);
+        run
+    };
+    let mut run = start("check");
+    run.validate(|run| run.step("generated files", |_| Err("drift".into())))
+        .unwrap();
+    run.clippy(&[], &env).unwrap();
+    assert!(
+        run.diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("clippy::needless_return"))
+    );
+    run.nextest(
+        "test",
+        &Nextest {
+            env: env.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        run.tests
+            .iter()
+            .any(|t| t.name == "reads" && t.status == TestStatus::Failed)
+    );
+    let failure = run.failure.as_deref().unwrap();
+    assert!(
+        failure.contains("generated files: drift") && failure.contains("clippy: "),
+        "{failure}"
+    );
+    assert_eq!(run.finish(), ExitCode::FAILURE);
+
+    assert!(start("lint").clippy(&[], &env).is_err());
+    fs::write(source, "pub fn value() -> u8 { false }").unwrap();
+    assert!(start("check").clippy(&[], &env).is_err());
+}
