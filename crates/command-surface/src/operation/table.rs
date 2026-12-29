@@ -88,8 +88,8 @@ impl<O: Operation> ErasedOperation for RequestHandler<O> {
         default_read_deadline: Option<Duration>,
         caller: &Caller,
     ) -> Result<PreparedAnswer<'_>, Failure> {
-        let request: O::Request = serde_json::from_value(arguments.clone())
-            .map_err(|error| bad_request(error.to_string()))?;
+        let request =
+            O::Request::deserialize(arguments).map_err(|error| bad_request(error.to_string()))?;
         let policy = policy(&self.0, &request, declared, default_read_deadline, caller);
         Ok((
             policy,

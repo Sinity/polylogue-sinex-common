@@ -83,7 +83,7 @@ struct StateIds {
     generate: fn() -> String,
 }
 type Renderer =
-    Box<dyn Fn(Value, Option<TextStyle>) -> Result<Option<String>, Failure> + Send + Sync>;
+    Box<dyn Fn(&Value, Option<TextStyle>) -> Result<Option<String>, Failure> + Send + Sync>;
 /// Builds the declaration owner before real runtime handlers are bound.
 pub struct DeclarationsBuilder {
     pub(crate) declarations: OperationDeclarations,
@@ -176,7 +176,7 @@ impl OperationDeclarations {
     pub fn validate_answer(&self, operation: &str, answer: &Answer<Value>) -> Result<(), Failure> {
         let renderer = self.answer_renderer(operation)?;
         if let Some(value) = answer.value() {
-            renderer(value.clone(), None)?;
+            renderer(value, None)?;
         }
         Ok(())
     }
@@ -189,7 +189,7 @@ impl OperationDeclarations {
     ) -> Result<String, Failure> {
         let error_line = |error: &Failure| failure_line("error", error);
         let rendered = |value: &Value| {
-            self.answer_renderer(operation)?(value.clone(), Some(style))
+            self.answer_renderer(operation)?(value, Some(style))
                 .map(|text| text.expect("text style requests rendering"))
         };
         match &answer.outcome {
@@ -561,7 +561,7 @@ impl DeclarationsBuilder {
 }
 fn renderer<R: DeserializeOwned + 'static>(render: fn(&R, TextStyle) -> String) -> Renderer {
     Box::new(move |value, style| {
-        serde_json::from_value::<R>(value)
+        R::deserialize(value)
             .map(|typed| style.map(|style| render(&typed, style)))
             .map_err(|error| Failure::new(FailureKind::Io, error.to_string()))
     })
