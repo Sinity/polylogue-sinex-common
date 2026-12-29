@@ -92,7 +92,7 @@ impl Server {
     }
 
     /// The socket directory of the per-user service.
-    pub(crate) fn service_socket() -> Option<PathBuf> {
+    pub fn service_socket() -> Option<PathBuf> {
         env::var_os("XDG_RUNTIME_DIR").map(|dir| Path::new(&dir).join("devkit").join("pg"))
     }
 
@@ -389,20 +389,19 @@ impl Server {
                     databases.schema, databases.template
                 ),
             );
-            if created.is_ok() {
-                // Compile-time checks only prepare statements; nothing should
-                // change the schema database.
-                self.sql(
-                    "postgres",
-                    &format!(
-                        "ALTER DATABASE {} SET default_transaction_read_only = on",
-                        databases.schema
-                    ),
-                )?;
-            } else if !self.database_exists(&databases.schema)? {
+            if created.is_err() && !self.database_exists(&databases.schema)? {
                 created?;
             }
         }
+        // Creation and setting the default cannot share a transaction. The
+        // previous creator may have stopped between them.
+        self.sql(
+            "postgres",
+            &format!(
+                "ALTER DATABASE {} SET default_transaction_read_only = on",
+                databases.schema
+            ),
+        )?;
         // Schema and template databases are only prepared against and copied,
         // so TimescaleDB need not load in them; otherwise every one starts a
         // background scheduler and they exhaust the server's worker limit.
@@ -978,7 +977,7 @@ impl TestDatabase {
     /// come free. A process that already holds one never waits: two tests
     /// each holding a slot and waiting for another would wait forever, so it
     /// takes the first free slot past the configured count instead, and
-    /// the family has at most one extra database per such process.
+    /// only while the process holds a database of this family.
     fn take(socket: &Path, template: &str, family: Family, slots: &Slots) -> Result<Self> {
         check_name(template)?;
         let Some((project, "_template_", _)) = schema_parts(template) else {
@@ -1001,35 +1000,27 @@ impl TestDatabase {
                 Err(fs::TryLockError::Error(error)) => Err(format!("{name}: {error}")),
             }
         };
-        let first_free = |slots: std::ops::Range<usize>| -> Result<Option<(String, fs::File)>> {
-            for k in slots {
+        let mut said = false;
+        let (name, file) = 'wait: loop {
+            // A sibling may have finished cloning while we were waiting.
+            let limit = if family.held().load(Ordering::SeqCst) == 0 {
+                count
+            } else {
+                usize::MAX
+            };
+            for k in 0..limit {
                 if let Some(taken) = try_slot(k)? {
-                    return Ok(Some(taken));
+                    break 'wait taken;
                 }
             }
-            Ok(None)
-        };
-        let holding = family.held().load(Ordering::SeqCst) > 0;
-        let (name, file) = if holding {
-            match first_free(0..usize::MAX)? {
-                Some(taken) => taken,
-                None => unreachable!("some slot number is free"),
+            if !said {
+                eprintln!(
+                    "devkit: all {count} {} database slots of {project} are taken; waiting for one",
+                    family.word()
+                );
+                said = true;
             }
-        } else {
-            let mut said = false;
-            loop {
-                if let Some(taken) = first_free(0..count)? {
-                    break taken;
-                }
-                if !said {
-                    eprintln!(
-                        "devkit: all {count} {} database slots of {project} are taken; waiting for one",
-                        family.word()
-                    );
-                    said = true;
-                }
-                std::thread::sleep(SLOT_WAIT);
-            }
+            std::thread::sleep(SLOT_WAIT);
         };
         sql_at(
             socket,

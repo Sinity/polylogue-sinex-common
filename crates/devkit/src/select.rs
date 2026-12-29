@@ -216,7 +216,7 @@ impl Changes {
         &self.files
     }
 
-    fn verify_source(&self) -> Result<(), String> {
+    pub(crate) fn verify_source(&self) -> Result<(), String> {
         if Tree::observe(&self.root) != self.source {
             return Err("checkout changed while selecting affected checks".into());
         }
@@ -243,26 +243,10 @@ impl Workspace {
         inputs: &[String],
     ) -> Result<Option<BTreeSet<String>>, String> {
         let (selection, _) = select_files(&self.root, inputs, &self.packages, base)?;
-        Ok(self.packages_to_build(&selection))
+        Ok(self.build_scope(&selection).0)
     }
 
-    /// The tests affected by changes since the merge base with `base`:
-    /// committed, staged, unstaged and untracked files.
-    pub fn changed(&self, base: &str) -> Result<Selection, String> {
-        self.affected(&Changes::capture(
-            &self.root,
-            base,
-            &Tree::observe(&self.root),
-        )?)
-    }
-
-    /// Select the tests from the captured paths and comparison revision.
-    pub fn affected(&self, changes: &Changes) -> Result<Selection, String> {
-        Ok(self.plan(changes)?.selection)
-    }
-
-    /// The selection of [`Workspace::affected`] with the rule each changed
-    /// file selected by.
+    /// Compute the selection and explain the rule that selected each file.
     pub fn plan(&self, changes: &Changes) -> Result<Plan, String> {
         if self.root != changes.root {
             return Err("changed paths belong to a different checkout".into());
@@ -283,15 +267,13 @@ impl Workspace {
             files.push(linked);
         }
         changes.verify_source()?;
+        let (build, dependents) = self.build_scope(&selection);
         Ok(Plan {
             base: changes.base().to_owned(),
             merge_base: changes.merge_base().to_owned(),
             changed: changes.files().len(),
-            build: self.packages_to_build(&selection),
-            dependents: match &selection {
-                Selection::Workspace => BTreeSet::new(),
-                Selection::Tests(tests) => self.with_dependents(tests.with_dependents.iter()),
-            },
+            build,
+            dependents,
             filter: selection.filterset(),
             selection,
             files,
@@ -339,9 +321,9 @@ impl Workspace {
     /// The packages whose test targets must be built to run `selection`,
     /// or `None` for every package. A package selected with its dependents
     /// brings every member that depends on it, directly or through others.
-    pub fn packages_to_build(&self, selection: &Selection) -> Option<BTreeSet<String>> {
+    fn build_scope(&self, selection: &Selection) -> (Option<BTreeSet<String>>, BTreeSet<String>) {
         let Selection::Tests(tests) = selection else {
-            return None;
+            return (None, BTreeSet::new());
         };
         let mut build: BTreeSet<String> = tests
             .packages
@@ -350,8 +332,9 @@ impl Workspace {
             .chain(tests.binaries.iter().map(|(package, _)| package.clone()))
             .chain(tests.functions.keys().cloned())
             .collect();
-        build.extend(self.with_dependents(tests.with_dependents.iter()));
-        Some(build)
+        let dependents = self.with_dependents(tests.with_dependents.iter());
+        build.extend(dependents.iter().cloned());
+        (Some(build), dependents)
     }
 
     /// The named packages and every member that depends on one of them,
@@ -379,7 +362,9 @@ impl Workspace {
 
 /// The tests affected by changes since the merge base with `base`.
 pub fn changed(root: &Path, base: &str) -> Result<Selection, String> {
-    Workspace::read(root)?.changed(base)
+    Ok(Comparison::capture(root, base, &Tree::observe(root))?
+        .plan
+        .selection)
 }
 
 /// What `files` select among `packages`, changed since `base`.
@@ -797,14 +782,33 @@ pub(crate) struct Narrowing {
     pub failed: Option<BTreeSet<FailedTest>>,
 }
 
+/// One resolved comparison, including the inventory that supplied its rules.
+pub struct Comparison {
+    pub workspace: Workspace,
+    pub changes: Changes,
+    pub plan: Plan,
+}
+
+impl Comparison {
+    pub(crate) fn capture(root: &Path, base: &str, source: &Tree) -> Result<Self, String> {
+        let changes = Changes::capture(root, base, source)?;
+        let workspace = Workspace::read(root)?;
+        let plan = workspace.plan(&changes)?;
+        Ok(Self {
+            workspace,
+            changes,
+            plan,
+        })
+    }
+}
+
 /// The arguments a nextest step runs with.
-#[derive(Debug)]
 pub(crate) struct Narrowed {
     pub args: Vec<String>,
     /// No tests remain selected, so the run needs no build.
     pub unchanged: bool,
     /// The changed files that selected tests, when a comparison did.
-    pub plan: Option<Plan>,
+    pub comparison: Option<Comparison>,
 }
 
 /// Takes devkit's `--failed RUN` (or `--failed=RUN`) out of the arguments.
@@ -841,17 +845,20 @@ pub(crate) fn take_failed(args: &[String]) -> Result<(Vec<String>, Option<i64>),
 /// Explicit filtersets intersect the changed selection.
 pub(crate) fn nextest_args(
     root: &Path,
+    source: &Tree,
     args: &[String],
     narrowing: &Narrowing,
 ) -> Result<Narrowed, String> {
-    let mut narrowed = changed_args(root, args, narrowing.base.as_deref())?;
-    if narrowed.unchanged {
-        return Ok(narrowed);
-    }
+    let mut narrowed = changed_args(root, source, args, narrowing.base.as_deref())?;
     if let Some(failed) = &narrowing.failed {
+        if narrowed.unchanged {
+            return Err("--failed selects no tests in these changes".into());
+        }
         narrowed.args = only_failed(narrowed.args, failed)?;
     }
-    if let Some(reports) = &narrowing.rerun {
+    if !narrowed.unchanged
+        && let Some(reports) = &narrowing.rerun
+    {
         let failed = crate::junit::failed(reports)?;
         if failed.is_empty() {
             narrowed.unchanged = true;
@@ -904,6 +911,7 @@ fn only_failed(
 
 fn changed_args(
     root: &Path,
+    source: &Tree,
     args: &[String],
     default_base: Option<&str>,
 ) -> Result<Narrowed, String> {
@@ -933,48 +941,40 @@ fn changed_args(
         return Ok(Narrowed {
             args: remaining,
             unchanged: false,
-            plan: None,
+            comparison: None,
         });
     }
-    let workspace = Workspace::read(root)?;
-    let plan = workspace.plan(&Changes::capture(
-        &workspace.root,
-        &base,
-        &Tree::observe(&workspace.root),
-    )?)?;
-    if plan.selection.is_empty() {
-        return Ok(Narrowed {
-            args: remaining,
-            unchanged: true,
-            plan: Some(plan),
-        });
-    }
-    if let Some(filter) = &plan.filter {
-        remaining = intersect_filter(&remaining, filter)?;
-    }
-    // Build only the packages whose tests can run, unless the caller chose
-    // the packages itself.
-    if let Some(packages) = &plan.build
-        && !names_packages(&remaining)
-    {
-        let options = remaining
-            .iter()
-            .position(|arg| arg == "--")
-            .unwrap_or(remaining.len());
-        let scope = packages
-            .iter()
-            .flat_map(|package| ["-p".to_owned(), package.clone()]);
-        remaining.splice(options..options, scope);
+    let comparison = Comparison::capture(root, &base, source)?;
+    let plan = &comparison.plan;
+    let unchanged = plan.selection.is_empty();
+    if !unchanged {
+        if let Some(filter) = &plan.filter {
+            remaining = intersect_filter(&remaining, filter)?;
+        }
+        // Build only the packages whose tests can run, unless the caller chose
+        // the packages itself.
+        if let Some(packages) = &plan.build
+            && !names_packages(&remaining)
+        {
+            let options = remaining
+                .iter()
+                .position(|arg| arg == "--")
+                .unwrap_or(remaining.len());
+            let scope = packages
+                .iter()
+                .flat_map(|package| ["-p".to_owned(), package.clone()]);
+            remaining.splice(options..options, scope);
+        }
     }
     Ok(Narrowed {
         args: remaining,
-        unchanged: false,
-        plan: Some(plan),
+        unchanged,
+        comparison: Some(comparison),
     })
 }
 
 /// Whether nextest arguments (before `--`) already choose packages.
-fn names_packages(args: &[String]) -> bool {
+pub(crate) fn names_packages(args: &[String]) -> bool {
     args.iter()
         .take_while(|arg| arg.as_str() != "--")
         .any(|arg| {

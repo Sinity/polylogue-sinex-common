@@ -109,8 +109,8 @@ target and test options. Every selected test runs unless the arguments ask
 for `--fail-fast` or `--max-fail`.
 `Nextest::junit` names a path the run's JUnit report is copied to after the
 run, also when tests fail; a changed-file selection that selects nothing
-builds and reports nothing. `Run::nextest_with_setup` runs a fixture callback
-after a selection calls for a build and passes the returned environment to
+builds and reports nothing. `Run::run_selected` runs the fixture callback
+only for a nonempty selection and passes the returned environment to
 both the build and the test processes. Use `-p <package>` to compile that
 package's test targets and its dependencies. A nextest `-E 'package(...)'` filter selects
 execution within the Cargo build scope; it does not replace `-p`. A product
@@ -159,11 +159,11 @@ uses the crate.
 filterset. The diff is taken against the merge base with `origin/master`, or
 with `--base REF` (also `--base=REF`, which implies `--changed`), and
 includes committed, staged, unstaged and untracked files. A product with
-multiple checks can capture these paths once using `Changes::capture` with
-its observed source and resolved comparison. Pass the same `Changes` to
-`Workspace::affected` for test selection and use `Changes::files` for other
-checks. A moving base ref leaves the captured comparison intact. Selection
-fails when the checkout differs from the captured source.
+multiple checks calls `Run::select_tests` once. Its `SelectedTests` exposes
+the comparison's workspace, paths and plan for lint, feature resolution and
+service setup. Pass that selection to `Run::run_selected` to record and run
+the final arguments. Moving the base ref cannot change the comparison.
+Editing the source or its linked checkout invalidates it.
 
 Two environment variables apply to every `Run::nextest` step of a command,
 so a product's whole `check` follows them without arguments of its own.
@@ -176,6 +176,14 @@ Either narrowing lets a step
 run no tests, since a computed selection can name only ignored ones. The
 host's merge check sets the base for the check and the report for its
 rerun at the merge base.
+
+During a check or host retry, a successful build followed by nextest exit
+100 and a report with failed cases lets the caller finish its validations.
+`Run::finish` returns 100 only when the failed cases are the sole failure.
+The host can then compare them with isolated and base runs. A missing
+report, changed source or failed validation makes the check ineligible.
+An explicit `--failed RUN` must execute at least one requested case, even
+when combined with an empty comparison.
 
 Each changed file selects by the narrowest rule that holds for it:
 
@@ -232,15 +240,10 @@ same, with stable rule names: `workspace-setting`, `outside-packages`,
 `test-binary`, `test-functions`, `test-source`,
 `package` and `covered` (an earlier file selected that package already). Once
 a file selects the workspace the rest are not examined. `Workspace::plan`
-returns this with the selection; `affected` returns the selection alone.
-
-`devkit::select::Workspace::read(root)` reads the members and their
-dependencies on each other; `changed(base)` returns a `Selection`, which is
-`Workspace` or `Tests` with the packages selected with their dependents, the
-packages selected alone, the binaries and the named tests.
-`packages_to_build(&selection)` gives the packages whose test targets must be
-built to run it (`None` for all), so a caller can pass them to Cargo as
-`-p`; `filterset()` gives the nextest expression.
+returns these rules with the selection. `Plan::build` lists packages whose
+test targets must be built (`None` for the whole workspace). `Plan::filter`
+is the nextest expression. History and landing attribution use the same
+plan to decide whether it selected a given binary and test name.
 
 ## Landing
 
@@ -578,10 +581,9 @@ by abrupt owner death remains the platform init's responsibility.
 - A failing (panicking) test's database is renamed to one of a fixed set of
   kept failed databases, `<project>_failed<j>`, replacing the oldest failure,
   and its name printed with a `psql -h <socket> <name>` line that opens it.
-- A project therefore never has more test databases on a server than its
-  ordinary and large slots, one more for each test process that holds
-  several of a family, and its kept failed databases, whatever happens to
-  the tests. `Slots` holds the three numbers. Their defaults are the
+- Waiters check again whether their process holds a database after each
+  wait. Concurrent requests within one process can use multiple overflow
+  slots. `Slots` configures ordinary, large and kept failed counts. Their defaults are the
   host's parallelism (nextest's default thread count), 4 and 5, and
   `DEVKIT_PG_SLOTS`, `DEVKIT_PG_LARGE_SLOTS` and `DEVKIT_PG_FAILED_KEPT`
   replace them, set by the product's `xtask` (through `Nextest::env`) or by
@@ -599,8 +601,8 @@ by abrupt owner death remains the platform init's responsibility.
   library never discovers a service on its own during a test run. It also
   drops the uniquely named test databases of earlier devkit versions
   (`t_<pid>_<seconds>_<number>`) once nothing is connected to them.
-- `xtask db ensure | url | psql [DATABASE] | exec | drop-unused | ready`
-  drives it.
+- Every schema acquisition sets the read-only default again, including
+  after an interrupted creation. Sinex owns its `xtask db` commands.
 
 An ignored test, `benchmark_database_clones`, times `FILE_COPY` and
 `WAL_LOG` in its own throwaway cluster with a synthetic template: 50 clones

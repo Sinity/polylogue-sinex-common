@@ -114,22 +114,19 @@ fn check(run: &mut Run) -> devkit::Result {
     run.step("generated files", |_| Ok(generate(true)?))?;
     // A signed diff check uses the same reverse-dependency closure as the
     // tests. Local and scheduled checks, and unknown changes, stay complete.
-    let packages = if let Some(base) = std::env::var("DEVKIT_TEST_BASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        let workspace = devkit::select::Workspace::read(&run.root)?;
-        let changes = devkit::select::Changes::capture(&run.root, &base, &run.tree)?;
-        workspace.plan(&changes)?.build
-    } else {
-        None
-    };
-    lint(run, packages.as_ref())?;
-    let affected = |name: &str| {
-        packages
-            .as_ref()
-            .is_none_or(|selected| selected.contains(name))
-    };
+    let mut selected = run.select_tests(
+        "test",
+        Nextest {
+            args: vec!["--all-features".into()],
+            junit: std::env::var_os("DEVKIT_JUNIT").map(Into::into),
+            ..Nextest::default()
+        },
+    )?;
+    let packages = selected
+        .comparison()
+        .and_then(|diff| diff.plan.build.as_ref());
+    lint(run, packages)?;
+    let affected = |name: &str| packages.is_none_or(|selected| selected.contains(name));
     // Compile runtime and fixture surfaces without the workspace's all-feature
     // unification only for affected packages.
     for package in ["query-language", "web-shell", "devkit"] {
@@ -207,18 +204,10 @@ fn check(run: &mut Run) -> devkit::Result {
             std::process::Command::new("node").args(["crates/web-shell/build.mjs", "--test"]),
         )?;
     }
-    let mut args = vec!["--all-features".into()];
     if packages.is_none() {
-        args.push("--workspace".into());
+        selected.options.args.push("--workspace".into());
     }
-    run.nextest(
-        "test",
-        &Nextest {
-            args,
-            junit: std::env::var_os("DEVKIT_JUNIT").map(Into::into),
-            ..Nextest::default()
-        },
-    )
+    run.run_selected(&selected, |_| Ok(Vec::new()))
 }
 
 /// Focused test runs include the selected packages' conformance cases and generators unless

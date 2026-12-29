@@ -219,10 +219,22 @@ impl Store {
             "SELECT id, status, args, git_tree, dirty, toolchain, host, observation_error,
                     (SELECT json_group_array(json(plan)) FROM selections WHERE run = runs.id)
              FROM runs WHERE project = ?1 AND command = 'test'
-               AND (args = ?2 OR git_tree = ?3) ORDER BY id DESC LIMIT 50",
+               AND ((args = ?2 AND git_tree = ?3 AND dirty IS ?4
+                     AND toolchain IS ?5 AND host IS ?6 AND observation_error IS NULL)
+                 OR id IN (SELECT id FROM runs WHERE project = ?1 AND command = 'test'
+                           AND (args = ?2 OR git_tree = ?3) ORDER BY id DESC LIMIT 50))
+             ORDER BY id DESC",
         )?;
-        let candidates = query
-            .query_map(params![project, args_json, tree.git_tree], |row| {
+        let candidates = query.query_map(
+            params![
+                project,
+                args_json,
+                tree.git_tree,
+                tree.dirty,
+                toolchain,
+                host
+            ],
+            |row| {
                 let id: i64 = row.get(0)?;
                 let status: String = row.get(1)?;
                 let mut differs = Vec::new();
@@ -266,18 +278,25 @@ impl Store {
                 }
                 differs.dedup();
                 Ok((id, status, differs))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let exact = |wanted: &[&str]| {
-            candidates
-                .iter()
-                .filter(|(_, status, differs)| {
-                    differs.is_empty() && wanted.contains(&status.as_str())
-                })
-                .map(|(id, ..)| *id)
-                .collect::<Vec<_>>()
-        };
-        let (passed, failed) = (exact(&["passed"]), exact(&["failed", "stalled"]));
+            },
+        )?;
+        let mut passed = Vec::new();
+        let mut failed = Vec::new();
+        let mut near = Vec::new();
+        for row in candidates {
+            let (id, status, differs) = row?;
+            if !differs.is_empty() {
+                if near.len() < 10 {
+                    near.push(json!({"run": id, "status": status, "differs": differs}));
+                }
+            } else {
+                match status.as_str() {
+                    "passed" => passed.push(id),
+                    "failed" | "stalled" => failed.push(id),
+                    _ => {}
+                }
+            }
+        }
         if !failed.is_empty() {
             refused.push("a run of this exact scope failed");
         }
@@ -289,9 +308,7 @@ impl Store {
             "refused": refused,
             "passed_runs": passed,
             "failed_runs": failed,
-            "near_misses": candidates.iter().filter(|(_, _, differs)| !differs.is_empty()).take(10)
-                .map(|(id, status, differs)| json!({"run": id, "status": status, "differs": differs}))
-                .collect::<Vec<_>>(),
+            "near_misses": near,
             "not_covered": "time, network, services and files Git ignores can still change a result; this never skips a test",
         }))
     }

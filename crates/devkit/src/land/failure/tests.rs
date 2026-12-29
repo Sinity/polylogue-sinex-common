@@ -110,15 +110,24 @@ fn independent_heads_cover_dependents_and_exact_integration_targets() {
         "#[test] fn empty() {}\n",
     )
     .unwrap();
+    fs::write(
+        root.join("reader/src/lib.rs"),
+        "#[test]\nfn empty() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
     let base = commit();
     let heads = [
-        "model/src/lib.rs",
-        "reader/tests/archive.rs",
-        "writer/src/lib.rs",
+        ("model/src/lib.rs", "pub fn changed() {}\n"),
+        ("reader/tests/archive.rs", "pub fn changed() {}\n"),
+        ("writer/src/lib.rs", "pub fn changed() {}\n"),
+        (
+            "reader/src/lib.rs",
+            "#[test]\nfn empty() {\n    assert!(false);\n}\n",
+        ),
     ]
-    .map(|path| {
+    .map(|(path, body)| {
         git(&["checkout", "--detach", &base]);
-        fs::write(root.join(path), "pub fn changed() {}\n").unwrap();
+        fs::write(root.join(path), body).unwrap();
         commit()
     });
     fs::write(root.join("Cargo.toml"), "unrelated local change").unwrap();
@@ -129,32 +138,16 @@ fn independent_heads_cover_dependents_and_exact_integration_targets() {
             .collect();
         attribute(root, &base, &heads, &tests).unwrap()
     };
-    assert_eq!(suspects(&["reader"]), [0]);
-    assert_eq!(suspects(&["reader::archive"]), [0, 1]);
-    assert_eq!(suspects(&["reader", "writer"]), [0, 2]);
+    assert_eq!(suspects(&["reader"]), [0, 3]);
+    assert_eq!(suspects(&["reader::archive"]), [0, 1, 3]);
+    assert_eq!(suspects(&["reader", "writer"]), [0, 2, 3]);
     assert!(suspects(&["reader", "unknown"]).is_empty());
+    let other = [("reader".to_owned(), "read".to_owned())].into();
+    assert_eq!(attribute(root, &base, &heads, &other).unwrap(), [0]);
     assert_eq!(
         fs::read_to_string(root.join("Cargo.toml")).unwrap(),
         "unrelated local change"
     );
-}
-
-#[test]
-fn function_only_edits_match_the_selected_name_within_the_package() {
-    let selection = Selection::Tests(Tests {
-        functions: [("reader".to_owned(), ["empty".to_owned()].into())].into(),
-        ..Tests::default()
-    });
-    let selected = |suite: &str, name: &str| {
-        matches_case(
-            &selection,
-            Some(&BTreeSet::new()),
-            &(suite.to_owned(), name.to_owned()),
-        )
-    };
-    assert!(selected("reader", "archive::empty"));
-    assert!(!selected("reader", "archive::read"));
-    assert!(!selected("writer", "archive::empty"));
 }
 
 #[test]

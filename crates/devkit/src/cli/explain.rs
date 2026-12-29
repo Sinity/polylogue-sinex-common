@@ -3,7 +3,7 @@
 use super::{quote, with_store};
 use crate::{
     Tree,
-    select::{Changes, Rule, Workspace},
+    select::{Comparison, Rule},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -40,9 +40,10 @@ pub(super) fn changed(
     base: &str,
     json: bool,
 ) -> Result<String, String> {
-    let workspace = Workspace::read(root)?;
     let source = Tree::observe(root);
-    let plan = workspace.plan(&Changes::capture(root, base, &source)?)?;
+    let Comparison {
+        workspace, plan, ..
+    } = Comparison::capture(root, base, &source)?;
     let members: BTreeSet<String> = workspace
         .members()
         .map(|(name, _)| name.to_owned())

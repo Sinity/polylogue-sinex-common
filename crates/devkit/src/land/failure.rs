@@ -1,11 +1,7 @@
 //! Match failed tests to the changes that could affect them. Only a check
 //! of a change alone can establish that it fails on the current base.
 use super::{Job, output};
-use crate::{
-    junit,
-    run::RunTemp,
-    select::{Selection, Tests, Workspace},
-};
+use crate::{Tree, junit, run::RunTemp, select::Comparison};
 use std::{collections::BTreeSet, path::Path, process::Command};
 
 pub(super) struct Failure {
@@ -76,19 +72,10 @@ fn attribute(
                 .current_dir(&root)
                 .args(["checkout", "--quiet", "--detach", head]),
         )?;
-        let workspace = Workspace::read(&root)?;
-        let selection = workspace.changed(base)?;
-        let packages = match &selection {
-            Selection::Workspace => None,
-            Selection::Tests(tests) => workspace.packages_to_build(&Selection::Tests(Tests {
-                with_dependents: tests.with_dependents.clone(),
-                packages: tests.packages.clone(),
-                ..Tests::default()
-            })),
-        };
+        let plan = Comparison::capture(&root, base, &Tree::observe(&root))?.plan;
         let mut affected = false;
         for case in tests {
-            if matches_case(&selection, packages.as_ref(), case) {
+            if plan.selects(&case.0, &case.1) {
                 covered.insert(case);
                 affected = true;
             }
@@ -103,26 +90,6 @@ fn attribute(
         suspects.clear();
     }
     Ok(suspects)
-}
-
-fn matches_case(
-    selection: &Selection,
-    packages: Option<&BTreeSet<String>>,
-    (suite, name): &(String, String),
-) -> bool {
-    let Selection::Tests(tests) = selection else {
-        return true;
-    };
-    let (package, binary) = suite.split_once("::").unwrap_or((suite, ""));
-    packages.is_some_and(|set| set.contains(package))
-        || tests
-            .binaries
-            .iter()
-            .any(|(p, b)| p == package && b == binary)
-        || tests
-            .functions
-            .get(package)
-            .is_some_and(|names| names.iter().any(|n| name.contains(n)))
 }
 
 /// Why a job ended without a result, for the end of a message. The host writes

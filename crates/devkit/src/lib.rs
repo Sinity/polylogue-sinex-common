@@ -42,7 +42,9 @@ pub mod pg;
 pub use cargo::{cargo_command, cargo_metadata};
 pub use devkit_macros::test;
 #[cfg(feature = "runner")]
-pub use run::{Diagnostic, Failed, Nextest, Run, Stage, TestOutcome, TestStatus, Tree};
+pub use run::{
+    Diagnostic, Failed, Nextest, Run, SelectedTests, Stage, TestOutcome, TestStatus, Tree,
+};
 
 /// The result of one step of a run.
 #[cfg(feature = "runner")]

@@ -15,8 +15,6 @@ use std::{
 };
 
 mod common_link;
-#[cfg(feature = "pg")]
-pub mod db;
 mod explain;
 pub mod tools;
 mod why;

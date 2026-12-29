@@ -281,9 +281,6 @@ fn a_checkout_edited_after_the_capture_is_refused() {
         "pub fn value() {}\n",
     )
     .unwrap();
-    let error = Workspace::read(&root)
-        .unwrap()
-        .affected(&captured)
-        .unwrap_err();
+    let error = Workspace::read(&root).unwrap().plan(&captured).unwrap_err();
     assert!(error.contains("linked checkout changed"), "{error}");
 }

@@ -78,19 +78,8 @@ fn execute_with(
     ] {
         env.push((name.into(), build.display().to_string()));
     }
-    let explicit_scope = options
-        .args
-        .iter()
-        .take_while(|arg| arg.as_str() != "--")
-        .any(|arg| {
-            arg == "-p"
-                || arg == "--package"
-                || arg.starts_with("--package=")
-                || (arg.starts_with("-p") && arg.len() > 2)
-                || arg == "--workspace"
-        });
     let mut args = options.args.clone();
-    if !explicit_scope {
+    if !crate::select::names_packages(&args) {
         args.insert(0, "--workspace".into());
     }
     run.nextest_with(

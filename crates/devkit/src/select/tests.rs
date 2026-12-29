@@ -39,7 +39,8 @@ fn narrowed(
     args: &[String],
     narrowing: &Narrowing,
 ) -> Result<(Vec<String>, bool), String> {
-    nextest_args(root, args, narrowing).map(|narrowed| (narrowed.args, narrowed.unchanged))
+    nextest_args(root, &Tree::observe(root), args, narrowing)
+        .map(|narrowed| (narrowed.args, narrowed.unchanged))
 }
 
 fn no_functions(_: &str, _: &Package) -> Option<BTreeSet<String>> {
@@ -224,7 +225,8 @@ fn packages_to_build_follow_reverse_dependencies_only_for_production_changes() {
     };
     let built = |selection: Selection| {
         workspace
-            .packages_to_build(&selection)
+            .build_scope(&selection)
+            .0
             .map(|set| set.into_iter().collect::<Vec<_>>())
     };
     assert_eq!(
@@ -375,10 +377,10 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     assert_ne!(Some(captured.base()), source.head.as_deref());
     git_ok(root, &["branch", "-f", "baseline", "HEAD"]);
     let workspace = Workspace::read(root).unwrap();
-    assert!(workspace.changed("baseline").unwrap().is_empty());
+    assert!(changed(root, "baseline").unwrap().is_empty());
     assert_eq!(captured.files(), ["base/src/lib.rs"]);
     assert_eq!(
-        workspace.affected(&captured).unwrap(),
+        workspace.plan(&captured).unwrap().selection,
         tests(&["base"], &[], &[], &[])
     );
 
@@ -386,7 +388,7 @@ fn diff_includes_commits_index_working_files_untracked_and_both_sides_of_renames
     std::fs::write(root.join("base/src/main.rs"), "fn main() {}\n").unwrap();
     assert!(
         workspace
-            .affected(&captured)
+            .plan(&captured)
             .unwrap_err()
             .contains("checkout changed")
     );
@@ -673,11 +675,11 @@ fn test_only_modules_select_their_package_without_dependents() {
     }
     let workspace = Workspace::read(root).unwrap();
     assert_eq!(
-        workspace.packages_to_build(&after_change("core/src/tests.rs")),
+        workspace.build_scope(&after_change("core/src/tests.rs")).0,
         Some(["core".to_owned()].into())
     );
     assert_eq!(
-        workspace.packages_to_build(&after_change("core/src/parse.rs")),
+        workspace.build_scope(&after_change("core/src/parse.rs")).0,
         Some(["core".to_owned(), "user".to_owned()].into())
     );
 }
@@ -895,18 +897,34 @@ fn a_moving_base_cannot_widen_the_recorded_plan_after_package_selection() {
     git_ok(root, &["branch", "comparison"]);
     write("b/src/lib.rs", "pub fn b() {}");
     commit();
-    let tree = Tree::observe(root);
-    let comparison = Changes::capture(root, "comparison", &tree).unwrap();
-    let plan = Workspace::read(root).unwrap().plan(&comparison).unwrap();
-    assert_eq!(plan.build, Some(["b".to_string()].into()));
+    let mut run = crate::Run::unrecorded("fixture", "test", &[]);
+    run.root = root.into();
+    run.tree = Tree::observe(root);
+    let base = git(root, &["rev-parse", "comparison"]).unwrap();
+    let selected = run
+        .select_tests(
+            "test",
+            crate::Nextest {
+                args: files(&["--base", "comparison"]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        selected.comparison().unwrap().plan.build,
+        Some(["b".to_string()].into())
+    );
     git_ok(root, &["branch", "-f", "comparison", "HEAD~2"]);
-    let selected = nextest_args(
-        root,
-        &files(&["-p", "b", "--base", "comparison"]),
-        &Narrowing::default(),
-    )
-    .unwrap();
-    assert_eq!(selected.plan.unwrap().base, comparison.base());
+    // Stop at setup. The execution record must still describe the build of b.
+    let result = run.run_selected(&selected, |_| Err("stop before cargo".into()));
+    assert_eq!(result.unwrap_err().to_string(), "stop before cargo");
+    let recorded = &run.selections[0];
+    assert_eq!(recorded["changes"]["base"], base.trim());
+    assert_eq!(recorded["changes"]["packages"], serde_json::json!(["b"]));
+    assert_eq!(
+        recorded["arguments"],
+        serde_json::json!(["-E", "rdeps(=b)", "-p", "b"])
+    );
 }
 
 #[test]

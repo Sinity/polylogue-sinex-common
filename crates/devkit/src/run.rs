@@ -314,6 +314,12 @@ impl Tree {
     }
 }
 
+#[derive(Debug)]
+enum BuildOutcome {
+    Passed,
+    TestsFailed,
+}
+
 /// How [`Run::nextest`] runs the tests.
 #[derive(Debug, Default, Clone)]
 pub struct Nextest {
@@ -330,6 +336,25 @@ pub struct Nextest {
     pub allow_no_tests: bool,
     /// Where to copy the run's JUnit report, also when tests fail.
     pub junit: Option<PathBuf>,
+}
+
+/// The resolved arguments and comparison shared by product setup, execution
+/// and history. Products may adjust Cargo features and package scope before
+/// running, without passing a branch name back to the selector.
+pub struct SelectedTests {
+    name: String,
+    pub options: Nextest,
+    comparison: Option<crate::select::Comparison>,
+    unchanged: bool,
+    failed_run: Option<i64>,
+    failed: Option<std::collections::BTreeSet<junit::FailedTest>>,
+    rerun: bool,
+}
+
+impl SelectedTests {
+    pub fn comparison(&self) -> Option<&crate::select::Comparison> {
+        self.comparison.as_ref()
+    }
 }
 
 /// One xtask invocation: its steps, test outcomes and diagnostics.
@@ -522,7 +547,7 @@ impl Run {
             .envs(env.iter().cloned());
         self.step(name, |run| {
             command.current_dir(&run.root);
-            run.capture_cargo_json(name, &mut command, None)
+            run.capture_cargo_json(name, &mut command, None).map(|_| ())
         })
     }
 
@@ -534,26 +559,16 @@ impl Run {
     /// succeeds without building. When DEVKIT_JUNIT_DIR is set, each
     /// invocation leaves its own report in that job directory, including
     /// test failures. Nested tests inherit neither the destination nor the
-    /// merge-check narrowing.
+    /// merge-check narrowing. Checks and isolated retries keep running after
+    /// reported test failures so callers can finish validation. Only finish()
+    /// returns exit 100, and only if those failures are the sole error.
     pub fn nextest(&mut self, name: &str, options: &Nextest) -> Result {
-        self.nextest_with_setup(name, options, |_| Ok(Vec::new()))
-    }
-
-    /// Like `nextest`, with fixture setup after a nonempty selection. The
-    /// returned environment is used for both the build and the test run.
-    /// The caller maintains and owns the lifetime of the services it starts.
-    pub fn nextest_with_setup(
-        &mut self,
-        name: &str,
-        options: &Nextest,
-        setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
-    ) -> Result {
         self.nextest_with(
             name,
             options,
             crate::cargo_command,
             &["nextest", "run"],
-            setup,
+            |_| Ok(Vec::new()),
         )
     }
 
@@ -565,35 +580,74 @@ impl Run {
         prefix: &[&str],
         setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
     ) -> Result {
+        let selected = self.select_tests(name, options.clone())?;
+        self.execute_tests(&selected, cargo, prefix, setup)
+    }
+
+    /// Resolve selectors before any product step needs the changed files or packages.
+    pub fn select_tests(&mut self, name: &str, mut options: Nextest) -> Result<SelectedTests> {
         #[cfg(feature = "pg")]
         crate::pg::Server::prepare_run(&options.env);
-        let (args, failed_run) = crate::select::take_failed(&options.args)?;
-        let failed = failed_run.map(|run| self.failed_in(run)).transpose()?;
-        let narrowing = crate::select::Narrowing {
-            failed: failed.clone(),
-            base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
-            rerun: env::var_os(TEST_RERUN_ENV)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
-        };
-        // A computed selection can name only ignored tests (a fixture another
-        // test starts); running none of them is then the right outcome.
-        let allow_no_tests =
-            options.allow_no_tests || narrowing.base.is_some() || narrowing.rerun.is_some();
-        let narrowed = self.step(&format!("{name} selection"), |run| {
-            Ok(crate::select::nextest_args(&run.root, &args, &narrowing)?)
-        })?;
-        let selected_args = narrowed.args;
+        self.step(&format!("{name} selection"), |run| {
+            let (args, failed_run) = crate::select::take_failed(&options.args)?;
+            let failed = failed_run.map(|id| run.failed_in(id)).transpose()?;
+            let narrowing = crate::select::Narrowing {
+                failed,
+                base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
+                rerun: env::var_os(TEST_RERUN_ENV)
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from),
+            };
+            let narrowed = crate::select::nextest_args(&run.root, &run.tree, &args, &narrowing)?;
+            options.args = narrowed.args;
+            options.allow_no_tests = failed_run.is_none()
+                && (options.allow_no_tests
+                    || narrowing.base.is_some()
+                    || narrowing.rerun.is_some());
+            Ok(SelectedTests {
+                name: name.into(),
+                options,
+                comparison: narrowed.comparison,
+                unchanged: narrowed.unchanged,
+                failed_run,
+                failed: narrowing.failed,
+                rerun: narrowing.rerun.is_some(),
+            })
+        })
+    }
+
+    /// Run exactly this selection. Setup is skipped for an empty comparison.
+    pub fn run_selected(
+        &mut self,
+        selected: &SelectedTests,
+        setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
+    ) -> Result {
+        self.execute_tests(selected, crate::cargo_command, &["nextest", "run"], setup)
+    }
+
+    fn execute_tests(
+        &mut self,
+        selected: &SelectedTests,
+        cargo: impl FnOnce() -> Command,
+        prefix: &[&str],
+        setup: impl FnOnce(&mut Self) -> Result<Vec<(String, String)>>,
+    ) -> Result {
+        let options = &selected.options;
+        let name = selected.name.as_str();
+        let selected_args = &options.args;
+        if let Some(comparison) = selected.comparison() {
+            comparison.changes.verify_source()?;
+        }
         self.selections.push(serde_json::json!({
             "stage": name,
             "arguments": selected_args,
-            "changes": narrowed.plan.as_ref().map(crate::select::Plan::to_json),
-            "rerun_reports": narrowing.rerun.is_some(),
-            "failed_run": failed_run,
+            "changes": selected.comparison().map(|diff| diff.plan.to_json()),
+            "rerun_reports": selected.rerun,
+            "failed_run": selected.failed_run,
             "linked_common": crate::local_link::linked(&self.root),
             "environment": environment_digest(env::vars_os()),
         }));
-        if narrowed.unchanged {
+        if selected.unchanged {
             return self.step(name, |_| Ok(()));
         }
         let mut env = options.env.clone();
@@ -646,14 +700,14 @@ impl Run {
         if !fail_fast_chosen {
             test.arg("--no-fail-fast");
         }
-        test.arg(if allow_no_tests {
+        test.arg(if options.allow_no_tests {
             "--no-tests=pass"
         } else {
             "--no-tests=fail"
         })
         .arg("--tool-config-file")
         .arg(format!("devkit:{}", config.display()))
-        .args(&selected_args)
+        .args(selected_args)
         .envs(env)
         .env_remove(JUNIT_DIR)
         .env_remove(TEST_BASE_ENV)
@@ -664,6 +718,7 @@ impl Run {
         self.announce(&build_name);
         let began = Instant::now();
         let mut build_finished = None;
+        let start = self.tests.len();
         let result = self.capture_cargo_json(&build_name, &mut test, Some(&mut build_finished));
         let result = if let Some(finished) = build_finished {
             self.record_step(&build_name, finished.duration_since(began), Ok(()))?;
@@ -672,10 +727,27 @@ impl Run {
             if let Some(listing) = listing {
                 self.record_step(&format!("{name} listing"), listing, Ok(()))?;
             }
-            self.record_step(name, elapsed - listing.unwrap_or_default(), result)
+            let duration = elapsed - listing.unwrap_or_default();
+            if matches!(result, Ok(BuildOutcome::TestsFailed)) {
+                // A failed test stage doesn't imply a failed validation stage.
+                self.stages.push(Stage {
+                    name: name.into(),
+                    duration,
+                    ok: false,
+                });
+                result
+            } else {
+                self.record_step(name, duration, result)
+            }
         } else {
-            self.record_step(&build_name, began.elapsed(), result)?;
-            Ok(())
+            let built = match result {
+                Ok(BuildOutcome::TestsFailed) => {
+                    Err("nextest failed before a successful build".into())
+                }
+                other => other,
+            };
+            self.record_step(&build_name, began.elapsed(), built)?;
+            Ok(BuildOutcome::Passed)
         };
         let report = self.step(&format!("{name} report"), |run| {
             let xml = fs::read_to_string(&junit)
@@ -688,15 +760,39 @@ impl Run {
             }
             let outcomes = junit::outcomes(&xml)
                 .map_err(|error| format!("invalid test report at {}: {error}", junit.display()))?;
+            if selected.failed_run.is_some()
+                && !outcomes.iter().any(|test| {
+                    matches!(
+                        test.status,
+                        TestStatus::Passed | TestStatus::Flaky | TestStatus::Failed
+                    )
+                })
+            {
+                return Err("--failed did not run any requested test".into());
+            }
+            // Only a completed test run can leave validation to the caller.
+            // A runner fault, missing report or failed validation is never retryable.
+            if matches!(result, Ok(BuildOutcome::TestsFailed)) {
+                if !outcomes
+                    .iter()
+                    .any(|test| test.status == TestStatus::Failed)
+                {
+                    return Err("nextest reported failure without a failed case".into());
+                }
+                if run.command == "check" || selected.rerun {
+                    run.tests.extend(outcomes);
+                    run.test_reported = true;
+                    return Ok(());
+                }
+            }
             run.report_tests(outcomes)
         });
         drop(temp);
-        if let (Some(failed), Some(run)) = (&failed, failed_run) {
+        if let (Some(failed), Some(run)) = (&selected.failed, selected.failed_run) {
             let gone: Vec<String> = failed
                 .iter()
                 .filter(|(binary, name)| {
-                    !self
-                        .tests
+                    !self.tests[start..]
                         .iter()
                         .any(|test| test.binary == *binary && test.name == *name)
                 })
@@ -709,6 +805,9 @@ impl Run {
                     gone.join(", ")
                 );
             }
+        }
+        if let Some(comparison) = selected.comparison() {
+            comparison.changes.verify_source()?;
         }
         result.and(report)
     }
@@ -779,7 +878,7 @@ impl Run {
         stage: &str,
         command: &mut Command,
         build_finished: Option<&mut Option<Instant>>,
-    ) -> Result {
+    ) -> Result<BuildOutcome> {
         self.builds.push(Build {
             stage: stage.to_owned(),
             ..Build::default()
@@ -791,6 +890,7 @@ impl Run {
     #[cfg(all(test, feature = "history"))]
     pub(crate) fn cargo_like(&mut self, command: &mut Command) -> Result {
         self.capture_build(command, None, Duration::from_secs(60))
+            .map(|_| ())
     }
 
     fn capture_build(
@@ -798,7 +898,8 @@ impl Run {
         command: &mut Command,
         build_finished: Option<&mut Option<Instant>>,
         idle: Duration,
-    ) -> Result {
+    ) -> Result<BuildOutcome> {
+        let nextest = build_finished.is_some();
         if self.json_result {
             command.env_remove(RESULT_ENV);
         }
@@ -857,7 +958,10 @@ impl Run {
         // command left behind can hold the stream open, so not for long.
         let errors = errors.and_then(|text| text.recv_timeout(Duration::from_secs(2)).ok());
         if status.success() {
-            return Ok(());
+            return Ok(BuildOutcome::Passed);
+        }
+        if nextest && status.code() == Some(100) && self.errors() == errors_before {
+            return Ok(BuildOutcome::TestsFailed);
         }
         let mut failure = format!("`{}` exited with {status}", describe(command));
         // Nextest's 100 means tests failed; the report says which. Recorded
@@ -976,6 +1080,12 @@ impl Run {
             self.tree.observation_error = Some(reason.into());
             self.failure.get_or_insert_with(|| reason.into());
         }
+        let failed_tests = self.count(TestStatus::Failed);
+        let tests_only = self.failure.is_none() && failed_tests > 0 && self.errors() == 0;
+        if failed_tests > 0 {
+            self.failure
+                .get_or_insert_with(|| format!("{failed_tests} reported tests failed"));
+        }
         let elapsed = self.clock.elapsed();
         if let Some(cache) = self.cache.take() {
             cache.report();
@@ -1028,7 +1138,9 @@ impl Run {
                 return ExitCode::FAILURE;
             }
         }
-        if self.failure.is_some() {
+        if tests_only {
+            ExitCode::from(100)
+        } else if self.failure.is_some() {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
