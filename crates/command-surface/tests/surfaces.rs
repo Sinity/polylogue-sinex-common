@@ -731,3 +731,156 @@ async fn native_codes_belong_only_to_the_accepting_operation_and_static_codes_ke
         }
     }
 }
+
+#[tokio::test]
+async fn the_daemon_advertises_the_same_record_contract_as_the_unbound_client() {
+    let client = declarations().finish();
+    let descriptions = serde_json::to_value(client.descriptions()).unwrap();
+    let tools = client.mcp_tools();
+    let record = &descriptions[1];
+    assert_eq!(record["name"], "record");
+    assert_eq!(record["command"], json!(["record"]));
+    assert_eq!(record["http_route"], "/v1/record");
+    assert_eq!(record["access"], "write");
+    assert_eq!(record["tool"], "write");
+    assert_eq!(record["inputSchema"]["required"], json!(["text"]));
+    assert_eq!(
+        record["outputSchema"]["properties"]["rows"]["items"]["type"],
+        "string"
+    );
+    assert_eq!(tools[1]["name"], "example_write");
+    let schema = &tools[1]["inputSchema"];
+    assert_eq!(schema["required"], json!(["operation", "arguments"]));
+    assert_eq!(
+        schema["properties"]["operation"]["enum"],
+        json!(["read", "record"])
+    );
+    assert_eq!(
+        schema["properties"]["arguments"]["properties"],
+        json!({"text": {"type": "string"}, "wait": {"type": "boolean"}})
+    );
+
+    let (daemon, _) = table();
+    daemon.check_bound().unwrap();
+    let listing = daemon
+        .http(
+            http::Request::get("/v1/commands").body(vec![]).unwrap(),
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(listing.status(), 200);
+    assert_eq!(
+        serde_json::from_slice::<Value>(listing.body()).unwrap(),
+        descriptions
+    );
+    assert_eq!(daemon.mcp_tools(), tools);
+}
+
+#[tokio::test]
+async fn proxy_and_author_aware_clients_agree_on_record_admission_and_result() {
+    let client = declarations().finish();
+    // An explicit ID denotes the same call even when the proxy cannot identify its author.
+    let call = json!({
+        "operation": "record", "arguments": {"text": "001"},
+        "request_id": "record-1", "format": "json", "deadline": null
+    });
+    let proxy = client
+        .parse_mcp_proxy_call("example_write", call.clone())
+        .unwrap();
+    let direct = client
+        .parse_mcp_call_as("example_write", call, &Author::UnidentifiedAgent)
+        .unwrap();
+    let cli = client
+        .parse_cli(
+            &["record", "--text", "001", "--json", "--deadline", "none"].map(str::to_string),
+            "record-1",
+        )
+        .unwrap()
+        .request;
+    assert_eq!(proxy, cli);
+    assert_eq!(direct, cli);
+
+    let mut daemon = OperationTable::new(client.clone());
+    let writes = Arc::new(AtomicU64::new(0));
+    let handler = |write| Sample {
+        writes: writes.clone(),
+        active: Arc::default(),
+        write,
+    };
+    daemon.bind("read", handler(false)).unwrap();
+    assert_eq!(
+        daemon.check_bound().unwrap_err(),
+        Failure::new(
+            FailureKind::NotConfigured,
+            "declared operations have no handler: record"
+        )
+    );
+    let missing = daemon
+        .call(proxy.clone(), Via::Mcp, CancellationToken::new())
+        .await;
+    assert_eq!(
+        missing.outcome,
+        Outcome::Error(Failure::new(
+            FailureKind::NotFound,
+            "unknown operation record"
+        ))
+    );
+
+    daemon.bind("record", handler(true)).unwrap();
+    daemon.check_bound().unwrap();
+    let refused = daemon
+        .call(direct.clone(), Via::Mcp, CancellationToken::new())
+        .await;
+    assert_eq!(
+        refused.outcome,
+        Outcome::Error(Failure::new(
+            FailureKind::Refused,
+            "record needs write access"
+        ))
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+
+    // Dispatch the write once. Both client renderers receive the same daemon answer.
+    let answer = daemon
+        .call_as(
+            proxy.clone(),
+            Via::Mcp,
+            Caller::default().with_access(Access::Write),
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        answer.outcome,
+        Outcome::Ok(json!({"rows":["001"], "committed":1}))
+    );
+    client.validate_answer("record", &answer).unwrap();
+    for answer in [missing, refused, answer] {
+        let mut direct_result = client.mcp_result(Some(&direct), answer.clone());
+        let proxy_result = mcp_tool_result(proxy.format, String::new(), &answer);
+        for result in [&direct_result, &proxy_result] {
+            assert_eq!(result["isError"], answer.is_error());
+            assert_eq!(
+                serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap())
+                    .unwrap(),
+                result["structuredContent"]
+            );
+        }
+        // Only the declaration renderer measures the text it builds.
+        assert!(
+            direct_result["structuredContent"]
+                .as_object_mut()
+                .unwrap()
+                .remove("used_tokens")
+                .is_some()
+        );
+        assert_eq!(
+            direct_result["structuredContent"],
+            proxy_result["structuredContent"]
+        );
+        assert_eq!(
+            proxy_result["structuredContent"],
+            serde_json::to_value(answer).unwrap()
+        );
+    }
+}

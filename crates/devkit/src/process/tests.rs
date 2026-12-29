@@ -17,26 +17,61 @@ fn failed_spawn_and_failed_child_are_reported() {
     let mut child = Process::start(Command::new("sh").args(["-c", "exit 7"])).unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(7));
 }
+
+#[cfg(target_os = "linux")]
 #[test]
-fn stopping_process_stops_its_descendants() {
-    let dir = tempfile::tempdir().unwrap();
-    let pid = dir.path().join("pid");
+fn stop_kills_a_stubborn_group_with_a_full_stderr_pipe() {
+    use std::os::fd::AsRawFd;
+    use std::process::Stdio;
+
+    let (reader, writer) = io::pipe().unwrap();
+    let fd = reader.as_raw_fd();
+    // SAFETY: reader owns this live pipe descriptor throughout the test.
+    let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    assert!(capacity > 0);
     let mut child = Process::start(
         Command::new("sh")
-            .args(["-c", "sleep 300 & echo $! > \"$1\"; wait", "sh"])
-            .arg(&pid),
+            .args([
+                "-c",
+                r#"trap '' TERM; head -c "$1" /dev/zero >&2 & exec sleep 30"#,
+                "sh",
+            ])
+            .arg((i64::from(capacity) * 2).to_string())
+            .stderr(writer),
     )
     .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !pid.exists() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let descendant = fs::read_to_string(pid).unwrap();
+    crate::wait::until("grandchild to fill stderr", || {
+        let mut queued: libc::c_int = 0;
+        // SAFETY: FIONREAD writes one integer to the supplied pointer.
+        assert_eq!(unsafe { libc::ioctl(fd, libc::FIONREAD, &mut queued) }, 0);
+        queued == capacity
+    });
+
+    let mut unrelated = Command::new("cat")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     child.stop().unwrap();
     child.stop().unwrap();
-    let stat = fs::read_to_string(format!("/proc/{}/stat", descendant.trim()));
-    assert!(stat.is_err() || stat.unwrap().split_whitespace().nth(2) == Some("Z"));
+    assert!(unrelated.try_wait().unwrap().is_none());
+    // wait closes cat's stdin, so only a clean EOF should end it.
+    assert!(unrelated.wait().unwrap().success());
+    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    assert!(!Path::new(&format!("/proc/{}", child.id())).exists());
+    // No reader has made space for the second half. HUP requires every
+    // inherited writer to close, including the blocked grandchild.
+    let mut event = libc::pollfd {
+        fd,
+        events: 0,
+        revents: 0,
+    };
+    crate::wait::until("all stderr writers to close", || {
+        // SAFETY: event is one writable pollfd and the timeout is zero.
+        let result = unsafe { libc::poll(&mut event, 1, 0) };
+        assert!(result >= 0);
+        event.revents & libc::POLLHUP != 0
+    });
 }
 
 #[test]
