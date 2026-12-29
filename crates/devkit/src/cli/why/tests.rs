@@ -259,3 +259,20 @@ fn a_run_nobody_named_says_which_job_it_belongs_to() {
     assert!(!named.contains("no run was named"), "{named}");
     assert!(named.contains("run by job job-1"), "{named}");
 }
+
+#[test]
+fn a_failure_after_the_tests_names_the_validation_and_keeps_the_failed_cases() {
+    let store = store_with("failed", "[]", Some("input readers: missing reader"));
+    store.connection().execute_batch(
+        "UPDATE runs SET command='check' WHERE id=7;
+         INSERT INTO stages VALUES (7,0,'test',50,0),(7,1,'test report',1,1),(7,2,'input readers',1,0);
+         INSERT INTO test_binaries VALUES (1,'engine');
+         INSERT INTO test_names VALUES (1,'writes');
+         INSERT INTO test_results(run,binary,name,status,duration_ms) VALUES (7,1,1,'failed',4);"
+    ).unwrap();
+    let answer = diagnose(&store);
+    assert_eq!(answer["kind"], "check");
+    assert_eq!(answer["stage"], "input readers");
+    assert!(answer["cause"].as_str().unwrap().contains("missing reader"));
+    assert_eq!(answer["failed_tests"][0]["name"], "writes");
+}

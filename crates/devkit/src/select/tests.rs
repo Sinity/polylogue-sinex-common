@@ -957,3 +957,105 @@ fn explicit_failed_tests_cannot_pass_on_an_unchanged_checkout() {
     };
     assert!(narrowed(root, &files(&["--base", "HEAD"]), &narrowing).is_err());
 }
+
+#[test]
+fn isolated_failures_keep_the_workspace_builds_unified_features() {
+    use crate::{Nextest, Run, TestStatus};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    for (name, deps, source) in [
+        (
+            "shared",
+            "[features]\nstrict=[]",
+            "pub const STRICT: bool = cfg!(feature=\"strict\");",
+        ),
+        (
+            "producer",
+            "[dev-dependencies]\nshared={path='../shared',features=['strict']}",
+            "",
+        ),
+        (
+            "consumer",
+            "[dependencies]\nshared={path='../shared'}",
+            "#[test] fn sensitive() { assert!(!shared::STRICT); }",
+        ),
+    ] {
+        let member = root.join(name);
+        fs::create_dir_all(member.join("src")).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n{deps}\n"),
+        )
+        .unwrap();
+        fs::write(member.join("src/lib.rs"), source).unwrap();
+    }
+    let manifest = "[workspace]\nmembers=['shared','producer','consumer']\nresolver='3'\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::write(root.join(".gitignore"), "/Cargo.lock\n/target/\n").unwrap();
+    git_ok(&root, &["init", "-q"]);
+    git_ok(&root, &["add", "."]);
+    git_ok(
+        &root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("{manifest}# workspace change\n"),
+    )
+    .unwrap();
+
+    let execute = |args, junit| {
+        let mut run = Run::unrecorded("fixture", "check", &[]);
+        run.root = root.clone();
+        run.tree = Tree::observe(&root);
+        run.nextest(
+            "test",
+            &Nextest {
+                args,
+                env: vec![(
+                    "CARGO_TARGET_DIR".into(),
+                    root.join("target").display().to_string(),
+                )],
+                junit,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        run.tests
+            .iter()
+            .find(|t| t.name == "sensitive")
+            .unwrap()
+            .status
+    };
+    let report = dir.path().join("failed.xml");
+    let args = files(&["--offline", "--tests"]);
+    assert_eq!(
+        execute(files(&["--offline", "-p", "consumer"]), None),
+        TestStatus::Passed
+    );
+    assert_eq!(
+        execute(
+            files(&["--offline", "--tests", "--workspace"]),
+            Some(report.clone())
+        ),
+        TestStatus::Failed
+    );
+    let retry = Narrowing {
+        base: Some("HEAD".into()),
+        rerun: Some(report),
+        failed: None,
+    };
+    let (alone, empty) = narrowed(&root, &args, &retry).unwrap();
+    assert!(!empty);
+    assert_eq!(execute(alone, None), TestStatus::Failed);
+}
