@@ -96,7 +96,8 @@ locked dependency graph. Use `lint` for formatting and strict Clippy,
 and `build` to produce binaries. The profiling profile keeps debug symbols.
 The shell links with mold, keeps frame pointers and uses an available
 sccache server, which every Git worktree shares, for units without SQLx
-externs. Run
+externs. With a client older than 0.23 or an unknown version, the shell
+leaves the wrapper off and builds locally. Run
 `nix develop .#format -c cargo fmt --all` to format without building.
 
 `cargo xtask gen --check` compares generated files without rewriting them.

@@ -25,6 +25,8 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/rust
+      - name: Check compiler cache selection and wrapper
+        run: nix build --no-link --no-update-lock-file .#checks.x86_64-linux.compiler-cache
       - name: Check the workspace and service fixtures
         env:
           DEVKIT_JUNIT_DIR: ${{ runner.temp }}/junit
