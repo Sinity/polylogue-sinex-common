@@ -1139,6 +1139,8 @@ impl Run {
                 return ExitCode::FAILURE;
             }
         }
+        #[cfg(feature = "history")]
+        let tests_only = tests_only && crate::process::ending_signal().is_none();
         if tests_only {
             ExitCode::from(100)
         } else if self.failure.is_some() {

@@ -1,4 +1,4 @@
-//! Owned service process groups and source changes for development commands.
+//! Owned service process groups and checkout locks for development commands.
 use signal_hook::{
     consts::{SIGINT, SIGTERM},
     iterator::Signals,
