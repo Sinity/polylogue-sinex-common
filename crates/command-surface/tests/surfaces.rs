@@ -745,7 +745,7 @@ async fn the_daemon_advertises_the_same_record_contract_as_the_unbound_client() 
     assert_eq!(record["tool"], "write");
     assert_eq!(record["inputSchema"]["required"], json!(["text"]));
     assert_eq!(
-        record["outputSchema"]["properties"]["rows"]["items"]["type"],
+        record["outputSchema"]["$defs"]["Rows"]["properties"]["rows"]["items"]["type"],
         "string"
     );
     assert_eq!(tools[1]["name"], "example_write");

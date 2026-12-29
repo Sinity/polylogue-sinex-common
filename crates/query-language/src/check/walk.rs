@@ -222,7 +222,7 @@ impl Checker<'_> {
                 }
                 ConditionKind::Not { condition } => self.condition(condition, scope)?,
                 ConditionKind::Match { field, value } => {
-                    self.check_match(scope, field, value, span)?
+                    self.check_match(scope, field, value, start)?
                 }
                 ConditionKind::Compare { left, op, right } => {
                     self.expression(left, scope, Place::Condition, start)?;

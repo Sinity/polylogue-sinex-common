@@ -344,7 +344,8 @@ fn parse_internal(
         at: 0,
         text,
         catalog,
-        check: Checker::for_text(catalog, text, capture_types, pattern),
+        check: Checker::for_text(catalog, text, capture_types),
+        pattern,
     };
     let (query, _) = p.relation(None)?;
     if p.peek().is_some() {
@@ -365,6 +366,7 @@ struct Parser<'a> {
     catalog: &'a Catalog,
     /// The type rules, applied to each node as it is built.
     check: Checker<'a>,
+    pattern: fn(&str, &str) -> Pattern,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<&Token> {
@@ -1154,15 +1156,8 @@ impl Parser<'_> {
         } else {
             field
         };
-        self.check.check_match(
-            scope,
-            field,
-            &mut value,
-            Span {
-                start,
-                end: self.end(),
-            },
-        )?;
+        self.check_pattern(scope, field, &value, start)?;
+        self.check.check_match(scope, field, &mut value, start)?;
         Ok(self.cond(
             start,
             ConditionKind::Match {
@@ -1170,6 +1165,77 @@ impl Parser<'_> {
                 value,
             },
         ))
+    }
+    // A scalar in a programmatically built tree is data. Only the
+    // spelling the author typed can be an ambiguous pattern.
+    fn check_pattern(
+        &self,
+        scope: &Scope,
+        field: &str,
+        value: &Value,
+        start: usize,
+    ) -> Result<(), Error> {
+        let span = Span {
+            start,
+            end: self.end(),
+        };
+        let values = match value {
+            Value::Set { values } => values.as_slice(),
+            scalar => std::slice::from_ref(scalar),
+        };
+        if let Some(text) = values.iter().find_map(star_pattern)
+            && let Some(spec) = self.check.scope_field(scope, field)
+            && spec.values.is_empty()
+            && matches!(
+                spec.kind,
+                FieldKind::Text | FieldKind::Exact | FieldKind::Substring | FieldKind::Subtree
+            )
+        {
+            use crate::format::quote;
+            let literal = format!("{field}:{}", quote(text));
+            let error = Error::new(
+                ErrorKind::BadValue,
+                format!("unquoted `*` in `{field}:` is ambiguous"),
+                start,
+            )
+            .length(span.end.saturating_sub(start))
+            .hint(format!("For a literal star write {literal}"));
+            let target = if self.check.native_field(scope, field) {
+                (self.pattern)(&scope.unit, field)
+            } else {
+                Pattern::Scalar
+            };
+            if matches!(target, Pattern::LiteralOnly) {
+                return Err(error.hint(format!(
+                    "This field does not support patterns. For a literal star write {literal}"
+                )));
+            }
+            let term = |value: &Value| {
+                let Some(text) = star_pattern(value) else {
+                    return format!("{field}:{}", value_surface(value));
+                };
+                // On a path ^ means a whole component, not a string prefix.
+                let predicate = match text.strip_suffix('*') {
+                    Some(prefix) if !prefix.contains('*') && spec.kind != FieldKind::Subtree => {
+                        format!("{field} ^ {}", quote(prefix))
+                    }
+                    _ => format!("glob({field}, {}) = true", quote(text)),
+                };
+                match target {
+                    Pattern::Exists(unit) => format!("exists {unit}({predicate})"),
+                    _ => predicate,
+                }
+            };
+            let predicate = match values {
+                [only] => term(only),
+                _ => format!(
+                    "({})",
+                    values.iter().map(term).collect::<Vec<_>>().join(" OR ")
+                ),
+            };
+            return Err(error.suggestion(self.replace(span, &predicate)));
+        }
+        Ok(())
     }
     /// `EXPR OP value`, `EXPR between A and B`, `EXPR in RANGE`, `EXPR in (QUERY)`.
     fn comparison(&mut self, scope: &Scope, start: usize) -> Result<Condition, Error> {
@@ -1946,7 +2012,17 @@ pub(crate) fn is_parameter_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_')
 }
-pub(crate) fn value_surface(value: &Value) -> String {
+fn star_pattern(value: &Value) -> Option<&str> {
+    match value {
+        Value::Scalar {
+            text,
+            quoted: false,
+        } if text.contains('*') => Some(text),
+        _ => None,
+    }
+}
+
+fn value_surface(value: &Value) -> String {
     match value {
         Value::Scalar { text, quoted: true } => {
             format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
