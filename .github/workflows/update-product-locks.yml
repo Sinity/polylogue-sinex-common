@@ -52,10 +52,18 @@ jobs:
       fail-fast: false
       matrix:
         product: [sinex, polylogue]
+    defaults:
+      run:
+        working-directory: product
     steps:
       - uses: actions/checkout@v4
         with:
+          path: common
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: Sinity/${{ matrix.product }}
+          path: product
           token: ${{ secrets.COMMON_BUMP_TOKEN }}
       - name: Continue the existing adoption branch
         run: |
@@ -67,54 +75,11 @@ jobs:
             if [ "$status" -ne 2 ]; then exit "$status"; fi
           fi
       - uses: cachix/install-nix-action@v31
-        if: ${{ hashFiles('flake.lock') != '' }}
-      - name: Move shared crates in every workspace lock to this commit
-        id: update
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-          COMMON_COMMIT: ${{ github.sha }}
-        run: |
-          if jq -e '.nodes.root.inputs.common' flake.lock >/dev/null; then
-            nix flake lock --override-input common "github:Sinity/polylogue-sinex-common/$COMMON_COMMIT"
-            jq -e --arg rev "$COMMON_COMMIT" '.nodes[.nodes.root.inputs.common].locked.rev == $rev' flake.lock
-          fi
-          locks=()
-          while IFS= read -r -d '' lock; do
-            manifest="${lock%Cargo.lock}Cargo.toml"
-            [ -f "$lock" ] && [ -f "$manifest" ] || continue
-            metadata=$(cargo metadata --manifest-path "$manifest" --format-version 1 --no-deps)
-            mapfile -t crates < <(jq -r '[.packages[].dependencies[]
-              | select(((.source // "") | split("#")[0]) == "git+https://github.com/Sinity/polylogue-sinex-common?branch=master")
-              | .name] | unique | .[]' <<<"$metadata")
-            [ "${#crates[@]}" -gt 0 ] || continue
-            locks+=("$lock")
-            # Keep all registry selections. A targeted Cargo update alone can
-            # change unrelated transitive dependencies even on a code-only bump.
-            source='git\+https://github\.com/Sinity/polylogue-sinex-common\?branch=master#'
-            if grep -Eq "${source}[0-9a-f]{40}" "$lock"; then
-              sed -i -E "s|($source)[0-9a-f]{40}|\1$COMMON_COMMIT|g" "$lock"
-              if cargo update --workspace --locked --manifest-path "$manifest"; then
-                continue
-              fi
-              git restore -- "$lock"
-            fi
-            args=()
-            for crate in "${crates[@]}"; do args+=(-p "$crate"); done
-            cargo update --manifest-path "$manifest" "${args[@]}" --precise "$COMMON_COMMIT"
-          done < <(git ls-files -z -- Cargo.lock '**/Cargo.lock')
-          if [ "${#locks[@]}" -eq 0 ]; then
-            echo "no workspace follows polylogue-sinex-common's master branch" >&2
-            exit 1
-          fi
-          {
-            echo "commit=$COMMON_COMMIT"
-            echo "short=${COMMON_COMMIT:0:9}"
-          } >>"$GITHUB_OUTPUT"
+      - name: Pin Common in the product checkout
+        run: bash ../common/.github/pin-product.sh
       - name: Publish the update without replacing caller changes
         env:
           GH_TOKEN: ${{ secrets.COMMON_BUMP_TOKEN }}
-          COMMON_COMMIT: ${{ steps.update.outputs.commit }}
-          COMMON_SHORT: ${{ steps.update.outputs.short }}
         run: |
           git add -u -- ':(glob)**/Cargo.lock' ':(glob)flake.lock'
           if git diff --cached --quiet; then
@@ -124,8 +89,8 @@ jobs:
             status=$?
             if [ "$status" -ne 1 ]; then exit "$status"; fi
           fi
-          title="Update polylogue-sinex-common to $COMMON_SHORT"
-          moved="workspace lock files to Sinity/polylogue-sinex-common@$COMMON_COMMIT"
+          title="Update polylogue-sinex-common to ${GITHUB_SHA:0:9}"
+          moved="workspace lock files to Sinity/polylogue-sinex-common@$GITHUB_SHA"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "$title"
           # A new pin is a new decision: a pull request marked ready for an

@@ -49,7 +49,12 @@ forward. Submit complete changes as soon as the focused
 checks justify them. Capacity belongs to the job runner. Leave corrected PRs
 ready so a push requeues the new head without a draft cycle. See [landing](../crates/devkit/README.md)
 for verification and reproduction. The scheduled `products` workflow resolves
-both product tips before linking to common master.
+both product tips, pins Common in their disposable checkouts using the same
+Cargo and Nix lock update as the adoption drafts, and runs each product's
+check. To exercise a caller change before adoption, dispatch
+`product-checks.yml` on the Common branch with a full commit as the
+`polylogue` or `sinex` input. Each omitted input selects that product's master.
+Only the adoption workflow publishes lock changes.
 
 For a change spanning common and a product, use the explicit
 [local linking command](../README.md#depending-on-this-repository).

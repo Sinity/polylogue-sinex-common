@@ -5,6 +5,13 @@ on:
   schedule:
     - cron: "43 1,7,13,19 * * *"
   workflow_dispatch:
+    inputs:
+      polylogue:
+        description: Polylogue commit (defaults to master)
+        type: string
+      sinex:
+        description: Sinex commit (defaults to master)
+        type: string
 
 permissions:
   contents: read
@@ -18,14 +25,20 @@ jobs:
       polylogue: ${{ steps.heads.outputs.polylogue }}
       sinex: ${{ steps.heads.outputs.sinex }}
     steps:
-      - name: Resolve master for each product
+      - name: Resolve each product once
         id: heads
+        env:
+          polylogue: ${{ inputs.polylogue }}
+          sinex: ${{ inputs.sinex }}
         run: |
           for product in polylogue sinex; do
-            head=$(git ls-remote --exit-code "https://github.com/Sinity/$product" refs/heads/master)
-            commit=${head%%$'\t'*}
+            commit=${!product}
+            if [[ -z "$commit" ]]; then
+              head=$(git ls-remote --exit-code "https://github.com/Sinity/$product" refs/heads/master)
+              commit=${head%%$'\t'*}
+            fi
             if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::Could not resolve Sinity/$product master to a commit"
+              echo "::error::Expected a full commit for Sinity/$product"
               exit 1
             fi
             printf '%s=%s\n' "$product" "$commit" >> "$GITHUB_OUTPUT"
@@ -62,9 +75,13 @@ jobs:
           test "$(git -C product rev-parse HEAD)" = "$PRODUCT_HEAD"
           echo "Testing $PRODUCT_HEAD against common $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: ./common/.github/actions/rust
-      - name: Link common and run the product checks
+      - name: Pin Common in the product checkout
+        working-directory: product
+        run: bash ../common/.github/pin-product.sh
+      - name: Check the pinned workspace
+        env:
+          # Match Polylogue's hosted check on machines without a hardware counter.
+          POLYLOGUE_MAY_NOT_COUNT_INSTRUCTIONS: "1"
         working-directory: product
         shell: nix develop --no-update-lock-file --command bash -eo pipefail {0}
-        run: |
-          cargo xtask link-common "$GITHUB_WORKSPACE/common"
-          cargo xtask check
+        run: cargo xtask check
