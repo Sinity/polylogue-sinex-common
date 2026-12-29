@@ -47,7 +47,7 @@ fn family(
     }
 }
 
-fn declarations() -> Arc<OperationDeclarations> {
+fn verbs() -> StepDeclarations {
     let mut steps = StepDeclarations::default();
     steps.declare::<Flag>("read", Access::Read, vec![]).unwrap();
     steps
@@ -68,6 +68,10 @@ fn declarations() -> Arc<OperationDeclarations> {
         .declare::<Flag>("wipe", Access::Write, vec![])
         .unwrap();
     steps.person_only("wipe").unwrap();
+    steps
+}
+
+fn tier_builder(steps: StepDeclarations) -> DeclarationsBuilder {
     let mut builder = OperationDeclarations::builder("example", Deadlines::default());
     builder
         .declare_tool(family("read", Access::Read, false, true, true))
@@ -107,7 +111,109 @@ fn declarations() -> Arc<OperationDeclarations> {
         .declare_argument_access("setting", "value", Access::Write, |value| !value.is_null())
         .unwrap();
     builder.set_tool_default("read", "rows").unwrap();
-    builder.finish()
+    builder
+}
+
+fn declarations() -> Arc<OperationDeclarations> {
+    tier_builder(verbs()).finish()
+}
+
+#[test]
+fn fresh_ids_only_for_calls_whose_writes_all_set_state() {
+    fn generate() -> String {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        format!("state-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    let mut steps = verbs();
+    for verb in ["tag", "untag"] {
+        steps.declare::<Flag>(verb, Access::Write, vec![]).unwrap();
+        steps.sets_state(verb).unwrap();
+    }
+    assert!(steps.sets_state("read").is_err());
+    assert!(steps.sets_state("missing").is_err());
+    let ordinary = tier_builder(steps.clone()).finish();
+    let mut builder = tier_builder(steps);
+    assert!(
+        builder
+            .state_request_ids("missing", |_| true, generate)
+            .is_err()
+    );
+    for operation in ["rows", "forget"] {
+        builder
+            .state_request_ids(operation, |_| true, generate)
+            .unwrap();
+    }
+    builder
+        .state_request_ids("setting", |args| args["value"] != "toggle", generate)
+        .unwrap();
+    let table = builder.finish();
+    let tag = json!({"verb":"tag"});
+    let untag = json!({"verb":"untag"});
+    let read = json!({"verb":"read"});
+    let note = json!({"verb":"note", "text":"example"});
+    let send = json!({"verb":"send", "text":"example"});
+    let rows = |steps: Value| json!({"operation":"rows","arguments":{"steps":steps}});
+    for http in [false, true] {
+        let parse = |call: Value| {
+            if http {
+                table.parse_http_call(call, &Author::Operator)
+            } else {
+                table.parse_mcp_call_as("example_act", call, &Author::Operator)
+            }
+            .unwrap()
+            .request_id
+        };
+        let first = parse(rows(json!([tag])));
+        let second = parse(rows(json!([untag])));
+        let third = parse(rows(json!([tag])));
+        assert_ne!(first, second);
+        assert_ne!(first, third);
+        for mut call in [
+            rows(json!([read, tag])),
+            rows(json!([untag])),
+            rows(json!([tag, untag])),
+            json!({"operation":"setting","arguments":{"value":"on"}}),
+            json!({"operation":"forget","arguments":{}}),
+        ] {
+            let id = parse(call.clone());
+            assert!(id.starts_with("state-"));
+            assert_ne!(parse(call.clone()), id);
+            call["request_id"] = json!(id);
+            assert_eq!(parse(call), id);
+        }
+        for call in [
+            rows(json!([])),
+            rows(json!([read])),
+            rows(json!([note])),
+            rows(json!([tag, note])),
+            rows(json!([send, tag])),
+            json!({"operation":"setting","arguments":{}}),
+            json!({"operation":"setting","arguments":{"value":"toggle"}}),
+        ] {
+            let old = ordinary
+                .parse_http_call(call.clone(), &Author::Operator)
+                .unwrap();
+            assert_eq!(parse(call.clone()), old.request_id);
+            assert_eq!(parse(call), old.request_id);
+        }
+    }
+    let proxy = |steps| {
+        table
+            .parse_mcp_proxy_call("example_act", rows(steps))
+            .unwrap()
+            .request_id
+    };
+    assert!(proxy(json!([tag])).starts_with("state-"));
+    assert_eq!(proxy(json!([note])), proxy(json!([note])));
+    assert!(proxy(json!([tag, note])).starts_with(DERIVED_REQUEST));
+    let implicit = rows(json!([tag]));
+    assert_eq!(
+        ordinary
+            .parse_mcp_call("example_act", implicit.clone())
+            .unwrap(),
+        ordinary.parse_mcp_call("example_act", implicit).unwrap()
+    );
 }
 
 fn tool<'a>(tools: &'a [Value], name: &str) -> &'a Value {

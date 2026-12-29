@@ -116,7 +116,7 @@ and tool declaration. `parse_mcp_call(name, arguments)` uses that declared tool
 family to decode the canonical request: it selects only a member operation,
 infers the operation for a single-row family or uses an explicitly declared
 family default, and preserves deadline, budget, cursor and format. An explicit
-request ID is kept. Without one the parser derives it from the author, tool,
+request ID is kept. By default the parser derives a missing ID from the author, tool,
 operation and arguments. `parse_mcp_call_as(name, arguments, author)` accepts
 the author computed by a transport; the two-argument `parse_mcp_call` uses the
 unidentified agent, matching MCP without caller information. Authenticated
@@ -523,7 +523,7 @@ measurements and which states they use.
 
 ## Retries
 
-An explicit `request_id` is kept unchanged. When an MCP call omits it, the
+An explicit `request_id` is kept unchanged. By default, when an MCP call omits it, the
 parser computes BLAKE3 from the computed author, full tool name, resolved
 operation and canonical JSON arguments. The four values are encoded as a
 canonical JSON tuple with the `command-surface-request` domain tag, keeping
@@ -532,6 +532,17 @@ change the ID; changing a value, author, tool or operation does. There is no
 time window. A deliberately repeated identical write supplies a fresh ID.
 The parser uses the existing `canonical-json` crate, so feature unification
 cannot change object ordering.
+
+A product can declare `state_request_ids(operation, predicate, generate)`.
+The predicate accepts only arguments whose direct writes set a state and
+succeed when repeated. Mark each such step
+with `StepDeclarations::sets_state(verb)`. When the predicate accepts a write
+and *every* writing step is marked, the parser generates a fresh ID. For example, tag,
+untag and tag again must apply all three changes. A note or send in the
+same call keeps the content ID for the entire call, so a retry cannot add
+a second note or send twice. Reads alone keep their content ID too.
+A proxy forwards a generated ID unchanged. To retry the same request
+explicitly, pass its ID.
 
 `parse_http_call(value, author)` uses the same rule and tool name as MCP;
 an operation without an MCP tool uses the product name in that position.

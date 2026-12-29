@@ -19,6 +19,7 @@ pub struct StepDeclaration {
     pub(crate) validate: fn(Value) -> Result<(), Failure>,
     pub(crate) access: Access,
     pub(crate) agents: bool,
+    sets_state: bool,
 }
 
 /// The verbs accepted by one operation's steps argument.
@@ -205,6 +206,7 @@ impl StepDeclarations {
             },
             access,
             agents: true,
+            sets_state: false,
         });
         Ok(())
     }
@@ -212,13 +214,26 @@ impl StepDeclarations {
     /// Mark a declared verb as one only a person runs: no MCP tool offers
     /// it, and a tool call holding it is refused.
     pub fn person_only(&mut self, verb: &str) -> Result<(), Failure> {
-        let entry = self
-            .verbs
+        self.named_mut(verb)?.agents = false;
+        Ok(())
+    }
+
+    /// Mark a write whose repetition sets the same state and succeeds.
+    /// The operation must also declare [`DeclarationsBuilder::state_request_ids`].
+    pub fn sets_state(&mut self, verb: &str) -> Result<(), Failure> {
+        let entry = self.named_mut(verb)?;
+        if entry.access == Access::Read {
+            return Err(bad_request(format!("{verb} is a read")));
+        }
+        entry.sets_state = true;
+        Ok(())
+    }
+
+    fn named_mut(&mut self, verb: &str) -> Result<&mut StepDeclaration, Failure> {
+        self.verbs
             .iter_mut()
             .find(|entry| entry.verb() == verb)
-            .ok_or_else(|| bad_request(format!("unknown step {verb:?}")))?;
-        entry.agents = false;
-        Ok(())
+            .ok_or_else(|| bad_request(format!("unknown step {verb:?}")))
     }
 
     fn named(&self, verb: &str) -> Result<&StepDeclaration, Failure> {
@@ -478,20 +493,38 @@ impl crate::operation::Forms {
             })
     }
 
-    pub(crate) fn call_access(&self, operation: &str, arguments: &Value) -> Access {
-        let given = self
-            .argument_access
+    fn argument_access(&self, operation: &str, arguments: &Value) -> Access {
+        self.argument_access
             .iter()
             .filter(|((row, argument), declared)| {
                 row == operation
                     && (declared.needs)(arguments.get(argument).unwrap_or(&Value::Null))
             })
-            .map(|(_, declared)| declared.access);
-        self.declared_steps(operation, arguments)
-            .map(StepDeclaration::access)
-            .chain(given)
+            .map(|(_, declared)| declared.access)
             .max()
             .unwrap_or(Access::Read)
+    }
+
+    pub(crate) fn call_access(&self, operation: &str, arguments: &Value) -> Access {
+        self.declared_steps(operation, arguments)
+            .map(StepDeclaration::access)
+            .fold(self.argument_access(operation, arguments), Access::max)
+    }
+
+    pub(crate) fn sets_state(&self, operation: &str, arguments: &Value) -> bool {
+        let mut writes = self
+            .description(operation)
+            .is_some_and(|row| row.spec.access > Access::Read)
+            || self.argument_access(operation, arguments) > Access::Read;
+        for step in self.declared_steps(operation, arguments) {
+            if step.access > Access::Read {
+                if !step.sets_state {
+                    return false;
+                }
+                writes = true;
+            }
+        }
+        writes
     }
 
     /// The first step of a request that no agent's tool offers.

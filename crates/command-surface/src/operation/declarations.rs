@@ -75,6 +75,12 @@ pub struct OperationDeclarations {
     renderers: Vec<Option<Renderer>>,
     pub(super) deadlines: Deadlines,
     failure_codes: BTreeMap<String, FailureKind>,
+    state_ids: BTreeMap<String, StateIds>,
+}
+
+struct StateIds {
+    predicate: fn(&Value) -> bool,
+    generate: fn() -> String,
 }
 type Renderer =
     Box<dyn Fn(Value, Option<TextStyle>) -> Result<Option<String>, Failure> + Send + Sync>;
@@ -104,12 +110,18 @@ impl OperationDeclarations {
                 }),
                 renderers: vec![],
                 deadlines,
+                state_ids: BTreeMap::new(),
                 failure_codes: BTreeMap::from([(
                     crate::DEADLINE_EXCEEDED.to_owned(),
                     FailureKind::Timeout,
                 )]),
             },
         }
+    }
+    pub(crate) fn state_request_id(&self, operation: &str, arguments: &Value) -> Option<String> {
+        let ids = self.state_ids.get(operation)?;
+        ((ids.predicate)(arguments) && self.forms.sets_state(operation, arguments))
+            .then(ids.generate)
     }
     pub fn product(&self) -> &str {
         &self.forms.product
@@ -235,6 +247,34 @@ impl OperationDeclarations {
 impl DeclarationsBuilder {
     pub fn finish(self) -> Arc<OperationDeclarations> {
         Arc::new(self.declarations)
+    }
+    /// Generate a fresh implicit HTTP or MCP ID for writes setting state.
+    /// Return true from `predicate` only for arguments whose direct writes
+    /// all set state and succeed when repeated. In step lists
+    /// every writing verb must also opt in with [`crate::StepDeclarations::sets_state`].
+    /// Reads, mixed calls and explicit retries keep their ordinary identities.
+    pub fn state_request_ids(
+        &mut self,
+        operation: &str,
+        predicate: fn(&Value) -> bool,
+        generate: fn() -> String,
+    ) -> Result<(), Failure> {
+        if self.spec_named(operation).is_none() {
+            return Err(bad_request(format!("unknown operation {operation}")));
+        }
+        if self.state_ids.contains_key(operation) {
+            return Err(bad_request(format!(
+                "{operation} already declares state request IDs"
+            )));
+        }
+        self.declarations.state_ids.insert(
+            operation.to_owned(),
+            StateIds {
+                predicate,
+                generate,
+            },
+        );
+        Ok(())
     }
     /// Declare one optional text-valued CLI option for the calling process.
     /// Names use underscores; their flags use hyphens. Values never enter a request.

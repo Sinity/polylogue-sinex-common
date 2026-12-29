@@ -712,7 +712,8 @@ impl OperationDeclarations {
     }
     /// Parse a call in an MCP server that forwards it to a daemon and cannot
     /// tell its callers apart (one server process serves a session and its
-    /// subagents). A call without `request_id` gets an ID derived from the
+    /// subagents). Generated state IDs pass through unchanged. By default
+    /// a call without `request_id` gets an ID derived from the
     /// call alone, marked with [`DERIVED_REQUEST`]; the daemon's dispatch
     /// scopes it by the author it computes for the call
     /// ([`RunnableRequest::scoped_to`]), so two sessions' identical calls are
@@ -722,13 +723,7 @@ impl OperationDeclarations {
         name: &str,
         arguments: Value,
     ) -> Result<RunnableRequest, Failure> {
-        let derived = arguments.get("request_id").is_none_or(Value::is_null);
-        let mut request =
-            self.parse_mcp_call_as(name, arguments, &crate::Author::UnidentifiedAgent)?;
-        if derived {
-            request.request_id = format!("{DERIVED_REQUEST}{}", request.request_id);
-        }
-        Ok(request)
+        self.parse_tool(name, arguments, None)
     }
     /// Parse with the author computed by the accepting transport. The request
     /// cannot supply or override that author.
@@ -737,6 +732,14 @@ impl OperationDeclarations {
         name: &str,
         arguments: Value,
         author: &crate::Author,
+    ) -> Result<RunnableRequest, Failure> {
+        self.parse_tool(name, arguments, Some(author))
+    }
+    fn parse_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+        author: Option<&crate::Author>,
     ) -> Result<RunnableRequest, Failure> {
         let tool = self
             .forms()
@@ -811,18 +814,27 @@ impl OperationDeclarations {
         call: ToolCall,
         name: &str,
         operation: String,
-        author: &crate::Author,
+        author: Option<&crate::Author>,
     ) -> Result<RunnableRequest, Failure> {
         self.validate_steps(&operation, &call.arguments)?;
-        let request_id = match call.request_id {
-            Some(id) => id,
-            None => canonical_json::canonical_hash(
+        let request_id = if let Some(id) = call
+            .request_id
+            .or_else(|| self.state_request_id(&operation, &call.arguments))
+        {
+            id
+        } else {
+            // Only a content-derived proxy ID needs scoping by the daemon.
+            let caller = author.unwrap_or(&crate::Author::UnidentifiedAgent);
+            let digest = canonical_json::canonical_hash(
                 "command-surface-request",
-                &(author.to_string(), name, &operation, &call.arguments),
+                &(caller.to_string(), name, &operation, &call.arguments),
             )
             .map_err(|error| bad_request(error.to_string()))?
-            .to_hex()
-            .to_string(),
+            .to_hex();
+            match author {
+                Some(_) => digest.to_string(),
+                None => format!("{DERIVED_REQUEST}{digest}"),
+            }
         };
         let arguments = call.arguments;
         Ok(RunnableRequest {
@@ -859,7 +871,7 @@ impl OperationDeclarations {
             || self.product().to_owned(),
             |tool| self.forms().tool_name(tool),
         );
-        self.request_from_call(call, &name, operation, author)
+        self.request_from_call(call, &name, operation, Some(author))
     }
     /// The MCP `tools/call` result for `answer` to `request` (none when the
     /// call could not be parsed), as [`mcp_tool_result`] sends it: with
