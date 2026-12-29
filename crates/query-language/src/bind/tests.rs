@@ -321,3 +321,35 @@ fn deep_partial_calls_keep_known_paths_through_unknown_inputs() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn discovery_and_binding_reach_sources_inside_aggregate_conditions() {
+    // An incoming tree can contain a unit the catalog doesn't recognize.
+    let catalog = support::polylogue();
+    let mut query = crate::parse::parse("sessions | agg share(errors = 0)", &catalog).unwrap();
+    let TransformKind::Aggregate { aggregates } = &mut query.transforms[0].kind else {
+        panic!()
+    };
+    let AggregateFunction::Share(condition) = &mut aggregates[0].function else {
+        panic!()
+    };
+    condition.kind = ConditionKind::In {
+        left: Expression::field("errors"),
+        query: Box::new(Query {
+            source: Source::Unit {
+                unit: "external.rows".into(),
+                implicit: true,
+                condition: None,
+            },
+            attach: vec![],
+            transforms: vec![],
+        }),
+    };
+    assert_eq!(query.namespaces(), BTreeSet::from(["external".into()]));
+    assert!(
+        check_query(&query, &catalog)
+            .unwrap_err()
+            .message
+            .contains("external.rows")
+    );
+}

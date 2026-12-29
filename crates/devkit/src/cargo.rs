@@ -1,4 +1,6 @@
-use std::{env, ffi::OsStr, path::Path, process::Command};
+#[cfg(feature = "runner")]
+use std::path::Path;
+use std::{env, ffi::OsStr, process::Command};
 
 /// A child Cargo command without the calling package's metadata.
 ///
@@ -13,6 +15,7 @@ pub fn cargo_command() -> Command {
 }
 
 /// `cargo metadata --format-version 1` with `arguments`, run in `directory`.
+#[cfg(feature = "runner")]
 pub fn cargo_metadata(
     directory: &Path,
     arguments: &[impl AsRef<OsStr>],

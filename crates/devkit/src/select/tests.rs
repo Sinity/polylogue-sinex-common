@@ -752,6 +752,11 @@ fn a_rerun_runs_only_the_failed_tests_and_builds_their_packages() {
     )
     .unwrap();
     assert_eq!(narrowed(dir.path(), &[], &rerun).unwrap(), (vec![], true));
+    let explicit = Narrowing {
+        failed: Some([("client".into(), "restart".into())].into()),
+        ..rerun
+    };
+    assert!(narrowed(dir.path(), &[], &explicit).is_err());
 }
 
 #[test]

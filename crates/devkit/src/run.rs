@@ -760,12 +760,13 @@ impl Run {
             }
             let outcomes = junit::outcomes(&xml)
                 .map_err(|error| format!("invalid test report at {}: {error}", junit.display()))?;
-            if selected.failed_run.is_some()
+            if let Some(requested) = &selected.failed
                 && !outcomes.iter().any(|test| {
                     matches!(
                         test.status,
                         TestStatus::Passed | TestStatus::Flaky | TestStatus::Failed
-                    )
+                    ) && requested
+                        .contains(&(junit::binary_id(&test.binary).to_owned(), test.name.clone()))
                 })
             {
                 return Err("--failed did not run any requested test".into());
@@ -794,7 +795,7 @@ impl Run {
                 .filter(|(binary, name)| {
                     !self.tests[start..]
                         .iter()
-                        .any(|test| test.binary == *binary && test.name == *name)
+                        .any(|test| junit::binary_id(&test.binary) == binary && test.name == *name)
                 })
                 .map(|(binary, name)| format!("{binary} {name}"))
                 .collect();
@@ -1467,7 +1468,7 @@ fn describe(command: &Command) -> String {
     words.join(" ")
 }
 
-fn status(command: &mut Command) -> Result {
+pub(crate) fn status(command: &mut Command) -> Result {
     let status = command.status().map_err(|e| format!("{command:?}: {e}"))?;
     if status.success() {
         Ok(())

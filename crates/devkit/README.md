@@ -5,7 +5,7 @@ history, changed-package selection, test databases and NATS servers, the
 `#[devkit::test]` fixtures, and the bench, coverage, fuzz and VM runners. A
 product's `xtask` is a thin binary that starts a `devkit::Run`, adds its own
 steps and checks, and passes the shared commands (`status`, `history`,
-`changed`, `land`, `db`) to `devkit::cli`.
+`changed`, `land`) to `devkit::cli`.
 
 Devkit targets data and guarantees, not one machine. It starts what a run
 needs and stops it on drop, takes paths and services from configuration or
@@ -18,8 +18,10 @@ runner can set them. Nothing here knows a particular runner or host.
 Fixture consumers use `default-features = false` and select `pg` and/or
 `nats` when needed. This keeps `Fixture`, `#[devkit::test]`, service ownership
 and process helpers available without the run recorder or source parser.
+The basic helpers need neither BLAKE3 nor JSON. The watcher hashes its
+inputs, and PostgreSQL reads its capabilities as JSON.
 The `runner` feature adds `Run`, result/diagnostic types, changed-test
-selection and local dependency linking. `history` includes `runner`; the
+selection, Cargo metadata and local dependency linking. `history` includes `runner`; the
 default `cli` feature includes history, and `bench` includes history too.
 `serve` adds the source watcher and restarts of a development stack.
 `user_manager` asks the systemd user manager and reads its answers without any
@@ -555,7 +557,7 @@ does not accumulate exited postmasters. If the owner is killed, the existing
 watchdog stops the cluster and removes its files; reaping processes orphaned
 by abrupt owner death remains the platform init's responsibility.
 
-- Each schema version, named by a hash of the schema sources, is built once
+- Each schema version, named by a hash supplied by the product, is built once
   into a template database and copied to the read-only **schema database**
   that `DATABASE_URL` points at. Its builder holds a file lock in the
   server's socket directory while it builds into `<project>_building_<hash>`
@@ -690,9 +692,7 @@ until the final group signal, so an exited leader's ID cannot be reused during
 cleanup. Ordinary `Run` commands stay in the caller's group and receive
 terminal signals directly. `development_lock` holds one stack per checkout
 through a file lock on a persistent file under the checkout's ignored `target`
-directory; the kernel releases it when the process exits. Source-content
-hashing (shared with schema hashes) detects additions, removals and edits
-while excluding build output. A product supplies service setup, executable
+directory. The kernel releases it when the process exits. A product supplies service setup, executable
 arguments and a real readiness probe.
 
 With the `serve` feature, `devkit::serve::SourceWatch` watches the inputs of a

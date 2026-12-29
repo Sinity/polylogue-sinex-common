@@ -70,7 +70,8 @@ pub fn tools(
             });
             match selected {
                 Some(name) if products.contains(&name) => {
-                    status(Command::new("labd").args(["run", name, "--"]).args(command))
+                    crate::run::status(Command::new("labd").args(["run", name, "--"]).args(command))
+                        .map_err(String::from)
                 }
                 _ => Err(format!("choose --product from {}", products.join(", "))),
             }
@@ -127,15 +128,6 @@ pub fn recorded(
     let result = steps(&mut run);
     run.fail_with(&result);
     run.finish()
-}
-
-fn status(command: &mut Command) -> Result<(), String> {
-    let status = command.status().map_err(|e| format!("{command:?}: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{command:?}: {status}"))
-    }
 }
 
 pub fn output(command: &mut Command) -> Result<Vec<u8>, String> {

@@ -850,12 +850,6 @@ pub(crate) fn nextest_args(
     narrowing: &Narrowing,
 ) -> Result<Narrowed, String> {
     let mut narrowed = changed_args(root, source, args, narrowing.base.as_deref())?;
-    if let Some(failed) = &narrowing.failed {
-        if narrowed.unchanged {
-            return Err("--failed selects no tests in these changes".into());
-        }
-        narrowed.args = only_failed(narrowed.args, failed)?;
-    }
     if !narrowed.unchanged
         && let Some(reports) = &narrowing.rerun
     {
@@ -865,6 +859,12 @@ pub(crate) fn nextest_args(
         } else {
             narrowed.args = only_failed(narrowed.args, &failed)?;
         }
+    }
+    if let Some(failed) = &narrowing.failed {
+        if narrowed.unchanged {
+            return Err("--failed selects no tests in this scope".into());
+        }
+        narrowed.args = only_failed(narrowed.args, failed)?;
     }
     Ok(narrowed)
 }
@@ -897,14 +897,7 @@ fn only_failed(
             .iter()
             .map(|(binary, _)| binary.split_once("::").map_or(binary.as_str(), |(p, _)| p))
             .collect();
-        let options = remaining
-            .iter()
-            .position(|arg| arg == "--")
-            .unwrap_or(remaining.len());
-        let scope = packages
-            .into_iter()
-            .flat_map(|package| ["-p".to_owned(), package.to_owned()]);
-        remaining.splice(options..options, scope);
+        add_packages(&mut remaining, packages);
     }
     Ok(remaining)
 }
@@ -956,14 +949,7 @@ fn changed_args(
         if let Some(packages) = &plan.build
             && !names_packages(&remaining)
         {
-            let options = remaining
-                .iter()
-                .position(|arg| arg == "--")
-                .unwrap_or(remaining.len());
-            let scope = packages
-                .iter()
-                .flat_map(|package| ["-p".to_owned(), package.clone()]);
-            remaining.splice(options..options, scope);
+            add_packages(&mut remaining, packages.iter().map(String::as_str));
         }
     }
     Ok(Narrowed {
@@ -971,6 +957,18 @@ fn changed_args(
         unchanged,
         comparison: Some(comparison),
     })
+}
+
+/// Keep Cargo package switches before literal test arguments.
+fn add_packages<'a>(args: &mut Vec<String>, packages: impl IntoIterator<Item = &'a str>) {
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let scope = packages
+        .into_iter()
+        .flat_map(|package| ["-p".to_owned(), package.to_owned()]);
+    args.splice(end..end, scope);
 }
 
 /// Whether nextest arguments (before `--`) already choose packages.

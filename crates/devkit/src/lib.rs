@@ -12,7 +12,6 @@
 
 mod cargo;
 pub mod daemon;
-mod files;
 #[cfg(feature = "runner")]
 mod junit;
 #[cfg(feature = "runner")]
@@ -39,7 +38,9 @@ pub mod nats;
 #[cfg(feature = "pg")]
 pub mod pg;
 
-pub use cargo::{cargo_command, cargo_metadata};
+pub use cargo::cargo_command;
+#[cfg(feature = "runner")]
+pub use cargo::cargo_metadata;
 pub use devkit_macros::test;
 #[cfg(feature = "runner")]
 pub use run::{

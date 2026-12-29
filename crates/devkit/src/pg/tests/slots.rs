@@ -39,9 +39,7 @@ fn slots_are_taken_in_order_and_each_test_gets_a_fresh_clone() {
     drop(first);
     assert!(!server.database_exists("order_test0").unwrap());
     // A database that a killed holder of the slot left is replaced.
-    server
-        .clone_database(&databases.template, "order_test0")
-        .unwrap();
+    clone_database(server.socket(), &databases.template, "order_test0").unwrap();
     server
         .sql("order_test0", "INSERT INTO t VALUES (1)")
         .unwrap();

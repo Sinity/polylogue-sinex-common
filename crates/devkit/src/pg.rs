@@ -12,7 +12,7 @@
 //!   exactly as they would to a cluster of their own. [`Server::open`] runs a
 //!   cluster whose files stay where the caller wants them.
 //! - **Schema databases.** A project's schema is identified by a hash of its
-//!   sources ([`schema_hash`]). [`Server::ensure_schema`] builds
+//!   sources, supplied by the product. [`Server::ensure_schema`] builds
 //!   `<project>_template_<hash>` once, by running the project's bootstrap,
 //!   and copies it to `<project>_schema_<hash>`, the database compile-time
 //!   query checks connect to. Worktrees with the same schema share both; a
@@ -22,9 +22,9 @@
 //!   ([`test_database`], [`Slots`]) by locking the slot's file in the
 //!   server's socket directory, and clones the template into the slot's
 //!   database, replacing whatever a previous holder left there. The kernel
-//!   releases the lock however the test process ends, so a project never has
-//!   more test databases than it has slots, one more per test process that
-//!   holds several, plus the few failed ones kept for inspection. Test databases are separate from the compile database
+//!   releases the lock however the test process ends. A process holding a
+//!   slot can use overflow slots to avoid waiting on itself.
+//!   Test databases are separate from the compile database
 //!   because a database cannot be cloned while anything is connected to it,
 //!   and compilers and editors hold connections.
 //!
@@ -382,13 +382,7 @@ impl Server {
             ),
         )?;
         if !self.database_exists(&databases.schema)? {
-            let created = self.sql(
-                "postgres",
-                &format!(
-                    "CREATE DATABASE {} TEMPLATE {} STRATEGY {CLONE_STRATEGY}",
-                    databases.schema, databases.template
-                ),
-            );
+            let created = clone_database(&self.socket, &databases.template, &databases.schema);
             if created.is_err() && !self.database_exists(&databases.schema)? {
                 created?;
             }
@@ -432,17 +426,6 @@ impl Server {
         self.sql(
             "postgres",
             &format!("COMMENT ON DATABASE {name} IS 'devkit used {}'", now_secs()),
-        )
-        .map(drop)
-    }
-
-    /// A fresh database copied from `template`.
-    pub fn clone_database(&self, template: &str, name: &str) -> Result {
-        check_name(template)?;
-        check_name(name)?;
-        self.sql(
-            "postgres",
-            &format!("CREATE DATABASE {name} TEMPLATE {template} STRATEGY {CLONE_STRATEGY}"),
         )
         .map(drop)
     }
@@ -880,7 +863,7 @@ fn earlier_test_database(name: &str) -> bool {
 pub struct Schema<'a> {
     /// Lowercase letters, digits and underscores.
     pub project: &'a str,
-    /// From [`schema_hash`].
+    /// Stable identity of the schema and the server settings it depends on.
     pub hash: String,
     /// Applies the schema to the named database on the server.
     pub bootstrap: &'a dyn Fn(&Server, &str) -> Result,
@@ -907,20 +890,6 @@ impl SchemaDatabases {
         check_name(&databases.template)?;
         Ok(databases)
     }
-}
-
-/// A hash of the files under `paths` (recursively, in name order, `target`
-/// directories skipped) and of `extra` strings such as server and extension
-/// versions. File names enter the hash relative to the path they were found
-/// under, so every checkout of the same sources gets the same hash. The
-/// database encoding also enters the identity, so templates use UTF-8.
-pub fn schema_hash(paths: &[PathBuf], extra: &[&str]) -> Result<String> {
-    let mut extra = extra.to_vec();
-    extra.push("encoding=UTF8");
-    crate::files::hash(paths, &extra, true, |path, directory| {
-        !directory || path.file_name().is_none_or(|n| n != "target")
-    })
-    .map(|hash| hash.to_hex().to_string())
 }
 
 /// A database for one test, in a slot it holds until the value is dropped.
@@ -1027,11 +996,7 @@ impl TestDatabase {
             "postgres",
             &format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
         )?;
-        sql_at(
-            socket,
-            "postgres",
-            &format!("CREATE DATABASE {name} TEMPLATE {template} STRATEGY {CLONE_STRATEGY}"),
-        )?;
+        clone_database(socket, template, &name)?;
         // Counted only once the database exists: `Drop` uncounts it, and a
         // failed create never reaches `Drop`.
         family.held().fetch_add(1, Ordering::SeqCst);
@@ -1177,6 +1142,17 @@ fn lock_file(path: &Path) -> Result<fs::File> {
 fn url(socket: &Path, database: &str, user: Option<&str>) -> String {
     let user = user.map_or(String::new(), |u| format!("{u}@localhost"));
     format!("postgresql://{user}/{database}?host={}", socket.display())
+}
+
+fn clone_database(socket: &Path, template: &str, name: &str) -> Result {
+    check_name(template)?;
+    check_name(name)?;
+    sql_at(
+        socket,
+        "postgres",
+        &format!("CREATE DATABASE {name} TEMPLATE {template} STRATEGY {CLONE_STRATEGY}"),
+    )
+    .map(drop)
 }
 
 fn sql_at(socket: &Path, database: &str, sql: &str) -> Result<String> {
