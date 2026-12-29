@@ -26,6 +26,19 @@ let
     exec "$SCCACHE_CLIENT" "$@"
   '';
 
+  # A shell can inherit an older client across a host switch. It rejects
+  # incremental builds even when SCCACHE_ALLOW_INCREMENTAL is set.
+  enableCache = ''
+    if [ -x "''${SCCACHE_CLIENT:-}" ] &&
+       cache_version=$("$SCCACHE_CLIENT" --version 2>/dev/null) &&
+       [[ $cache_version =~ ^sccache\ ([0-9]+)\.([0-9]+)\.[0-9]+$ ]] &&
+       (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 23 )); then
+      export RUSTC_WRAPPER=${sccacheRustc}
+      # A server lost mid-run falls back to a local compilation.
+      export SCCACHE_IGNORE_SERVER_IO_ERROR=1
+    fi
+    unset cache_version
+  '';
 in
 {
   format = pkgs.mkShellNoCC {
@@ -64,11 +77,7 @@ in
         # stops a server: one started by a job's compilation would end with
         # that job. Without it, builds run uncached.
         if [ -n "''${SCCACHE_DIR:-}" ] && [ -S "''${SCCACHE_SERVER_UDS:-}" ] && [ -z "''${RUSTC_WRAPPER:-}" ]; then
-          if [ -x "''${SCCACHE_CLIENT:-}" ]; then
-            export RUSTC_WRAPPER=${sccacheRustc}
-            # A server lost mid-run falls back to a local compilation.
-            export SCCACHE_IGNORE_SERVER_IO_ERROR=1
-          fi
+          ${enableCache}
         fi
       ''
       + installGitHooks;
@@ -77,13 +86,28 @@ in
   compiler-cache = pkgs.runCommand "polylogue-compiler-cache" { } ''
     export SCCACHE_CLIENT=${pkgs.writeShellScript "mock-sccache" ''
       set -eu
+      if [ "$1" = --version ]; then
+        echo "sccache $VERSION"
+        exit 0
+      fi
+      test "$SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS" = CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
       test "$SCCACHE_BASEDIRS_GIT_ROOT" = 1
       test "$SCCACHE_ALLOW_INCREMENTAL" = cache
       exec env VIA_CACHE=1 "$@"
     ''}
-    ${sccacheRustc} bash -c 'test "$VIA_CACHE" = 1' rustc -C incremental=/checkout/state
-    ${sccacheRustc} bash -c 'test "$VIA_CACHE" = 1' rustc --crate-type lib
-    ${sccacheRustc} bash -c 'test -z "$VIA_CACHE"' rustc --extern sqlx=/lib/libsqlx.rlib
+    export VERSION
+    for VERSION in 0.19.0 0.22.9 unknown; do
+      ${enableCache}
+      test -z "''${RUSTC_WRAPPER:-}"
+    done
+    for VERSION in 0.23.0 0.24.1 1.0.0; do
+      unset RUSTC_WRAPPER
+      ${enableCache}
+      test "$RUSTC_WRAPPER" = ${sccacheRustc}
+    done
+    "$RUSTC_WRAPPER" bash -c 'test "$VIA_CACHE" = 1' rustc -C incremental=/checkout/state
+    "$RUSTC_WRAPPER" bash -c 'test "$VIA_CACHE" = 1' rustc --crate-type lib
+    "$RUSTC_WRAPPER" bash -c 'test -z "$VIA_CACHE"' rustc --extern sqlx=/lib/libsqlx.rlib
     touch "$out"
   '';
 }
