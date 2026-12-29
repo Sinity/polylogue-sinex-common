@@ -645,7 +645,6 @@ impl Run {
             "rerun_reports": selected.rerun,
             "failed_run": selected.failed_run,
             "linked_common": crate::local_link::linked(&self.root),
-            "environment": environment_digest(env::vars_os()),
         }));
         if selected.unchanged {
             return self.step(name, |_| Ok(()));
@@ -1365,56 +1364,6 @@ pub(crate) fn cargo_arguments<'a>(args: impl Iterator<Item = &'a str>) -> Vec<St
         }
     })
     .collect()
-}
-
-/// A hash of the variables that change what Cargo builds or how nextest and
-/// the tests run, without those that only place output, name services or
-/// identify the job. Equal hashes are needed to call two scopes the same.
-pub(crate) fn environment_digest(
-    variables: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-) -> String {
-    let mut relevant: Vec<(String, String)> = variables
-        .map(|(name, value)| {
-            (
-                name.to_string_lossy().into_owned(),
-                value.to_string_lossy().into_owned(),
-            )
-        })
-        .filter(|(name, _)| {
-            ["CARGO", "RUST", "NEXTEST", "PROPTEST", "DEVKIT_", "SQLX_"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-                && !["CARGO_MANIFEST", "CARGO_PKG_", "CARGO_BIN_"]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
-                && !matches!(
-                    name.as_str(),
-                    "CARGO"
-                        | "CARGO_HOME"
-                        | "CARGO_MAKEFLAGS"
-                        | "CARGO_TARGET_DIR"
-                        | "CARGO_PRIMARY_PACKAGE"
-                        | "RUSTUP_HOME"
-                        | "RUSTC_WRAPPER"
-                        | "DEVKIT_JOB_ID"
-                        | "DEVKIT_SCRATCH"
-                        | "DEVKIT_JUNIT"
-                        | "DEVKIT_JUNIT_DIR"
-                        | "DEVKIT_RUN_RESULT"
-                        | "DEVKIT_PG_SOCKET"
-                        | "DEVKIT_NATS_URL"
-                )
-        })
-        .collect();
-    relevant.sort();
-    let mut hasher = blake3::Hasher::new();
-    for (name, value) in relevant {
-        for text in [name, value] {
-            hasher.update(&(text.len() as u64).to_le_bytes());
-            hasher.update(text.as_bytes());
-        }
-    }
-    hasher.finalize().to_hex().to_string()
 }
 
 /// Copies a child's standard error to this process's and returns its first

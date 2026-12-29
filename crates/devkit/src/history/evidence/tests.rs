@@ -23,19 +23,6 @@ fn run(store: &Store, id: i64, args: &str, tree: &str, status: &str) {
         .unwrap();
 }
 
-fn plan(store: &Store, run: i64, changes: Value) {
-    let plan = json!({"stage": "test", "arguments": [], "changes": changes, "rerun_reports": false,
-        "failed_run": null, "linked_common": false,
-        "environment": crate::run::environment_digest(std::env::vars_os())});
-    store
-        .conn
-        .execute(
-            "INSERT INTO selections VALUES (?1, 0, ?2)",
-            params![run, plan.to_string()],
-        )
-        .unwrap();
-}
-
 fn at(tree: &str) -> Tree {
     Tree {
         head: Some("commit".into()),
@@ -46,62 +33,26 @@ fn at(tree: &str) -> Tree {
 }
 
 #[test]
-fn only_an_identical_recorded_scope_is_reusable() {
-    let args = vec!["-p".to_owned(), "store".to_owned()];
-    let same = r#"["-p","store"]"#;
-    let answer = |store: &Store, tree: &Tree, args: &[String], linked| {
-        store.reuse("demo", args, tree, linked).unwrap()
-    };
+fn checking_a_run_against_the_current_source_includes_uncommitted_changes() {
     let s = store();
-    run(&s, 1, same, "tree", "passed");
-    // An older devkit left no scope: a merge check may have narrowed it.
-    let refused = answer(&s, &at("tree"), &args, false);
-    assert_eq!(refused["reusable"], false);
-    assert_eq!(
-        refused["near_misses"][0]["differs"],
-        json!(["scope not recorded"])
-    );
-    run(&s, 2, same, "tree", "passed");
-    plan(&s, 2, Value::Null);
-    let accepted = answer(&s, &at("tree"), &args, false);
-    assert_eq!(accepted["reusable"], true, "{accepted}");
-    assert_eq!(accepted["passed_runs"], json!([2]));
-
+    run(&s, 2, "[]", "tree", "passed");
     let mut dirty = at("tree");
     dirty.dirty = Some("changes".into());
-    assert_eq!(answer(&s, &dirty, &args, false)["reusable"], false);
-    assert_eq!(answer(&s, &at("other"), &args, false)["reusable"], false);
-    assert_eq!(answer(&s, &at("tree"), &[], false)["reusable"], false);
-    assert_eq!(answer(&s, &at("tree"), &args, true)["reusable"], false);
-    let moving = ["--changed".to_owned()];
-    assert_eq!(answer(&s, &at("tree"), &moving, false)["reusable"], false);
-
     assert!(s.checked(2, &at("tree")).unwrap());
     assert!(!s.checked(2, &dirty).unwrap());
     assert!(!s.checked(2, &at("other")).unwrap());
-
-    // One failure of the same scope outweighs any number of passes.
-    run(&s, 3, same, "tree", "failed");
-    plan(&s, 3, Value::Null);
-    let conflicting = answer(&s, &at("tree"), &args, false);
-    assert_eq!(conflicting["reusable"], false);
-    assert_eq!(conflicting["failed_runs"], json!([3]));
-
-    let s = store();
-    run(&s, 1, same, "tree", "passed");
-    plan(&s, 1, json!({"base": "x"}));
-    let narrowed = answer(&s, &at("tree"), &args, false);
-    assert_eq!(
-        narrowed["near_misses"][0]["differs"],
-        json!(["ran a narrowed selection"])
-    );
 }
 
 #[test]
 fn unrun_tests_and_failures_a_narrowed_run_missed_are_named() {
     let s = store();
     run(&s, 1, "[]", "tree", "passed");
-    plan(&s, 1, json!({"base": "x"}));
+    s.conn
+        .execute(
+            "INSERT INTO selections VALUES (1, 0, ?1)",
+            [json!({"changes": {"base": "x"}}).to_string()],
+        )
+        .unwrap();
     record_tests(
         &s,
         1,
@@ -271,22 +222,4 @@ fn an_estimate_counts_known_tests_and_names_comparable_runs() {
     assert_eq!(estimate["test_build"]["runs"], json!([1]));
     assert_eq!(estimate["test_build"]["median_ms"], 1000.0);
     assert_eq!(estimate["test"]["median_ms"], 100.0);
-}
-
-#[test]
-fn unrelated_selections_cannot_hide_a_conflicting_failure() {
-    let store = store();
-    run(&store, 1, "[]", "tree", "failed");
-    run(&store, 2, "[]", "tree", "passed");
-    plan(&store, 1, Value::Null);
-    plan(&store, 2, Value::Null);
-    for id in 3..=51 {
-        run(&store, id, &format!(r#"["case{id}"]"#), "tree", "passed");
-        plan(&store, id, Value::Null);
-    }
-    let evidence = store.reuse("demo", &[], &at("tree"), false).unwrap();
-    assert_eq!(evidence["reusable"], false);
-    assert_eq!(evidence["failed_runs"], json!([1]));
-    assert_eq!(evidence["passed_runs"], json!([2]));
-    assert_eq!(evidence["near_misses"].as_array().unwrap().len(), 10);
 }

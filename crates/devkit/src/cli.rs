@@ -139,16 +139,6 @@ pub enum History {
         #[arg(long)]
         json: bool,
     },
-    /// Whether this exact `test` command already passed on this exact
-    /// source, and what kept near misses from counting. Never skips a test.
-    #[command(after_help = "Example:\n  cargo xtask history reuse -- -p devkit")]
-    Reuse {
-        #[arg(long)]
-        json: bool,
-        /// The arguments as `test` records them.
-        #[arg(last = true)]
-        arguments: Vec<String>,
-    },
     /// Known tests that no recorded run executed lately, and failures that a
     /// narrowed passing run of the same source did not select.
     Unrun {
@@ -218,7 +208,6 @@ impl Command {
                 | History::FirstFailing { json, .. }
                 | History::Durations { json, .. }
                 | History::DiagnosticChanges { json, .. }
-                | History::Reuse { json, .. }
                 | History::Unrun { json, .. }
                 | History::DiagnosticGroups { json, .. } => *json,
             },
@@ -505,18 +494,6 @@ pub fn execute(project: &str, command: Command) -> ExitCode {
             };
             let changes = store.diagnostic_changes(project, before, after.id, level)?;
             println!("{}", explain::diagnostic_changes(&changes, json));
-            Ok(())
-        }),
-        Command::History(History::Reuse { arguments, json }) => with_store(|store| {
-            let answer = store
-                .reuse(
-                    project,
-                    &arguments,
-                    &crate::Tree::observe(&root),
-                    crate::local_link::linked(&root),
-                )
-                .map_err(|e| e.to_string())?;
-            println!("{}", explain::reuse(&answer, json));
             Ok(())
         }),
         Command::History(History::Unrun {

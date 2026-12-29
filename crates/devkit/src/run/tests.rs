@@ -279,33 +279,6 @@ fn build_jobs_becomes_cargos_jobs_before_the_separator() {
     );
 }
 
-#[test]
-fn the_environment_digest_ignores_placement_and_job_identity() {
-    let digest = |pairs: &[(&str, &str)]| {
-        environment_digest(
-            pairs
-                .iter()
-                .map(|(name, value)| (name.into(), value.into())),
-        )
-    };
-    let base = digest(&[("RUSTFLAGS", "-Cx"), ("CARGO_INCREMENTAL", "0")]);
-    assert_eq!(
-        base,
-        digest(&[
-            ("CARGO_INCREMENTAL", "0"),
-            ("DEVKIT_JOB_ID", "job"),
-            ("CARGO_TARGET_DIR", "/t"),
-            ("HOME", "/h"),
-            ("RUSTFLAGS", "-Cx"),
-        ])
-    );
-    assert_ne!(
-        base,
-        digest(&[("RUSTFLAGS", "-Cy"), ("CARGO_INCREMENTAL", "0")])
-    );
-    assert_ne!(base, digest(&[("CARGO_INCREMENTAL", "0")]));
-}
-
 #[cfg(feature = "history")]
 #[test]
 fn the_first_compiler_error_of_a_build_is_timed() {
