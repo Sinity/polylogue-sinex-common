@@ -372,7 +372,7 @@ impl ReadPart<'_> {
     fn extent(self) -> Extent {
         match self {
             Self::Stored(extent) => extent.clone(),
-            Self::Prepared(prepared) => prepared.descriptor().extent(),
+            Self::Prepared(prepared) => prepared.descriptor.extent("prepared", 0),
         }
     }
     fn open(self, root: &Path, limits: ReadLimits) -> Result<(OpenExtent, u64)> {
@@ -380,13 +380,13 @@ impl ReadPart<'_> {
             Self::Stored(extent) => OpenExtent::open(root, extent, limits),
             Self::Prepared(prepared) => {
                 let file = prepared.file.try_clone()?;
-                let descriptor = prepared.descriptor();
+                let descriptor = &prepared.descriptor;
                 if file.metadata()?.len() != descriptor.stored_len {
                     return Err(Error::Refused(
                         "encoded file length differs from its descriptor".into(),
                     ));
                 }
-                OpenExtent::from_file(file, &descriptor.extent(), limits)
+                OpenExtent::from_file(file, &descriptor.extent("prepared", 0), limits)
             }
         }
     }
@@ -402,7 +402,7 @@ pub(crate) fn open_encoded(
             "encoded file length differs from its descriptor".into(),
         ));
     }
-    let extent = descriptor.extent();
+    let extent = descriptor.extent("prepared", 0);
     if let Kind::Sealed { key_ref } = &descriptor.kind {
         let key = key.ok_or(Error::Locked(descriptor.hash))?;
         if &key.key_ref != key_ref {

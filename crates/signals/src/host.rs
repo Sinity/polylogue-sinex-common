@@ -985,11 +985,65 @@ impl HostPolicy {
     }
     /// Take in a producer's notice. It is dispatched like any delivery at the next
     /// advance; `clears` closes the open notice with that key now.
+    /// Replaying a delivered or pending fact leaves both keys untouched.
     pub fn submit(&mut self, notice: ProducerNotice, at: Instant) {
         let product = format!("producer:{}", notice.producer);
-        if let Some(key) = &notice.clears
-            && let Some(delivery) = self.keys.remove(&identity(&(&notice.producer, key)))
-        {
+        let clear = notice
+            .clears
+            .as_ref()
+            .map(|key| identity(&(&notice.producer, key)));
+        let replacement = if notice.title.is_empty() {
+            None
+        } else {
+            let trigger = Trigger {
+                rule: RuleVersion {
+                    product: product.clone(),
+                    id: "notice".into(),
+                    revision: 0,
+                },
+                occurrence: Occurrence {
+                    id: notice.key.clone(),
+                    period: notice.id.clone(),
+                },
+            };
+            let row = Row {
+                occurrence: trigger.occurrence.clone(),
+                reference: notice.reference.clone().unwrap_or_default(),
+                observed: at,
+                start: None,
+                end: None,
+                origin: Origin::Source,
+                evidence: serde_json::json!({"title": notice.title, "body": notice.body}),
+            };
+            let id = trigger.delivery_id();
+            let key = identity(&(&notice.producer, &notice.key));
+            if !self.submit_fired(Fired {
+                id: id.clone(),
+                trigger,
+                rule_name: product.clone(),
+                matched: at,
+                at,
+                basis: vec![row],
+                channel: if notice.interrupt {
+                    Channel::Interrupt
+                } else {
+                    Channel::Notice
+                },
+                change: None,
+                value: None,
+                scope: None,
+                to: Vec::new(),
+                author: Author::Producer(notice.producer),
+                quiet_hours: None,
+                rate_limit: None,
+                current: false,
+                shipped: Shipped::default(),
+            }) {
+                return;
+            }
+            Some((key, id))
+        };
+        if let Some(delivery) = clear.and_then(|key| self.keys.remove(&key)) {
             // Producer notices are historical; clearing one is the only way it
             // becomes open, so its outcome is recorded once.
             self.open.insert(
@@ -1005,53 +1059,8 @@ impl HostPolicy {
             );
             self.clear(&delivery, at);
         }
-        if notice.title.is_empty() {
-            return;
+        if let Some((key, id)) = replacement {
+            self.keys.insert(key, id);
         }
-        let trigger = Trigger {
-            rule: RuleVersion {
-                product: product.clone(),
-                id: "notice".into(),
-                revision: 0,
-            },
-            occurrence: Occurrence {
-                id: notice.key.clone(),
-                period: notice.id.clone(),
-            },
-        };
-        let row = Row {
-            occurrence: trigger.occurrence.clone(),
-            reference: notice.reference.clone().unwrap_or_default(),
-            observed: at,
-            start: None,
-            end: None,
-            origin: Origin::Source,
-            evidence: serde_json::json!({"title": notice.title, "body": notice.body}),
-        };
-        let id = trigger.delivery_id();
-        self.keys
-            .insert(identity(&(&notice.producer, &notice.key)), id.clone());
-        self.submit_fired(Fired {
-            id,
-            trigger,
-            rule_name: product,
-            matched: at,
-            at,
-            basis: vec![row],
-            channel: if notice.interrupt {
-                Channel::Interrupt
-            } else {
-                Channel::Notice
-            },
-            change: None,
-            value: None,
-            scope: None,
-            to: Vec::new(),
-            author: Author::Producer(notice.producer),
-            quiet_hours: None,
-            rate_limit: None,
-            current: false,
-            shipped: Shipped::default(),
-        });
     }
 }

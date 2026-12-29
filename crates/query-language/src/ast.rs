@@ -699,19 +699,27 @@ impl Query {
         out
     }
     pub fn visit_units(&self, visitor: &mut impl FnMut(&str)) {
+        let Ok(()) = self.visit(&mut |_| Ok::<_, std::convert::Infallible>(()), visitor);
+    }
+    pub(crate) fn visit<E>(
+        &self,
+        source: &mut impl FnMut(&Source) -> Result<(), E>,
+        visitor: &mut impl FnMut(&str),
+    ) -> Result<(), E> {
         crate::depth::deeper(|| {
+            source(&self.source)?;
             match &self.source {
                 Source::Unit {
                     unit, condition, ..
                 } => {
                     visitor(unit);
                     if let Some(c) = condition {
-                        c.visit_units(visitor);
+                        c.visit(source, visitor)?;
                     }
                 }
                 Source::Saved { condition, .. } | Source::Result { condition, .. } => {
                     if let Some(condition) = condition {
-                        condition.visit_units(visitor);
+                        condition.visit(source, visitor)?;
                     }
                 }
             }
@@ -719,28 +727,36 @@ impl Query {
                 visitor(&a.unit);
                 for w in &a.windows {
                     if let Window::Where(c) = w {
-                        c.visit_units(visitor);
+                        c.visit(source, visitor)?;
                     }
                 }
             }
             for t in &self.transforms {
                 match &t.kind {
-                    TransformKind::Where { condition } => condition.visit_units(visitor),
+                    TransformKind::Where { condition } => condition.visit(source, visitor)?,
                     TransformKind::Scope { unit, condition } => {
                         visitor(unit);
                         if let Some(c) = condition {
-                            c.visit_units(visitor);
+                            c.visit(source, visitor)?;
                         }
                     }
                     TransformKind::Combine { query, .. }
                     | TransformKind::Join { query, .. }
-                    | TransformKind::Diff { query } => query.visit_units(visitor),
+                    | TransformKind::Diff { query } => query.visit(source, visitor)?,
+                    TransformKind::Aggregate { aggregates } => {
+                        for aggregate in aggregates {
+                            if let AggregateFunction::Share(condition) = &aggregate.function {
+                                condition.visit(source, visitor)?;
+                            }
+                        }
+                    }
                     TransformKind::Extension { arguments, .. } => {
-                        visit_arguments(arguments, visitor)
+                        visit_arguments(arguments, source, visitor)?
                     }
                     _ => {}
                 }
             }
+            Ok(())
         })
     }
 }
@@ -769,51 +785,66 @@ impl Condition {
         }
     }
     pub fn visit_units(&self, visitor: &mut impl FnMut(&str)) {
+        let Ok(()) = self.visit(&mut |_| Ok::<_, std::convert::Infallible>(()), visitor);
+    }
+    pub(crate) fn visit<E>(
+        &self,
+        source: &mut impl FnMut(&Source) -> Result<(), E>,
+        visitor: &mut impl FnMut(&str),
+    ) -> Result<(), E> {
         crate::depth::deeper(|| {
             match &self.kind {
                 ConditionKind::And { conditions } | ConditionKind::Or { conditions } => {
                     for c in conditions {
-                        c.visit_units(visitor)
+                        c.visit(source, visitor)?
                     }
                 }
-                ConditionKind::Not { condition } => condition.visit_units(visitor),
+                ConditionKind::Not { condition } => condition.visit(source, visitor)?,
                 ConditionKind::Exists { unit, condition }
                 | ConditionKind::Count {
                     unit, condition, ..
                 } => {
                     visitor(unit);
                     if let Some(c) = condition {
-                        c.visit_units(visitor);
+                        c.visit(source, visitor)?;
                     }
                 }
                 ConditionKind::In { query, .. } | ConditionKind::Order { query, .. } => {
-                    query.visit_units(visitor)
+                    query.visit(source, visitor)?
                 }
                 ConditionKind::Sequence { unit, steps, .. } => {
                     visitor(unit);
                     for c in steps {
-                        c.visit_units(visitor)
+                        c.visit(source, visitor)?
                     }
                 }
-                ConditionKind::Extension { arguments, .. } => visit_arguments(arguments, visitor),
+                ConditionKind::Extension { arguments, .. } => {
+                    visit_arguments(arguments, source, visitor)?
+                }
                 // Bounds contain values and an already-bound field, never units.
                 _ => {}
             }
+            Ok(())
         })
     }
 }
-fn visit_arguments(arguments: &[ExtensionArgument], visitor: &mut impl FnMut(&str)) {
+fn visit_arguments<E>(
+    arguments: &[ExtensionArgument],
+    source: &mut impl FnMut(&Source) -> Result<(), E>,
+    visitor: &mut impl FnMut(&str),
+) -> Result<(), E> {
     crate::depth::deeper(|| {
         for a in arguments {
             match a {
                 ExtensionArgument::Unit(u) => visitor(u),
-                ExtensionArgument::Query(q) => q.visit_units(visitor),
-                ExtensionArgument::Condition(c) => c.visit_units(visitor),
+                ExtensionArgument::Query(q) => q.visit(source, visitor)?,
+                ExtensionArgument::Condition(c) => c.visit(source, visitor)?,
                 ExtensionArgument::Optional(arguments) | ExtensionArgument::List(arguments) => {
-                    visit_arguments(arguments, visitor)
+                    visit_arguments(arguments, source, visitor)?
                 }
                 _ => {}
             }
         }
+        Ok(())
     })
 }

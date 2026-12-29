@@ -139,10 +139,10 @@ impl EncodedBlob {
             encoded_hash: Hash(*encoded_hash.finalize().as_bytes()),
         })
     }
-    pub(crate) fn extent(&self) -> Extent {
+    pub(crate) fn extent(&self, segment: &str, offset: u64) -> Extent {
         Extent {
-            segment: "prepared".into(),
-            offset: 0,
+            segment: segment.into(),
+            offset,
             len: self.stored_len,
             decoded_len: self.decoded_len,
             hash: self.hash,

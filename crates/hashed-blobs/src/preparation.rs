@@ -20,48 +20,36 @@ pub struct Preparation {
 }
 pub struct Prepared {
     pub(crate) file: File,
-    pub(crate) hash: Hash,
-    pub(crate) decoded_len: u64,
-    pub(crate) stored_len: u64,
-    pub(crate) kind: Kind,
-    pub(crate) index_hash: Hash,
-    pub(crate) encoded_hash: Hash,
+    pub(crate) descriptor: EncodedBlob,
 }
 impl Prepared {
     /// Duplicate the handle to these immutable encoded bytes, without copying them.
-    /// Readers use positional I/O, so their cursors stay independent even while
-    /// the writer seeks and appends through another handle to the same inode.
+    /// Readers and appends use positional reads and leave the shared cursor alone.
+    /// Clones may be appended concurrently. Neither append moves the file cursor.
     pub fn try_clone(&self) -> Result<Self> {
         Self::from_own_encoding(self.file.try_clone()?, self.descriptor())
     }
     pub fn hash(&self) -> Hash {
-        self.hash
+        self.descriptor.hash
     }
     pub fn decoded_len(&self) -> u64 {
-        self.decoded_len
+        self.descriptor.decoded_len
     }
     pub fn stored_len(&self) -> u64 {
-        self.stored_len
+        self.descriptor.stored_len
     }
     pub fn kind(&self) -> &Kind {
-        &self.kind
+        &self.descriptor.kind
     }
     pub fn descriptor(&self) -> EncodedBlob {
-        EncodedBlob {
-            hash: self.hash,
-            decoded_len: self.decoded_len,
-            stored_len: self.stored_len,
-            kind: self.kind.clone(),
-            index_hash: self.index_hash,
-            encoded_hash: self.encoded_hash,
-        }
+        self.descriptor.clone()
     }
     /// Return ownership of the encoded inode. Products own where it is persisted.
     pub fn into_file(self) -> File {
         self.file
     }
     pub fn reader(&self, key: Option<&DataKey>, limits: ReadLimits) -> Result<crate::BlobReader> {
-        self.descriptor().open(self.file.try_clone()?, key, limits)
+        self.descriptor.open(self.file.try_clone()?, key, limits)
     }
     /// Open one locally owned encoded file, deriving and verifying its descriptor.
     /// Remote input must additionally match its independently declared hash and length.
@@ -81,15 +69,7 @@ impl Prepared {
                 "encoded file length differs from its descriptor".into(),
             ));
         }
-        Ok(Self {
-            file,
-            hash: descriptor.hash,
-            decoded_len: descriptor.decoded_len,
-            stored_len: descriptor.stored_len,
-            kind: descriptor.kind,
-            index_hash: descriptor.index_hash,
-            encoded_hash: descriptor.encoded_hash,
-        })
+        Ok(Self { file, descriptor })
     }
     /// Adopt an immutable owned encoding only after complete byte and decoded identity checks.
     /// No decoded bytes are written. The file is not copied or recompressed.
@@ -130,15 +110,7 @@ impl Prepared {
             ));
         }
         file.rewind()?;
-        Ok(Self {
-            file,
-            hash: descriptor.hash,
-            decoded_len: descriptor.decoded_len,
-            stored_len: descriptor.stored_len,
-            kind: descriptor.kind,
-            index_hash: descriptor.index_hash,
-            encoded_hash: descriptor.encoded_hash,
-        })
+        Ok(Self { file, descriptor })
     }
 }
 impl Preparation {
@@ -528,11 +500,13 @@ fn finish<E: From<Error>>(
     file.rewind().map_err(Error::Io)?;
     Ok(Prepared {
         file,
-        hash,
-        decoded_len,
-        stored_len,
-        kind: index.kind,
-        index_hash,
-        encoded_hash,
+        descriptor: EncodedBlob {
+            hash,
+            decoded_len,
+            stored_len,
+            kind: index.kind,
+            index_hash,
+            encoded_hash,
+        },
     })
 }

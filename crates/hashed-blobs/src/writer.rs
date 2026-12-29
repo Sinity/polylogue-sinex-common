@@ -5,10 +5,10 @@ use std::{
     collections::{HashMap, VecDeque},
     ffi::{CStr, CString, OsStr},
     fs::{File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::Path,
     sync::{
@@ -239,7 +239,10 @@ impl SegmentWriter {
             ..GroupMetrics::default()
         };
         for item in prepared {
-            let mut item = item?;
+            let Prepared {
+                file,
+                descriptor: item,
+            } = item?;
             metrics.materials = metrics
                 .materials
                 .checked_add(1)
@@ -265,14 +268,13 @@ impl SegmentWriter {
             // A copy hashes what it writes; a clone is hashed as it now
             // stands in the segment. Either way a producer inode changed
             // before or during the append is refused.
-            let (offset, digest) =
-                match clone_into(&self.file, &item.file, self.end, item.stored_len)? {
-                    Some(offset) => (offset, segment_digest(&self.file, offset, item.stored_len)?),
-                    None => (
-                        self.end,
-                        copy_into(&mut self.file, &mut item.file, self.end, item.stored_len)?,
-                    ),
-                };
+            let (offset, digest) = match clone_into(&self.file, &file, self.end, item.stored_len)? {
+                Some(offset) => (offset, segment_digest(&self.file, offset, item.stored_len)?),
+                None => (
+                    self.end,
+                    copy_into(&mut self.file, &file, self.end, item.stored_len)?,
+                ),
+            };
             let end = offset
                 .checked_add(item.stored_len)
                 .ok_or_else(|| Error::Refused("segment length overflows".into()))?;
@@ -281,20 +283,10 @@ impl SegmentWriter {
                     "prepared encoding changed before append".into(),
                 ));
             }
-            let n = item.stored_len;
-            let extent = Extent {
-                segment: self.segment.clone(),
-                offset,
-                len: item.stored_len,
-                decoded_len: item.decoded_len,
-                hash: item.hash,
-                kind: item.kind,
-                index_hash: item.index_hash,
-                encoded_hash: item.encoded_hash,
-            };
+            let extent = item.extent(&self.segment, offset);
             self.end = end;
             metrics.appended_materials += 1;
-            metrics.appended_bytes += n;
+            metrics.appended_bytes += extent.len;
             hashes.push(extent.hash);
             self.pending.insert(extent.hash, extent.clone());
             extents.push(extent);
@@ -431,14 +423,13 @@ fn clone_into(segment: &File, source: &File, end: u64, len: u64) -> Result<Optio
 
 /// Copies a prepared encoding to the segment at `end`; returns the digest
 /// of the bytes written.
-fn copy_into(segment: &mut File, source: &mut File, end: u64, len: u64) -> Result<Hash> {
+fn copy_into(segment: &mut File, source: &File, end: u64, len: u64) -> Result<Hash> {
     segment.seek(SeekFrom::Start(end))?;
-    source.rewind()?;
     let mut n = 0u64;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = [0; 65536];
     loop {
-        let got = source.read(&mut buffer)?;
+        let got = source.read_at(&mut buffer, n)?;
         if got == 0 {
             break;
         }
@@ -461,7 +452,6 @@ fn copy_into(segment: &mut File, source: &mut File, end: u64, len: u64) -> Resul
 
 /// The BLAKE3 digest of `len` segment bytes at `offset`, read back.
 fn segment_digest(segment: &File, offset: u64, len: u64) -> Result<Hash> {
-    use std::os::unix::fs::FileExt as _;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0; 1 << 20];
     let mut done = 0u64;
