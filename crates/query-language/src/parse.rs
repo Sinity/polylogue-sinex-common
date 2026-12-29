@@ -283,7 +283,25 @@ pub(crate) fn starts_with_source(text: &str, catalog: &Catalog) -> bool {
 }
 /// Parse a complete query using one immutable vocabulary snapshot.
 pub fn parse(text: &str, catalog: &Catalog) -> Result<Query, Error> {
-    match parse_once(text, catalog) {
+    parse_with_patterns(text, catalog, |_, _| Pattern::Scalar)
+}
+
+/// Where an explicit pattern comparison on a product field can run.
+pub enum Pattern {
+    Scalar,
+    Exists(&'static str),
+    LiteralOnly,
+}
+
+/// Some natural matches stand for a relation or have no scalar value.
+/// Use the product's declaration when suggesting a pattern for them.
+pub fn parse_with_patterns(
+    text: &str,
+    catalog: &Catalog,
+    pattern: fn(&str, &str) -> Pattern,
+) -> Result<Query, Error> {
+    let parse_once = |text: &str| parse_internal(text, catalog, false, pattern).map(|p| p.query);
+    match parse_once(text) {
         Ok(query) => Ok(query),
         Err(mut error) => {
             // A suggestion is a complete query that parses as given, also
@@ -294,7 +312,7 @@ pub fn parse(text: &str, catalog: &Catalog) -> Result<Query, Error> {
                 if !seen.insert(corrected.clone()) {
                     break;
                 }
-                match parse_once(&corrected, catalog) {
+                match parse_once(&corrected) {
                     Ok(query) => {
                         if crate::bind::check_parsed(&query, catalog).is_ok() {
                             error.suggestion = Some(corrected);
@@ -308,23 +326,25 @@ pub fn parse(text: &str, catalog: &Catalog) -> Result<Query, Error> {
         }
     }
 }
-fn parse_once(text: &str, catalog: &Catalog) -> Result<Query, Error> {
-    parse_internal(text, catalog, false).map(|parsed| parsed.query)
-}
 pub(crate) fn parse_typed(text: &str, catalog: &Catalog) -> Result<Parsed, Error> {
-    parse_internal(text, catalog, true)
+    parse_internal(text, catalog, true, |_, _| Pattern::Scalar)
 }
 pub(crate) struct Parsed {
     pub query: Query,
     pub typing: crate::scope::Typing,
 }
-fn parse_internal(text: &str, catalog: &Catalog, capture_types: bool) -> Result<Parsed, Error> {
+fn parse_internal(
+    text: &str,
+    catalog: &Catalog,
+    capture_types: bool,
+    pattern: fn(&str, &str) -> Pattern,
+) -> Result<Parsed, Error> {
     let mut p = Parser {
         tokens: tokens(text, catalog)?,
         at: 0,
         text,
         catalog,
-        check: Checker::for_text(catalog, text, capture_types),
+        check: Checker::for_text(catalog, text, capture_types, pattern),
     };
     let (query, _) = p.relation(None)?;
     if p.peek().is_some() {
@@ -1134,7 +1154,15 @@ impl Parser<'_> {
         } else {
             field
         };
-        self.check.check_match(scope, field, &mut value, start)?;
+        self.check.check_match(
+            scope,
+            field,
+            &mut value,
+            Span {
+                start,
+                end: self.end(),
+            },
+        )?;
         Ok(self.cond(
             start,
             ConditionKind::Match {
@@ -1918,7 +1946,7 @@ pub(crate) fn is_parameter_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_')
 }
-fn value_surface(value: &Value) -> String {
+pub(crate) fn value_surface(value: &Value) -> String {
     match value {
         Value::Scalar { text, quoted: true } => {
             format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))

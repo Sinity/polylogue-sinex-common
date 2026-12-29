@@ -227,7 +227,7 @@ fn sinex_predecessor_corpus() {
             ),
             (
                 "events where source:terminal.*",
-                "events where source:terminal.*",
+                r#"events where source ^ "terminal.""#,
             ),
             (
                 "events where when > 2026-09-01 and when < 2026-09-10",

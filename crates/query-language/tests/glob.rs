@@ -107,3 +107,39 @@ fn glob_is_a_bound_boolean_expression_and_missing_inputs_stay_unknown() {
             .is_err()
     );
 }
+
+#[test]
+fn ambiguous_matches_offer_a_complete_runnable_query() {
+    use query_language::{bind::bind, parse::parse};
+    let catalog = support::sinex();
+    for (input, expected) in [
+        (
+            "events where source:terminal.* | count",
+            r#"events where source ^ "terminal." | count"#,
+        ),
+        (
+            "events where source:a*b AND host:tree*",
+            r#"events where glob(source, "a*b") = true AND host ^ "tree""#,
+        ),
+        (
+            "commands where cwd:/src/tid*",
+            r#"commands where glob(cwd, "/src/tid*") = true"#,
+        ),
+        (
+            "events where source:(one|two*)",
+            r#"events where (source:one OR source ^ "two")"#,
+        ),
+    ] {
+        let refusal = parse(input, &catalog).unwrap_err();
+        assert_eq!(refusal.suggestion.as_deref(), Some(expected), "{input}");
+        bind(&parse(expected, &catalog).unwrap(), &catalog).unwrap();
+    }
+    for text in [
+        "events where source:*",
+        r#"events where source:"a*""#,
+        "events where source = a*",
+        "deploy*",
+    ] {
+        parse(text, &catalog).unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+}

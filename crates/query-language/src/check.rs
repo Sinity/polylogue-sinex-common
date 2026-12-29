@@ -11,7 +11,7 @@
 //! spans only on those nodes.
 use crate::ast::*;
 use crate::catalog::{Catalog, Field, FieldKind, OutputSource};
-use crate::parse::{closest, is_duration, is_literal, kind_name, patterns};
+use crate::parse::{Pattern, closest, is_duration, is_literal, kind_name, patterns};
 use crate::scope::{FieldInfo, Origin};
 use crate::{Error, ErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,11 +117,22 @@ pub(crate) enum Place {
     Argument,
 }
 
+fn star_pattern(value: &Value) -> Option<&str> {
+    match value {
+        Value::Scalar {
+            text,
+            quoted: false,
+        } if text.contains('*') => Some(text),
+        _ => None,
+    }
+}
+
 pub(crate) struct Checker<'a> {
     pub catalog: &'a Catalog,
     /// The text being parsed; a refusal of a tree without text carries no
     /// corrected query.
     text: Option<&'a str>,
+    pattern: fn(&str, &str) -> Pattern,
     pub captures: Vec<Vec<typing::Stage>>,
     pub query_stack: Vec<usize>,
     pub capture_types: bool,
@@ -135,10 +146,16 @@ pub(crate) struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    pub fn for_text(catalog: &'a Catalog, text: &'a str, capture_types: bool) -> Self {
+    pub fn for_text(
+        catalog: &'a Catalog,
+        text: &'a str,
+        capture_types: bool,
+        pattern: fn(&str, &str) -> Pattern,
+    ) -> Self {
         Self {
             catalog,
             text: Some(text),
+            pattern,
             captures: Vec::new(),
             query_stack: Vec::new(),
             capture_types,
@@ -150,6 +167,7 @@ impl<'a> Checker<'a> {
         Self {
             catalog,
             text: None,
+            pattern: |_, _| Pattern::Scalar,
             captures: Vec::new(),
             query_stack: Vec::new(),
             capture_types: true,
@@ -576,9 +594,68 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         field: &str,
         value: &mut Value,
-        start: usize,
+        span: Span,
     ) -> Result<(), Error> {
+        let start = span.start;
         self.check_field(scope, field, start)?;
+        let values = match &*value {
+            Value::Set { values } => values.as_slice(),
+            scalar => std::slice::from_ref(scalar),
+        };
+        if let Some(text) = values.iter().find_map(star_pattern)
+            && let Some(spec) = self.scope_field(scope, field)
+            && spec.values.is_empty()
+            && matches!(
+                spec.kind,
+                FieldKind::Text | FieldKind::Exact | FieldKind::Substring | FieldKind::Subtree
+            )
+        {
+            use crate::format::quote;
+            let literal = format!("{field}:{}", quote(text));
+            let error = Error::new(
+                ErrorKind::BadValue,
+                format!("unquoted `*` in `{field}:` is ambiguous"),
+                start,
+            )
+            .length(span.end.saturating_sub(start))
+            .hint(format!("For a literal star write {literal}"));
+            let target = match self.lookup(scope, field) {
+                Lookup::Native(_) => (self.pattern)(&scope.unit, field),
+                _ => Pattern::Scalar,
+            };
+            if matches!(target, Pattern::LiteralOnly) {
+                return Err(error.hint(format!(
+                    "This field does not support patterns. For a literal star write {literal}"
+                )));
+            }
+            if self.text.is_none() {
+                return Err(error);
+            }
+            let term = |value: &Value| {
+                let Some(text) = star_pattern(value) else {
+                    return format!("{field}:{}", crate::parse::value_surface(value));
+                };
+                // On a path ^ means a whole component, not a string prefix.
+                let predicate = match text.strip_suffix('*') {
+                    Some(prefix) if !prefix.contains('*') && spec.kind != FieldKind::Subtree => {
+                        format!("{field} ^ {}", quote(prefix))
+                    }
+                    _ => format!("glob({field}, {}) = true", quote(text)),
+                };
+                match target {
+                    Pattern::Exists(unit) => format!("exists {unit}({predicate})"),
+                    _ => predicate,
+                }
+            };
+            let predicate = match values {
+                [only] => term(only),
+                _ => format!(
+                    "({})",
+                    values.iter().map(term).collect::<Vec<_>>().join(" OR ")
+                ),
+            };
+            return Err(error.suggestion(self.replace(span, &predicate).unwrap()));
+        }
         self.normalize_field_value(scope, field, value);
         self.check_value(scope, field, value, start + field.len() + 1)
     }
