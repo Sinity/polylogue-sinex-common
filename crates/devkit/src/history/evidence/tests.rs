@@ -272,3 +272,21 @@ fn an_estimate_counts_known_tests_and_names_comparable_runs() {
     assert_eq!(estimate["test_build"]["median_ms"], 1000.0);
     assert_eq!(estimate["test"]["median_ms"], 100.0);
 }
+
+#[test]
+fn unrelated_selections_cannot_hide_a_conflicting_failure() {
+    let store = store();
+    run(&store, 1, "[]", "tree", "failed");
+    run(&store, 2, "[]", "tree", "passed");
+    plan(&store, 1, Value::Null);
+    plan(&store, 2, Value::Null);
+    for id in 3..=51 {
+        run(&store, id, &format!(r#"["case{id}"]"#), "tree", "passed");
+        plan(&store, id, Value::Null);
+    }
+    let evidence = store.reuse("demo", &[], &at("tree"), false).unwrap();
+    assert_eq!(evidence["reusable"], false);
+    assert_eq!(evidence["failed_runs"], json!([1]));
+    assert_eq!(evidence["passed_runs"], json!([2]));
+    assert_eq!(evidence["near_misses"].as_array().unwrap().len(), 10);
+}

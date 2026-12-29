@@ -91,3 +91,40 @@ fn changing_settings_decides_held_notices_again() {
 fn desktop_snooze_holds_a_shown_notice_until_the_snooze_ends() {
     conformance::desktop_snooze_holds_a_shown_notice_until_the_snooze_ends(HostPolicy::new);
 }
+
+#[test]
+fn replay_neither_replaces_the_latest_notice_nor_repeats_a_clear() {
+    use super::{Utc, at};
+    use crate::{HostSettings, InterruptBudget, Outcome, ProducerNotice};
+    let mut host = HostPolicy::new(
+        HostSettings::default(),
+        InterruptBudget {
+            per_hour: 2,
+            charged: vec![],
+        },
+    );
+    let notice = |id: &str, key: &str, clear: Option<&str>| ProducerNotice {
+        producer: "jobs".into(),
+        id: id.into(),
+        key: key.into(),
+        title: id.into(),
+        body: String::new(),
+        reference: None,
+        interrupt: false,
+        clears: clear.map(str::to_owned),
+    };
+    let first = notice("one", "job", Some("other"));
+    host.submit(first.clone(), at(10, 0));
+    host.advance(at(10, 0), &Utc);
+    host.submit(notice("two", "job", None), at(10, 1));
+    let latest = host.advance(at(10, 1), &Utc).deliveries[0].id().to_owned();
+    host.submit(notice("three", "other", None), at(10, 2));
+    host.advance(at(10, 2), &Utc);
+    host.submit(first, at(10, 3));
+    let replay = host.advance(at(10, 3), &Utc);
+    host.submit(notice("", "", Some("job")), at(10, 4));
+    let cleared = host.advance(at(10, 4), &Utc);
+    assert_eq!(cleared.outcomes[0].delivery, latest);
+    assert_eq!(cleared.outcomes[0].outcome, Outcome::Cleared);
+    assert!(replay.is_empty());
+}

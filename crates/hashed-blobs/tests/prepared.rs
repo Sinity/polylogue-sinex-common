@@ -789,3 +789,32 @@ fn cancellation_during_finalization_preserves_the_callers_error_and_exact_retry(
         .unwrap();
     assert_eq!(decoded, body);
 }
+
+#[test]
+fn concurrent_appends_leave_the_shared_preparation_cursor_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let prepared = Preparation::new(dir.path())
+        .unwrap()
+        .plain_checked(&b"small enough to copy"[..], 3, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
+        .unwrap();
+    let mut cursor = prepared.try_clone().unwrap().into_file();
+    cursor.seek(SeekFrom::Start(1)).unwrap();
+    std::thread::scope(|scope| {
+        for segment in ["left", "right"] {
+            let item = prepared.try_clone().unwrap();
+            let root = dir.path();
+            scope.spawn(move || {
+                let mut writer = SegmentWriter::open(root, segment, 0, &[], 0o600).unwrap();
+                let synced = writer
+                    .append_group([Ok(item)], |_| Ok(None))
+                    .unwrap()
+                    .wait()
+                    .unwrap();
+                writer.acknowledge(&synced).unwrap();
+            });
+        }
+    });
+    assert_eq!(cursor.stream_position().unwrap(), 1);
+}

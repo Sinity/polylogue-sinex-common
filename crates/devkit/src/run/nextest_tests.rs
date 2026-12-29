@@ -583,3 +583,35 @@ fn concurrent_report_child() {
         wait("two.written");
     }
 }
+
+#[test]
+fn a_failing_case_cannot_skip_declaration_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[workspace]\n[package]\nname='engine'\nversion='0.1.0'\nedition='2024'\n[package.metadata.devkit.read-by-tests]\n'cases'=['missing_reader']\n").unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        "#[test] fn actual_reader() { panic!(\"fixture\"); }",
+    )
+    .unwrap();
+    let mut run = Run::unrecorded("engine", "check", &[]);
+    run.root = root.into();
+    let options = Nextest {
+        args: vec!["--offline".into()],
+        env: vec![(
+            "CARGO_TARGET_DIR".into(),
+            root.join("target").display().to_string(),
+        )],
+        ..Nextest::default()
+    };
+    let result = run
+        .nextest("test", &options)
+        .and_then(|()| Ok(crate::select::Workspace::read(root)?.check_input_readers(&run.tests)?));
+    assert!(
+        run.tests
+            .iter()
+            .any(|test| test.status == TestStatus::Failed)
+    );
+    assert!(result.unwrap_err().to_string().contains("missing_reader"));
+}

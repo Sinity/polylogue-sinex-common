@@ -855,3 +855,82 @@ fn a_failed_run_is_taken_out_of_the_arguments_once() {
         )
     );
 }
+
+#[test]
+fn a_moving_base_cannot_widen_the_recorded_plan_after_package_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |path: &str, body: &str| std::fs::write(root.join(path), body).unwrap();
+    let commit = || {
+        git_ok(root, &["add", "."]);
+        git_ok(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-m",
+                "change",
+            ],
+        );
+    };
+    git_ok(root, &["init", "-b", "master"]);
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['a','b']\nresolver='3'\n",
+    );
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(root.join(name).join("src")).unwrap();
+        write(
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n"),
+        );
+        write(&format!("{name}/src/lib.rs"), "");
+    }
+    commit();
+    write("a/src/lib.rs", "pub fn a() {}");
+    commit();
+    git_ok(root, &["branch", "comparison"]);
+    write("b/src/lib.rs", "pub fn b() {}");
+    commit();
+    let tree = Tree::observe(root);
+    let comparison = Changes::capture(root, "comparison", &tree).unwrap();
+    let plan = Workspace::read(root).unwrap().plan(&comparison).unwrap();
+    assert_eq!(plan.build, Some(["b".to_string()].into()));
+    git_ok(root, &["branch", "-f", "comparison", "HEAD~2"]);
+    let selected = nextest_args(
+        root,
+        &files(&["-p", "b", "--base", "comparison"]),
+        &Narrowing::default(),
+    )
+    .unwrap();
+    assert_eq!(selected.plan.unwrap().base, comparison.base());
+}
+
+#[test]
+fn explicit_failed_tests_cannot_pass_on_an_unchanged_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git_ok(root, &["init", "-b", "master"]);
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=[]\n").unwrap();
+    git_ok(root, &["add", "."]);
+    git_ok(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "initial",
+        ],
+    );
+    let narrowing = Narrowing {
+        failed: Some([("app".into(), "failed_test".into())].into()),
+        ..Narrowing::default()
+    };
+    assert!(narrowed(root, &files(&["--base", "HEAD"]), &narrowing).is_err());
+}

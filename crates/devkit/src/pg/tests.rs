@@ -71,6 +71,23 @@ fn schema_template_and_test_clones() {
             ),
         )
         .unwrap();
+    // A stopped creator left the schema clone without its database setting.
+    server
+        .sql(
+            "postgres",
+            &format!(
+                "ALTER DATABASE {} RESET default_transaction_read_only",
+                databases.schema
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        server
+            .sql(&databases.schema, "SHOW transaction_read_only")
+            .unwrap()
+            .trim(),
+        "off"
+    );
     // A second ensure reuses the data and restores template status.
     let failing = |_: &Server, _: &str| -> Result { Err("must not run".into()) };
     let again = Schema {
