@@ -320,3 +320,35 @@ fn nesting_cost() {
         std::hint::black_box(bound);
     }
 }
+
+#[test]
+fn same_operator_groups_preserve_the_outer_span_and_written_terms() {
+    use query_language::ast::{ConditionKind, Source};
+    for op in ["AND", "OR"] {
+        let opposite = if op == "AND" { "OR" } else { "AND" };
+        let mixed = format!("(words > 3 {opposite} words > 4)");
+        let text = format!(
+            "((words > 1 {op} words > 2) {op} ({mixed} {op} NOT (words > 5 {op} words > 6)))"
+        );
+        let query = parse(&text, &support::polylogue()).unwrap();
+        let Source::Unit {
+            condition: Some(group),
+            ..
+        } = &query.source
+        else {
+            panic!("expected a condition")
+        };
+        assert_eq!(&text[group.span.start..group.span.end], text);
+        let terms = match &group.kind {
+            ConditionKind::And { conditions } if op == "AND" => conditions,
+            ConditionKind::Or { conditions } if op == "OR" => conditions,
+            _ => panic!("wrong group"),
+        };
+        let written: Vec<_> = terms
+            .iter()
+            .map(|term| &text[term.span.start..term.span.end])
+            .collect();
+        let negated = format!("NOT (words > 5 {op} words > 6)");
+        assert_eq!(written, ["words > 1", "words > 2", &mixed, &negated]);
+    }
+}

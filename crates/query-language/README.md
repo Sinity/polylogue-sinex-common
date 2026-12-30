@@ -58,7 +58,9 @@ no dialect switch, and a query written for one product parses with the same
 meaning in the other.
 
 - `AND`, `OR`, `NOT` in capitals; a leading `-` negates. Conditions written
-  side by side are joined by `AND`; parentheses group anywhere. A lowercase
+  side by side are joined by `AND`; parentheses group anywhere. The parser keeps consecutive
+  groups of the same operator in one list in written order, preserving the
+  outer span and each term’s span. A lowercase
   `and`, `or` or `not` standing between two conditions is refused with the
   capitalised query as the suggestion; quoted, it is searched for.
 - Keywords are positional, so no word is reserved: a field may be called

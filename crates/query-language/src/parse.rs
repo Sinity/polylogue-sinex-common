@@ -706,6 +706,11 @@ impl Parser<'_> {
         }
     }
     fn condition(&mut self, scope: &Scope) -> Result<Condition, Error> {
+        let mut condition = self.group(scope)?;
+        flatten_groups(&mut condition);
+        Ok(condition)
+    }
+    fn group(&mut self, scope: &Scope) -> Result<Condition, Error> {
         let mut conditions = vec![self.conjunction(scope)?];
         while self.take_bool("OR") {
             conditions.push(self.conjunction(scope)?);
@@ -784,7 +789,7 @@ impl Parser<'_> {
                 return Ok(self.negation(start, c));
             }
             if self.take("(") {
-                let mut c = self.condition(scope)?;
+                let mut c = self.group(scope)?;
                 self.expect(")")?;
                 c.span = Span {
                     start,
@@ -1968,6 +1973,39 @@ pub(crate) fn patterns(condition: Option<&Condition>) -> Vec<String> {
             });
         }
         out
+    })
+}
+/// Keep operand addresses as short as in the unparenthesized spelling.
+/// Collect each chain once, after its outermost parentheses have closed.
+/// Flattening inside every pair would move the inner terms repeatedly.
+fn flatten_groups(condition: &mut Condition) {
+    use ConditionKind::{And, Not, Or};
+    crate::depth::deeper(|| {
+        let and = matches!(condition.kind, And { .. });
+        let terms = match &mut condition.kind {
+            And { conditions } | Or { conditions } => conditions,
+            Not { condition } => return flatten_groups(condition),
+            _ => return,
+        };
+        let same =
+            |term: &Condition| matches!((&term.kind, and), (And { .. }, true) | (Or { .. }, false));
+        if !terms.iter().any(same) {
+            terms.iter_mut().for_each(flatten_groups);
+            return;
+        }
+        let mut pending = std::mem::take(terms);
+        pending.reverse();
+        while let Some(mut term) = pending.pop() {
+            match (&mut term.kind, and) {
+                (And { conditions }, true) | (Or { conditions }, false) => {
+                    pending.extend(conditions.drain(..).rev());
+                }
+                _ => {
+                    flatten_groups(&mut term);
+                    terms.push(term);
+                }
+            }
+        }
     })
 }
 fn join_conditions(mut conditions: Vec<Condition>, and: bool) -> Condition {
