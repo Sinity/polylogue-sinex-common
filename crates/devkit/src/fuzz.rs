@@ -1,6 +1,7 @@
 //! Discover and execute cargo-fuzz targets, keeping corpora and crash files.
 use crate::{Run, cargo_command};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -25,7 +26,7 @@ pub enum Fuzz {
     },
 }
 
-pub fn targets(root: &Path) -> Result<Vec<String>, String> {
+fn targets(root: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
     let manifest = root.join("fuzz/Cargo.toml");
     let metadata = crate::cargo_metadata(
         root,
@@ -38,7 +39,7 @@ pub fn targets(root: &Path) -> Result<Vec<String>, String> {
     let packages = metadata["packages"]
         .as_array()
         .ok_or("fuzz packages missing")?;
-    let mut names = Vec::new();
+    let mut names = BTreeMap::new();
     for package in packages {
         if package["metadata"]["cargo-fuzz"] != true {
             continue;
@@ -51,17 +52,17 @@ pub fn targets(root: &Path) -> Result<Vec<String>, String> {
                 .as_array()
                 .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
             {
-                names.push(
-                    target["name"]
-                        .as_str()
-                        .ok_or("fuzz target name missing")?
-                        .to_owned(),
-                );
+                let name = target["name"].as_str().ok_or("fuzz target name missing")?;
+                let features = target
+                    .get("required-features")
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()
+                    .map_err(|e| format!("{name} required-features: {e}"))?
+                    .unwrap_or_default();
+                names.insert(name.to_owned(), features);
             }
         }
     }
-    names.sort();
-    names.dedup();
     if names.is_empty() {
         return Err("no fuzz targets declared".into());
     }
@@ -83,12 +84,12 @@ pub fn execute(run: &mut Run, options: &Fuzz, env: &[(String, String)]) -> Resul
 fn execute_with(
     run: &mut Run,
     options: &Fuzz,
-    names: Vec<String>,
+    names: BTreeMap<String, Vec<String>>,
     cargo: impl Fn() -> std::process::Command,
 ) -> Result<(), String> {
     let (target, output, budget, input) = match options {
         Fuzz::List => {
-            for name in names {
+            for name in names.keys() {
                 println!("{name}");
             }
             return Ok(());
@@ -118,12 +119,12 @@ fn execute_with(
     if input.as_ref().is_some_and(|path| !path.is_file()) {
         return Err("replay input must be a file".into());
     }
-    if !names.contains(target) {
+    let Some(features) = names.get(target) else {
         return Err(format!(
             "unknown fuzz target {target}; available: {}",
-            names.join(", ")
+            names.keys().cloned().collect::<Vec<_>>().join(", ")
         ));
-    }
+    };
     fs::create_dir_all(output).map_err(|e| e.to_string())?;
     let output = fs::canonicalize(output).map_err(|e| e.to_string())?;
     let corpus = output.join("corpus");
@@ -147,6 +148,11 @@ fn execute_with(
     command
         .env("RUSTC_BOOTSTRAP", "1")
         .args(["fuzz", "run", target]);
+    // A target that declares its own dependencies does not need the
+    // other binaries' instrumented code. Replay uses the same selection.
+    if !features.is_empty() {
+        command.args(["--no-default-features", "--features", &features.join(",")]);
+    }
     if let Some(input) = input {
         command.arg(input);
     } else {

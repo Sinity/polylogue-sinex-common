@@ -13,8 +13,8 @@ fn manifest_binary_names_are_discovered_without_building() {
     let fuzz = dir.path().join("fuzz");
     fs::create_dir_all(fuzz.join("src")).unwrap();
     fs::write(fuzz.join("src/main.rs"), "fn main(){}").unwrap();
-    fs::write(fuzz.join("Cargo.toml"),"[package]\nname='example-fuzz'\nversion='0.0.0'\nedition='2024'\n[package.metadata]\ncargo-fuzz=true\n[workspace]\n[[bin]]\nname='roundtrip'\npath='src/main.rs'\n").unwrap();
-    assert_eq!(targets(dir.path()).unwrap(), ["roundtrip"]);
+    fs::write(fuzz.join("Cargo.toml"),"[package]\nname='example-fuzz'\nversion='0.0.0'\nedition='2024'\n[package.metadata]\ncargo-fuzz=true\n[workspace]\n[[bin]]\nname='roundtrip'\npath='src/main.rs'\nrequired-features=['reader']\n[features]\nreader=[]\n").unwrap();
+    assert_eq!(targets(dir.path()).unwrap()["roundtrip"], ["reader"]);
 }
 
 #[test]
@@ -40,9 +40,12 @@ fn unknown_target_and_zero_budget_fail_before_starting() {
             output: dir.path().into(),
         };
         assert!(
-            execute_with(&mut run, &options, vec!["query".into()], || {
-                std::process::Command::new("/does-not-exist")
-            })
+            execute_with(
+                &mut run,
+                &options,
+                BTreeMap::from([("query".into(), vec!["reader".into()])]),
+                || { std::process::Command::new("/does-not-exist") }
+            )
             .is_err()
         );
     }
@@ -61,11 +64,16 @@ fn crash_artifacts_are_kept_and_replay_passes_the_original_input() {
         output: output.clone(),
     };
     let script = r#"for arg in "$@"; do case "$arg" in -artifact_prefix=*) folder=${arg#-artifact_prefix=}; printf '%s' synthetic > "${folder}crash-example";; esac; done; exit 1"#;
-    let result = execute_with(&mut run, &options, vec!["query".into()], || {
-        let mut command = std::process::Command::new("sh");
-        command.args(["-c", script, "fake-cargo"]);
-        command
-    });
+    let result = execute_with(
+        &mut run,
+        &options,
+        BTreeMap::from([("query".into(), vec!["reader".into()])]),
+        || {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", script, "fake-cargo"]);
+            command
+        },
+    );
     assert!(result.is_err());
     let input = output.join("artifacts/crash-example");
     assert_eq!(fs::read(&input).unwrap(), b"synthetic");
@@ -75,16 +83,22 @@ fn crash_artifacts_are_kept_and_replay_passes_the_original_input() {
         output: dir.path().join("replay"),
     };
     let recorded = dir.path().join("args");
-    execute_with(&mut run, &options, vec!["query".into()], || {
-        let mut command = std::process::Command::new("sh");
-        command
-            .args(["-c", "printf '%s\\n' \"$@\" > \"$RECORD\"", "fake-cargo"])
-            .env("RECORD", &recorded);
-        command
-    })
+    execute_with(
+        &mut run,
+        &options,
+        BTreeMap::from([("query".into(), vec!["reader".into()])]),
+        || {
+            let mut command = std::process::Command::new("sh");
+            command
+                .args(["-c", "printf '%s\\n' \"$@\" > \"$RECORD\"", "fake-cargo"])
+                .env("RECORD", &recorded);
+            command
+        },
+    )
     .unwrap();
     let args = fs::read_to_string(recorded).unwrap();
     assert!(args.contains(input.to_str().unwrap()));
+    assert!(args.contains("--no-default-features\n--features\nreader\n"));
     assert!(args.contains("-runs=1"));
 }
 
