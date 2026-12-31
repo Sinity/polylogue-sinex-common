@@ -21,7 +21,7 @@ blake3 = "1"
 
 [dev-dependencies]
 query-language = { path = "../query-language", features = ["conformance"] }
-rusqlite = { version = ">=0.32, <0.42", features = ["bundled"] }
+rusqlite = { version = ">=0.32, <0.45", features = ["bundled"] }
 
 # One integration-test binary per crate: each test file is a module of
 # tests/main.rs, so the crate and its dependencies link once.

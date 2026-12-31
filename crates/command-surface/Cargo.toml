@@ -33,7 +33,7 @@ tokio-util = { version = "0.7", features = ["rt"], optional = true }
 [dev-dependencies]
 # Request rendering tests read argument objects in their written order.
 serde_json = { version = "1", features = ["preserve_order"] }
-rusqlite = { version = ">=0.32, <0.42", features = ["bundled"] }
+rusqlite = { version = ">=0.32, <0.45", features = ["bundled"] }
 tempfile = "3"
 proptest = "1"
 tokio = { version = "1", features = ["rt", "sync", "test-util"] }
