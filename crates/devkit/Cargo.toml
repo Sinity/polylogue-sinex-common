@@ -37,7 +37,7 @@ devkit-macros = { path = "../devkit-macros", version = "0.1.0" }
 clap = { version = "4", features = ["derive"], optional = true }
 notify = { version = "8", default-features = false, optional = true }
 quick-xml = { version = "0.38", optional = true }
-rusqlite = { version = ">=0.32, <0.41", features = ["bundled"], optional = true }
+rusqlite = { version = ">=0.32, <0.42", features = ["bundled"], optional = true }
 serde_json = { version = "1", optional = true }
 syn = { version = "2", optional = true, features = ["full", "parsing", "visit"] }
 proc-macro2 = { version = "1", optional = true, features = ["span-locations"] }
