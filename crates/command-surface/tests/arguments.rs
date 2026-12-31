@@ -23,6 +23,8 @@ struct ReadRequest {
 #[serde(deny_unknown_fields)]
 struct ExecRequest {
     command: Vec<String>,
+    #[serde(default)]
+    page_size: Option<u64>,
 }
 
 fn read_spec() -> OperationSpec {
@@ -352,13 +354,34 @@ fn declarations_the_request_cannot_hold_are_refused() {
 }
 
 #[test]
+fn rest_follows_schema_and_global_flags() {
+    let mut table = table();
+    table.declare_cli_global("endpoint", "the server").unwrap();
+    let help = table.help_for("exec").unwrap();
+    assert!(
+        help.contains("exec [--page-size PAGE_SIZE] [--endpoint ENDPOINT] -- COMMAND..."),
+        "{help}"
+    );
+    let parsed = table
+        .parse_cli(
+            &words("exec --page-size 2 --endpoint local -- list --page-size 4"),
+            "r-1",
+        )
+        .unwrap();
+    assert_eq!(
+        parsed.request.arguments,
+        json!({"page_size":2, "command":["list","--page-size","4"]})
+    );
+}
+
+#[test]
 fn help_shows_each_rows_usage() {
     let table = table();
     assert_eq!(
         table.help(),
         concat!(
             "example read TARGET [WORDS...] [--view VIEW] [--full] [--tag TAG...] [--out OUT] [--limit LIMIT]  Read a target\n",
-            "example exec -- COMMAND...  Run a command\n",
+            "example exec [--page-size PAGE_SIZE] -- COMMAND...  Run a command\n",
         )
     );
     assert!(

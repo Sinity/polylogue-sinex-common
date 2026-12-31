@@ -252,6 +252,13 @@ pub(crate) fn projection(
             .cloned()
             .map(|spec| project_argument(description, spec)),
     );
+    // Rest consumes every word after --, including schema and global flags.
+    if let Some(i) = arguments
+        .iter()
+        .position(|a| a.spec.form == ArgumentForm::Rest)
+    {
+        arguments[i..].rotate_left(1);
+    }
     arguments
 }
 
