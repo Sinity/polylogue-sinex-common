@@ -27,6 +27,12 @@ const TEST_BASE_ENV: &str = "DEVKIT_TEST_BASE";
 const TEST_RERUN_ENV: &str = "DEVKIT_TEST_RERUN";
 const JUNIT_DIR: &str = "DEVKIT_JUNIT_DIR";
 
+/// The host's merge candidate base. An explicit developer selection with
+/// `--base` narrows tests without changing diagnostic collection.
+pub fn merge_base() -> Option<String> {
+    env::var(TEST_BASE_ENV).ok().filter(|base| !base.is_empty())
+}
+
 // Multiple steps or processes can share the job's report directory. Never
 // replace another invocation's report, even after a PID has been recycled.
 fn save_report(directory: &Path, xml: &str) -> Result {
@@ -469,9 +475,8 @@ impl Run {
     }
 
     /// One independent validation, possibly with dependent steps of its own.
-    /// A check records its failure and continues. Rust compiler errors stop
-    /// the build, but denied lints (named diagnostics) do not. Standalone
-    /// commands like `lint` still return the first error to their caller.
+    /// A developer check collects independent failures until a compiler error.
+    /// A failed merge validation already rules out landing this tree.
     pub fn validate(&mut self, validation: impl FnOnce(&mut Self) -> Result) -> Result {
         let start = self.diagnostics.len();
         let result = validation(self);
@@ -480,6 +485,7 @@ impl Run {
             return result.and(Err("check interrupted".into()));
         }
         if self.command != "check"
+            || merge_base().is_some()
             || self.diagnostics[start..].iter().any(|d| {
                 d.level == "error" && d.code.as_deref().is_none_or(|code| code.starts_with('E'))
             })
@@ -619,7 +625,7 @@ impl Run {
             let failed = failed_run.map(|id| run.failed_in(id)).transpose()?;
             let narrowing = crate::select::Narrowing {
                 failed,
-                base: env::var(TEST_BASE_ENV).ok().filter(|v| !v.is_empty()),
+                base: merge_base(),
                 rerun: env::var_os(TEST_RERUN_ENV)
                     .filter(|v| !v.is_empty())
                     .map(PathBuf::from),

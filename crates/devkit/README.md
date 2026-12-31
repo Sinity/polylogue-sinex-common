@@ -39,13 +39,15 @@ SQLite store at `$XDG_STATE_HOME/devkit/runs.db` (`XDG_STATE_HOME` defaults
 to `~/.local/state`, and setting it moves the store). History is data, never
 a gate: a store that cannot be opened is reported and the run continues.
 
-Use `Run::validate` around independent checks. During `check`, a formatting
+Use `Run::validate` around independent checks. During a developer or scheduled `check`, a formatting
 error, a denied lint or a stale generated file leaves a failed stage and
 the remaining checks and tests still run. Keep dependent steps together
 inside one validation, such as installing an extension and then checking it.
 A termination signal or compiler error stops the build. Selection, setup and execution are
 prerequisites and propagate errors directly. Standalone `lint` still stops
-at its first failure. The summary and run history retain all failed stages.
+at its first failure. A merge check with a nonempty `DEVKIT_TEST_BASE`
+returns the first failed validation before starting later builds or tests.
+An explicit `--base` alone keeps the full diagnostics. The summary and run history retain all failed stages.
 
 The store stays small without deleting anything: a run's passed, ignored and
 filtered tests are one compressed set of interned test IDs with their

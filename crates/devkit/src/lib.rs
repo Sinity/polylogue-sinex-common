@@ -45,6 +45,7 @@ pub use devkit_macros::test;
 #[cfg(feature = "runner")]
 pub use run::{
     Diagnostic, Failed, Nextest, Run, SelectedTests, Stage, TestOutcome, TestStatus, Tree,
+    merge_base,
 };
 
 /// The result of one step of a run.

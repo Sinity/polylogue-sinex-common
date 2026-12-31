@@ -277,6 +277,33 @@ fn only_the_new_packages_of_each_step_need_checking() {
 }
 
 #[test]
+fn an_ignored_error_stops_the_merge_before_compiling() {
+    let (lab, _) = Lab::new("pub fn valid() {}\n");
+    fs::create_dir(lab.repo().join("dev")).unwrap();
+    let base = lab.commit("dev/verbs.json", include_str!("../../dev/verbs.json"));
+    lab.commit(
+        "a/src/lib.rs",
+        "pub fn bad() {\n    let _lost = std::fs::read(\"file\");\n}\n",
+    );
+    let target = lab.dir.path().join("target");
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("check")
+        .current_dir(lab.repo())
+        .env("XDG_STATE_HOME", lab.dir.path().join("state"))
+        .env("CARGO_TARGET_DIR", &target)
+        .env("DEVKIT_TEST_BASE", base)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("_lost"),
+        "{output:?}"
+    );
+    assert!(!target.join("debug").exists());
+}
+
+#[test]
 fn a_workflow_only_gate_runs_without_building_any_package() {
     let (lab, _) = Lab::new(BROKEN);
     fs::create_dir(lab.repo().join("dev")).unwrap();
