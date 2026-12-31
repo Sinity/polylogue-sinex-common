@@ -47,6 +47,35 @@ fn catalog(unit: &str) -> Catalog {
     });
     catalog
 }
+#[test]
+fn unknown_field_keeps_the_correction_and_only_lists_small_scopes() {
+    let mut catalog = catalog("events");
+    let small = parse("children | fields missing", &catalog).unwrap_err();
+    assert!(small.message.ends_with("; fields: command"));
+
+    let fields = &mut catalog.units[0].fields;
+    fields.extend((0..2000).map(|i| field(&format!("payload.attribute_{i}"), FieldKind::Text)));
+    fields.push(field("event_type", FieldKind::Text));
+    let text = "events where event_typ = command.executed";
+    let error = parse(text, &catalog).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::UnknownField);
+    assert_eq!(
+        &text[error.position..error.position + error.length],
+        "event_typ"
+    );
+    assert_eq!(error.candidates, ["event_type"]);
+    assert_eq!(
+        error.suggestion.as_deref(),
+        Some("events where event_type = command.executed")
+    );
+    assert!(error.message.contains("event_type"));
+    assert!(serde_json::to_vec(&error).unwrap().len() < 512);
+
+    let missing = parse("events | fields missing", &catalog).unwrap_err();
+    assert!(missing.hint.unwrap().contains("completion"));
+    assert!(missing.message.len() < 100);
+}
+
 fn checked(text: &str, catalog: &Catalog) -> BoundQuery {
     bind(&parse(text, catalog).unwrap(), catalog).unwrap()
 }

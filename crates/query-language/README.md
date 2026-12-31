@@ -534,6 +534,9 @@ exit code and HTTP status per kind
   known names (Damerau–Levenshtein distance 1 for names of four to six
   letters, 2 for longer ones), the nearest first; a closed-set refusal's are
   the set's values. `parse` offers a suggestion only once it parses.
+  Unknown fields list short scopes inline. For larger scopes the message
+  names the closest match, or a hint points to query completion for the
+  fields visible at that position.
 - Former spellings are refused with the one spelling as the suggestion:
   a clause without `|`, `F = [a, b]`, `F exists`, `sum:F`, a lowercase
   boolean, `[within:D]`, a ranking atom under a top-level `OR`.

@@ -413,17 +413,19 @@ impl<'a> Checker<'a> {
             .into_iter()
             .map(|(name, _)| name)
             .collect();
-        let message = format!(
-            "unknown {}field `{field}` on `{}`; fields: {}",
-            if !scope.columns.include_unit {
-                "grouped "
-            } else {
-                ""
-            },
-            scope.unit,
-            names.join(", ")
-        );
-        self.near_miss(
+        let grouped = if scope.columns.include_unit {
+            ""
+        } else {
+            "grouped "
+        };
+        let mut message = format!("unknown {grouped}field `{field}` on `{}`", scope.unit);
+        // Keep short scopes legible without building an inventory of payload paths.
+        let inline = names.len() <= 8 && names.iter().map(|name| name.len()).sum::<usize>() <= 80;
+        if inline && !names.is_empty() {
+            message.push_str("; fields: ");
+            message.push_str(&names.join(", "));
+        }
+        let mut error = self.near_miss(
             field,
             Span {
                 start: position,
@@ -432,7 +434,15 @@ impl<'a> Checker<'a> {
             message,
             ErrorKind::UnknownField,
             names,
-        )
+        );
+        if !inline {
+            if let Some(name) = error.candidates.first() {
+                error.message.push_str(&format!("; did you mean `{name}`?"));
+            } else {
+                error = error.hint("Use query completion here to list the available fields.");
+            }
+        }
+        error
     }
     pub(crate) fn normalize_expression_value(
         &self,
