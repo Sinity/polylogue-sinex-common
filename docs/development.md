@@ -1,5 +1,7 @@
 # Development
 
+Run the workspace checks from the repository root. To work across repositories, follow [the local linking instructions](../README.md#test-a-change-with-a-product) before testing the affected product.
+
 `rust-toolchain.toml` selects Rust and its components for rustup and the Nix
 shell. The flake reads that file through its pinned rust-overlay input.
 Changing the compiler version means changing this file in common and both

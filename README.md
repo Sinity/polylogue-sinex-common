@@ -1,50 +1,31 @@
 # polylogue-sinex-common
 
-Rust crates and development tooling shared by
-[Polylogue](https://github.com/Sinity/polylogue) and
-[Sinex](https://github.com/Sinity/sinex).
-
-| Crate | Holds |
-|---|---|
-| [`hashed-blobs`](crates/hashed-blobs/README.md) | content-addressed blobs in an append-only segment container, content-defined chunking of rewritten streams, checked reads, the on-demand scan |
-| [`canonical-json`](crates/canonical-json/README.md) | the one JSON encoding every identity hash reads: a domain tag, sorted object keys, numbers as spelled |
-| [`git-identity`](crates/git-identity/README.md) | which Git repository a directory belongs to: root commits without shallow boundaries, the `origin` remote without credentials |
-| [`query-language`](crates/query-language/README.md) | the one grammar and spelling, the syntax tree's meaning, order relations, the fusion of ranked lists, query objects and their hash, time expressions, the logical day, cursors, the completer and the shared conformance cases |
-| [`command-surface`](crates/command-surface/README.md) | the `Operation` trait, the answer contract, failures with their exit and HTTP table, callers and computed authors, the MCP tool grouping, stream positions, latency classes and deadlines, server-sent-event framing, the health verdict |
-| [`web-shell`](crates/web-shell/README.md) | the rendering model, visual tokens, the shared key table, palette, copy, page frame and value states |
-| [`authored`](crates/authored/README.md) | the authored-record header, which revisions are current (the descendant rule), stale-base checks, atomic requests, uniqueness slots, order keys |
-| [`authored-generator`](crates/authored-generator/README.md) | generated revision and withdrawal histories for both products' conformance tests |
-| [`ranking`](crates/ranking/README.md) | the Plackett–Luce fit of judgments with intervals, judge sets and components, and next-set selection under three rules (used by Sinex) |
-| [`references`](crates/references/README.md) | the global form that names an object of either product, and the codec of a product's own stored forms |
-| [`signals`](crates/signals/README.md) | the watch rule schema, evaluator, decision function and host policy, outcomes, follow and wait, and desktop notification state |
-| [`signal-delivery`](crates/signal-delivery/README.md) | the one task that shows notices on the desktop or sends them to the away command |
-| [`devkit`](crates/devkit/README.md), [`devkit-macros`](crates/devkit-macros) | the core of each product's `xtask`: runs and their history, changed-package selection, test databases and NATS, fixtures, bench, coverage, fuzz and VM runners |
-
-Each crate's `README.md` is its documentation, except that `devkit-macros` is
-described in its source and `canonical-json-plain` only holds tests. A crate that is not yet in the
-workspace is described by its page under `docs/`, which becomes its README
-when the crate is created. [`docs/vocabulary.md`](docs/vocabulary.md) names
-the shared mechanics.
+[Polylogue](https://github.com/Sinity/polylogue) archives AI conversations. [Sinex](https://github.com/Sinity/sinex) records activity and its source evidence. This workspace contains the Rust libraries they use to store bytes, interpret queries and serve clients. To run either application, start in its repository.
 
 ## What is shared
 
-Code lives here only where the two products' mechanics are identical: storing
-bytes, the query language's grammar and meaning, how objects are referenced, how operations travel and fail, the rules of authored records,
-the web front end's shell, signal evaluation, and development runs. Shared
-signals also mean one budget for the operator's attention on a host.
+A query such as `sessions where since:7d` needs a grammar and a definition of a session. Common parses the expression and interprets the time window. Polylogue defines which sessions exist, how they relate and which fields can be queried. The same division applies to writes. Common checks revision ancestry and stale edits. Each application defines its record types, storage and access rules.
 
-Concepts stay in their product even where the words are alike. Polylogue's
-assertion kinds, annotations, Pages and measures, Sinex's library precedence
-and privacy rules, are different things, and neither product's concept is
-bent to fit the other. What both products' authored records share is their
-header and rules (current revisions, stale base, atomic requests, uniqueness, order);
-each keeps its own kinds and storage. Each product supplies its own catalog, failure kinds,
-budgets, views, rules and occurrence keys to the shared mechanics; each
-crate's page says what a product must supply.
+Queries cross the application boundary as text, references as strings and failures as kind codes. Each application can therefore pin and upgrade Common independently.
 
-The wire between the products stays at the wire level: queries travel as
-text, failures as kind codes, references as strings. That is why each product
-can take a new commit of this repository on its own schedule.
+## Find a crate
+
+| If you are changing… | Start here |
+| --- | --- |
+| Stored bytes, stream chunks or recovery after a stop | [hashed-blobs](crates/hashed-blobs/README.md) |
+| The bytes used to identify a JSON value | [canonical-json](crates/canonical-json/README.md) and its [standalone tests](crates/canonical-json-plain) |
+| Repository identity across clones | [git-identity](crates/git-identity/README.md) |
+| Filters, clocks, ordering, cursors or completion | [query-language](crates/query-language/README.md) |
+| Object names across products | [references](crates/references/README.md) |
+| Requests, callers, failures, deadlines or result streams | [command-surface](crates/command-surface/README.md) |
+| An MCP server that outlives a daemon upgrade | [mcp-relaunch](crates/mcp-relaunch/README.md) |
+| Authored records and concurrent edits | [authored](crates/authored/README.md) and [generated revision histories](crates/authored-generator/README.md) |
+| Rankings inferred from judgments | [ranking](crates/ranking/README.md) |
+| Watch rules and notification delivery | [signals](crates/signals/README.md) and [signal-delivery](crates/signal-delivery/README.md) |
+| Web page layout, keyboard actions or displayed value states | [web-shell](crates/web-shell/README.md) |
+| Build checks, fixtures, benchmarks or test databases | [devkit](crates/devkit/README.md) and [devkit-macros](crates/devkit-macros) |
+
+See the [shared vocabulary](docs/vocabulary.md) for precise terms and the [development guide](docs/development.md) to run checks.
 
 ## Conventions
 
@@ -67,33 +48,17 @@ hashed-blobs = { git = "https://github.com/Sinity/polylogue-sinex-common", branc
 [Development](docs/development.md) says how a change lands and which scheduled
 workflows test it afterwards, alone and with both products.
 
-The `Update product locks` workflow runs on pushes to `master` that change
-a library the products ship. A moved pin rebuilds every shared crate in a
-product, so pushes confined to `devkit`, xtask, tests, prose and this
-repository's operations leave the pins alone and arrive with the next
-library update. When a product needs such a change now, start the workflow
-by hand: it always selects the current tip. The workflow opens or updates a pull request on
-each product's `update-polylogue-sinex-common` branch to move every workspace
-lock to the new commit. It is always a draft, because a product's landing
-queue takes every ready pull request: mark it ready when the product should
-move. Each later update makes it a draft again. The update keeps registry
-versions unless dependency resolution must change. Updates start from the branch's current tip and keep its caller commits
-and pull request description, and a
-concurrent push rejects the update until the next run starts from the new
-tip. The workflow needs the repository secret `COMMON_BUMP_TOKEN` with
-Contents and Pull requests read/write access to both products.
+### Test a change with a product
 
-To work on this repository and a product together, run
-`cargo xtask link-common PATH` in a worktree of the product that nobody else
-builds in, and `cargo xtask unlink-common` to return to the pinned commit.
-The link lives in git-ignored files under `.cargo`; the product's tracked
-`.cargo/config.toml` includes `.cargo/local.toml` optionally. `Cargo.lock`
-keeps the pin throughout. Without a path, Common is `POLYLOGUE_SINEX_COMMON`,
-else `../polylogue-sinex-common`. [devkit](crates/devkit/README.md#local-dependency-links)
-owns the mechanism.
-A cross-repository change merges here first, after verifying the affected consumers;
-the callers are then converted on the update
-branches the workflow opens.
+In a dedicated product checkout, run `cargo xtask link-common PATH` with the path to this repository. Run the affected tests, then `cargo xtask unlink-common`. The [local link](crates/devkit/README.md#local-dependency-links) uses ignored Cargo configuration and preserves the tracked lockfile. Without an explicit path, the command uses `POLYLOGUE_SINEX_COMMON`, then `../polylogue-sinex-common`.
+
+### Publish a change
+
+1. Check affected callers in both products, then land the shared change here.
+2. A change to a shipped library triggers **Update product locks**. The workflow opens or refreshes a draft on each product's `update-polylogue-sinex-common` branch. Changes confined to development tools, tests, documentation or repository operations wait for the next library update. Run the workflow manually to pick up the current tip sooner.
+3. Add caller changes on the product branch. Mark the draft ready when that product can adopt the pin. A later update returns the PR to draft.
+
+The workflow keeps caller commits, the PR description and registry versions unless resolution requires different versions. A concurrent push rejects the update. The next run starts from the new branch tip. The workflow uses `COMMON_BUMP_TOKEN` with Contents and Pull requests read/write access to both products.
 
 Tags mark releases only; nothing depends on them.
 
