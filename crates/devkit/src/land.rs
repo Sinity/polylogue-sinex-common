@@ -449,6 +449,13 @@ impl Cycle<'_> {
             let batch = match staged {
                 Some(sha) => Batch::new(self.base, members, indices, sha),
                 None => {
+                    // A correction can arrive during the original check or
+                    // while checking the other half. Recheck this half just
+                    // before spending another compile turn on it.
+                    if !self.unchanged(members, &indices, self.base)? {
+                        failures.push("base or ready heads changed before bisection".into());
+                        break;
+                    }
                     let Some(batch) = Batch::build(self.base, members, indices)? else {
                         // This half depends on changes in the omitted half.
                         // Reconsider conflicts on the next queue cycle.

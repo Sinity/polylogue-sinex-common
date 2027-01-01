@@ -303,7 +303,9 @@ the host.
 Git builds a chain of local squash commits on the current base and checks
 the whole batch once. There is no preliminary check of each head. Only a
 completed failure splits a batch. The queue checks the older half first,
-splitting failed halves recursively. It lands the first passing group and
+splitting failed halves recursively. Before staging each half it checks
+that the base and those ready heads still match. If they changed, it
+returns to the queue instead of rebuilding stale commits. It lands the first passing group and
 reconsiders the rest on the next cycle against the new base. JUnit
 attribution is diagnostic only. A failed combination cannot establish that
 an individual change is broken.
