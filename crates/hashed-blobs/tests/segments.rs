@@ -767,7 +767,7 @@ fn relocate_checks_only_the_selected_ranges_and_preserves_locked_encodings() {
         key_ref: "move".into(),
         key: [33; 32],
     };
-    let _before = put(&mut old, &p, b"not selected");
+    let before = put(&mut old, &p, b"not selected");
     let sealed = p
         .sealed_checked(std::io::Cursor::new(b"private"), 1, &key, || {
             Ok::<_, hashed_blobs::Error>(())
@@ -780,7 +780,8 @@ fn relocate_checks_only_the_selected_ranges_and_preserves_locked_encodings() {
         .unwrap();
     old.acknowledge(&group).unwrap();
     let plain = put(&mut old, &p, &vec![7; 75_000]);
-    let _after = put(&mut old, &p, b"not selected either");
+    let after = put(&mut old, &p, b"not selected either");
+    assert!(before.offset < plain.offset && plain.offset < after.offset);
     drop(old);
     let entries = [plain, group.extents[0].clone()];
     let source = fs::File::open(dir.path().join("segment.zst")).unwrap();
