@@ -848,7 +848,8 @@ fn exercise(case: &str) {
             );
             assert!(writes.contains("cargo xtask reproduce 42/sample_project-gate_check-abc"));
             assert_eq!(tip, base);
-            assert_eq!(checks.lines().count(), 3);
+            // Only the combined tree and the unchanged first head need checks.
+            assert_eq!(checks.lines().count(), 2);
             assert!(!checks.lines().any(|l| l.starts_with(&head)));
             assert!(!writes.contains("statuses/"));
             return;
