@@ -27,6 +27,11 @@ pub struct GroupMetrics {
     pub syncs: u64,
 }
 
+enum Input<'a> {
+    Prepared(Prepared),
+    Stored(&'a File, &'a Extent),
+}
+
 struct SyncRequest {
     reply: mpsc::Sender<std::io::Result<()>>,
 }
@@ -210,6 +215,29 @@ impl SegmentWriter {
     pub fn append_group(
         &mut self,
         prepared: impl IntoIterator<Item = Result<Prepared>>,
+        lookup: impl FnMut(&Hash) -> Result<Option<Extent>>,
+    ) -> Result<PendingGroup> {
+        self.start(prepared.into_iter().map(|p| p.map(Input::Prepared)), lookup)
+    }
+
+    /// Relocate trusted catalog entries from a sealed segment. Copy exactly
+    /// the named ranges and verify their encoded hashes without decrypting
+    /// or re-encoding. The owner must retain the old file until the new
+    /// descriptors commit and all readers and backup holds have left it.
+    pub fn relocate(&mut self, source: &File, entries: &[Extent]) -> Result<PendingGroup> {
+        if !self.groups.is_empty() || entries.iter().any(|e| e.segment == self.segment) {
+            return Err(Error::Refused(
+                "relocation needs an idle writer and a separate source segment".into(),
+            ));
+        }
+        self.start(entries.iter().map(|e| Ok(Input::Stored(source, e))), |_| {
+            Ok(None)
+        })
+    }
+
+    fn start<'a>(
+        &mut self,
+        inputs: impl IntoIterator<Item = Result<Input<'a>>>,
         mut lookup: impl FnMut(&Hash) -> Result<Option<Extent>>,
     ) -> Result<PendingGroup> {
         if self.failed.load(Ordering::Acquire) {
@@ -217,7 +245,7 @@ impl SegmentWriter {
                 "segment writer failed; reopen at the committed end".into(),
             ));
         }
-        let result = self.append(prepared, &mut lookup);
+        let result = self.append(inputs, &mut lookup);
         if result.is_err() {
             self.failed.store(true, Ordering::Release);
         }
@@ -227,9 +255,9 @@ impl SegmentWriter {
     pub fn uncommitted(&self, hash: &Hash) -> Option<Extent> {
         self.pending.get(hash).cloned()
     }
-    fn append(
+    fn append<'a>(
         &mut self,
-        prepared: impl IntoIterator<Item = Result<Prepared>>,
+        inputs: impl IntoIterator<Item = Result<Input<'a>>>,
         lookup: &mut impl FnMut(&Hash) -> Result<Option<Extent>>,
     ) -> Result<PendingGroup> {
         let mut extents = Vec::new();
@@ -238,11 +266,12 @@ impl SegmentWriter {
             syncs: 1,
             ..GroupMetrics::default()
         };
-        for item in prepared {
-            let Prepared {
-                file,
-                descriptor: item,
-            } = item?;
+        for input in inputs {
+            let input = input?;
+            let (file, mut item) = match &input {
+                Input::Prepared(p) => (&p.file, p.descriptor.extent("", 0)),
+                Input::Stored(file, e) => (*file, (*e).clone()),
+            };
             metrics.materials = metrics
                 .materials
                 .checked_add(1)
@@ -253,6 +282,9 @@ impl SegmentWriter {
                 lookup(&item.hash)?
             };
             if let Some(extent) = known {
+                if matches!(input, Input::Stored(..)) {
+                    return Err(Error::Refused("duplicate relocation hash".into()));
+                }
                 if extent.hash != item.hash
                     || extent.decoded_len != item.decoded_len
                     || extent.kind != item.kind
@@ -268,22 +300,35 @@ impl SegmentWriter {
             // A copy hashes what it writes; a clone is hashed as it now
             // stands in the segment. Either way a producer inode changed
             // before or during the append is refused.
-            let (offset, digest) = match clone_into(&self.file, &file, self.end, item.stored_len)? {
-                Some(offset) => (offset, segment_digest(&self.file, offset, item.stored_len)?),
+            let cloned = match input {
+                Input::Prepared(_) => clone_into(&self.file, file, self.end, item.len)?,
+                Input::Stored(_, _) => None,
+            };
+            let (offset, digest) = match cloned {
+                Some(offset) => (offset, segment_digest(&self.file, offset, item.len)?),
                 None => (
                     self.end,
-                    copy_into(&mut self.file, &file, self.end, item.stored_len)?,
+                    copy_into(
+                        &mut self.file,
+                        file,
+                        self.end,
+                        item.offset,
+                        item.len,
+                        matches!(input, Input::Prepared(_)),
+                    )?,
                 ),
             };
             let end = offset
-                .checked_add(item.stored_len)
+                .checked_add(item.len)
                 .ok_or_else(|| Error::Refused("segment length overflows".into()))?;
             if digest != item.encoded_hash {
                 return Err(Error::Refused(
                     "prepared encoding changed before append".into(),
                 ));
             }
-            let extent = item.extent(&self.segment, offset);
+            item.segment.clone_from(&self.segment);
+            item.offset = offset;
+            let extent = item;
             self.end = end;
             metrics.appended_materials += 1;
             metrics.appended_bytes += extent.len;
@@ -421,28 +466,34 @@ fn clone_into(segment: &File, source: &File, end: u64, len: u64) -> Result<Optio
     }
 }
 
-/// Copies a prepared encoding to the segment at `end`; returns the digest
-/// of the bytes written.
-fn copy_into(segment: &mut File, source: &File, end: u64, len: u64) -> Result<Hash> {
+/// Hash exactly the bytes appended. A prepared inode must end at the
+/// declared length, whereas a range can have neighbours on either side.
+fn copy_into(
+    segment: &mut File,
+    source: &File,
+    end: u64,
+    start: u64,
+    len: u64,
+    whole: bool,
+) -> Result<Hash> {
     segment.seek(SeekFrom::Start(end))?;
     let mut n = 0u64;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = [0; 65536];
-    loop {
-        let got = source.read_at(&mut buffer, n)?;
+    while n < len {
+        let amount = (len - n).min(buffer.len() as u64) as usize;
+        let offset = start
+            .checked_add(n)
+            .ok_or_else(|| Error::Refused("source offset overflows".into()))?;
+        let got = source.read_at(&mut buffer[..amount], offset)?;
         if got == 0 {
             break;
         }
         n += got as u64;
-        if n > len {
-            return Err(Error::Refused(
-                "prepared encoding changed before append".into(),
-            ));
-        }
         hasher.update(&buffer[..got]);
         segment.write_all(&buffer[..got])?;
     }
-    if n != len {
+    if n != len || (whole && source.metadata()?.len() != len) {
         return Err(Error::Refused(
             "prepared encoding changed before append".into(),
         ));

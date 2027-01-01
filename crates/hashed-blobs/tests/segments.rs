@@ -757,3 +757,58 @@ fn a_large_encoding_changed_after_preparation_is_refused() {
         b"committed before"
     );
 }
+
+#[test]
+fn relocate_checks_only_the_selected_ranges_and_preserves_locked_encodings() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = prep(dir.path());
+    let mut old = open(dir.path(), 0);
+    let key = DataKey {
+        key_ref: "move".into(),
+        key: [33; 32],
+    };
+    let _before = put(&mut old, &p, b"not selected");
+    let sealed = p
+        .sealed_checked(std::io::Cursor::new(b"private"), 1, &key, || {
+            Ok::<_, hashed_blobs::Error>(())
+        })
+        .unwrap();
+    let group = old
+        .append_group([Ok(sealed)], |_| Ok(None))
+        .unwrap()
+        .wait()
+        .unwrap();
+    old.acknowledge(&group).unwrap();
+    let plain = put(&mut old, &p, &vec![7; 75_000]);
+    let _after = put(&mut old, &p, b"not selected either");
+    drop(old);
+    let entries = [plain, group.extents[0].clone()];
+    let source = fs::File::open(dir.path().join("segment.zst")).unwrap();
+    let mut target = SegmentWriter::open(dir.path(), "next.hb", 0, &[], 0o600).unwrap();
+    let mut duplicate = SegmentWriter::open(dir.path(), "dup.hb", 0, &[], 0o600).unwrap();
+    let twice = [entries[0].clone(), entries[0].clone()];
+    assert!(duplicate.relocate(&source, &twice).is_err());
+    let moved = target.relocate(&source, &entries).unwrap().wait().unwrap();
+    target.acknowledge(&moved).unwrap();
+    assert_eq!(moved.end, entries[0].len + entries[1].len);
+    let reader = Reader::new(dir.path());
+    assert_eq!(
+        reader.read(&moved.extents[..1], None).unwrap(),
+        vec![7; 75_000]
+    );
+    assert!(reader.read(&moved.extents[1..], None).is_err());
+    assert_eq!(
+        reader.read(&moved.extents[1..], Some(&key)).unwrap(),
+        b"private"
+    );
+    let mut damaged = entries[0].clone();
+    damaged.offset += 1;
+    assert!(target.relocate(&source, &[damaged]).is_err());
+    drop(target);
+    let reopened = SegmentWriter::open(dir.path(), "next.hb", moved.end, &[], 0o600).unwrap();
+    assert_eq!(reopened.committed_end(), moved.end);
+    assert_eq!(
+        fs::metadata(dir.path().join("next.hb")).unwrap().len(),
+        moved.end
+    );
+}
