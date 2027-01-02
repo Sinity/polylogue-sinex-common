@@ -650,6 +650,12 @@ fn line_commands_name_reference_sets_through_standard_input() {
         table.cli_command(&request).unwrap(),
         "printf '%s\\n' session:example:one 'session:example:two'\\''quoted' | example --request-id named --deadline none --budget none - note hello"
     );
+    assert_eq!(
+        table
+            .cli_command_with(&request, &["--archive", "/a b"])
+            .unwrap(),
+        "printf '%s\\n' session:example:one 'session:example:two'\\''quoted' | example --archive '/a b' --request-id named --deadline none --budget none - note hello"
+    );
 }
 #[test]
 fn line_commands_refuse_unrepresentable_fields() {

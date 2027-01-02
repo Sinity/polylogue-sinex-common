@@ -389,7 +389,7 @@ impl Forms {
                 .ok_or_else(|| bad_request(format!("{} has no MCP surface", request.operation)))?;
             return Ok(format!("{name} {arguments}"));
         }
-        self.cli_command(request)
+        self.cli_command(request, &[])
     }
     fn display_follow_up(&self, via: Via, request: &RunnableRequest) -> String {
         self.follow_up(via, request)
@@ -528,7 +528,16 @@ impl OperationDeclarations {
     /// The command line that runs `request`, in its row's own argument forms
     /// when they can hold every field, else with `--request JSON`.
     pub fn cli_command(&self, request: &RunnableRequest) -> Result<String, Failure> {
-        self.forms().cli_command(request)
+        self.cli_command_with(request, &[])
+    }
+    /// Quote the invoking client's global arguments with the command.
+    /// For named references they belong on the consumer side of the pipe.
+    pub fn cli_command_with(
+        &self,
+        request: &RunnableRequest,
+        global: &[&str],
+    ) -> Result<String, Failure> {
+        self.forms().cli_command(request, global)
     }
     /// The access `request` needs: its row's, raised by its steps' and by
     /// the arguments it gives. None for an undeclared row.

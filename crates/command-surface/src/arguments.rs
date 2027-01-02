@@ -1002,7 +1002,11 @@ impl Forms {
     /// A runnable command line for `request`: its row's own argument forms
     /// when every field can be written that way, else `--request JSON`.
     /// Reading it back with `parse_cli` gives the same request.
-    pub(crate) fn cli_command(&self, request: &RunnableRequest) -> Result<String, Failure> {
+    pub(crate) fn cli_command(
+        &self,
+        request: &RunnableRequest,
+        global: &[&str],
+    ) -> Result<String, Failure> {
         let description = self
             .description(&request.operation)
             .ok_or_else(|| bad_request("unknown operation"))?;
@@ -1018,12 +1022,13 @@ impl Forms {
                 request.operation
             )));
         }
+        let mut words = vec![quote_argument(&self.product)];
+        words.extend(global.iter().map(|arg| quote_argument(arg)));
         if let Some(((_, field), steps)) = self.steps.iter().find(|((operation, _), steps)| {
             operation == &request.operation && steps.cli_selection.is_some()
         }) {
-            return self.cli_line(description, request, field, steps);
+            return self.cli_line(description, request, field, steps, words);
         }
-        let mut words = vec![quote_argument(&self.product)];
         words.extend(description.spec.command.iter().map(|s| quote_argument(s)));
         // Flags come before positionals: a positional that takes the rest of
         // the line would take any flag after it.
@@ -1057,6 +1062,7 @@ impl Forms {
         request: &RunnableRequest,
         step_field: &str,
         steps: &crate::StepDeclarations,
+        mut words: Vec<String>,
     ) -> Result<String, Failure> {
         let (selection_field, reference_field) =
             steps.cli_selection.as_ref().expect("declared line");
@@ -1091,7 +1097,6 @@ impl Forms {
         if !positional.is_empty() {
             return Err(bad_request("line options cannot take positional words"));
         }
-        let mut words = vec![quote_argument(&self.product)];
         // Request options precede the selection so a verb's budget or cursor
         // cannot capture the request's own options.
         words.extend(flags);
