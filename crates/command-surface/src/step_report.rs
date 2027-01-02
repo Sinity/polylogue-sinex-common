@@ -58,4 +58,28 @@ impl<R, U> StepReport<R, U> {
             outcome: StepOutcome::NotRun,
         }
     }
+
+    /// Project the committed actions without touching the result, failure,
+    /// or request identity. Both successful and partial writes have receipts.
+    pub fn map_undo<V>(self, render: impl FnMut(U) -> V) -> StepReport<R, V> {
+        let outcome = match self.outcome {
+            StepOutcome::Done { reply, undo } => StepOutcome::Done {
+                reply,
+                undo: undo.into_iter().map(render).collect(),
+            },
+            StepOutcome::StoppedEarly { reply, error, undo } => StepOutcome::StoppedEarly {
+                reply,
+                error,
+                undo: undo.into_iter().map(render).collect(),
+            },
+            StepOutcome::Failed { error } => StepOutcome::Failed { error },
+            StepOutcome::WouldDo { would, refusal } => StepOutcome::WouldDo { would, refusal },
+            StepOutcome::NotRun => StepOutcome::NotRun,
+        };
+        StepReport {
+            verb: self.verb,
+            request_id: self.request_id,
+            outcome,
+        }
+    }
 }

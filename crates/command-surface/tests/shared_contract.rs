@@ -303,6 +303,8 @@ fn a_partial_step_retains_the_exact_undo_request() {
     );
     let back: StepReport<Value, RunnableRequest> = serde_json::from_value(wire).unwrap();
     assert_eq!(back, report);
+    let shown = back.map_undo(|request| request.request_id);
+    assert!(matches!(shown.outcome, StepOutcome::StoppedEarly { undo, .. } if undo == ["undo-1"]));
 }
 
 struct Remember(Mutex<BTreeMap<String, usize>>);
