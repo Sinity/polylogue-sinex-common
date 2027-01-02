@@ -698,9 +698,12 @@ command line, and `declare_steps` adds its flag when the row does not declare
 one. `OperationDeclarations::line_option(operation, option, arguments)` says
 whether a request sets it.
 
-A line answers with `StepReport<R>` per step, `R` being the product's reply:
-`done` (reply and undo lines), `failed`, `stopped_early` (the part that took
-effect, its undo lines and the failure), `not_run` after a failure, and
+A line answers with `StepReport<R, U>` per step. `R` is the product's reply.
+`U` defaults to a command string. Use `RunnableRequest` when only the receiving
+client knows the target and how to render the action. The same choice applies
+to a successful step and the completed part of a failed step.
+The statuses are `done` (reply and undo actions), `failed`, `stopped_early` (the part that took
+effect, its undo actions and the failure), `not_run` after a failure, and
 `would_do` for a dry run (what it would do and the refusal it would meet, which
 is not a failure). These types are wire
 vocabulary and need no `runtime` feature.

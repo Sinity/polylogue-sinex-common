@@ -281,6 +281,30 @@ fn step_reports_round_trip() {
     assert_eq!(back, vec![done, failed, rest]);
 }
 
+#[test]
+fn a_partial_step_retains_the_exact_undo_request() {
+    let report = StepReport {
+        verb: "note".into(),
+        request_id: Some("write-1".into()),
+        outcome: StepOutcome::StoppedEarly {
+            error: Failure::new(FailureKind::Conflict, "changed"),
+            reply: json!({"noted": 1}),
+            undo: vec![RunnableRequest::new(
+                "rows",
+                json!({"selection":"note:1@2"}),
+                "undo-1",
+            )],
+        },
+    };
+    let wire = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        wire["outcome"]["undo"][0]["arguments"]["selection"],
+        "note:1@2"
+    );
+    let back: StepReport<Value, RunnableRequest> = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, report);
+}
+
 struct Remember(Mutex<BTreeMap<String, usize>>);
 impl Operation for Remember {
     type Request = Line;
